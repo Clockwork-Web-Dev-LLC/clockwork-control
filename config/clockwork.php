@@ -158,6 +158,14 @@ return [
         'auth_token' => env('TWILIO_AUTH_TOKEN'),
         'from' => env('TWILIO_FROM_NUMBER'),
         'enabled' => env('TWILIO_ENABLED', false),
+        // Storm breaker. Once this many OTHER sites have been alerted "down"
+        // inside the window, further sites are not texted: on-call gets one
+        // summary SMS + chat warning and withheld pages go to
+        // clockwork.alerts.email. Clients have a separate breaker so a
+        // fleet-wide (or false) outage does not message every client.
+        'storm_site_threshold' => (int) env('TWILIO_STORM_SITE_THRESHOLD', 4),
+        'client_storm_site_threshold' => (int) env('TWILIO_CLIENT_STORM_SITE_THRESHOLD', 4),
+        'storm_window_minutes' => (int) env('TWILIO_STORM_WINDOW_MINUTES', 10),
     ],
 
     // Identifies whoever is running this instance — used anywhere Clockwork
