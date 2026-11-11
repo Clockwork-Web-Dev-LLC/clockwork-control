@@ -716,10 +716,98 @@ class ClockworkCompanionClient
             'redirect_to' => $redirectTo,
         ]);
 
+        try {
+            $url = $this->trustedSsoUrl((string) ($payload['url'] ?? ''));
+        } catch (RuntimeException $e) {
+            throw new RuntimeException(
+                "Companion on {$this->site->domain} returned an untrusted SSO URL: {$e->getMessage()}."
+            );
+        }
+
         return [
-            'url' => (string) ($payload['url'] ?? ''),
+            'url' => $url,
             'expires_at' => (string) ($payload['expires_at'] ?? ''),
         ];
+    }
+
+    /**
+     * Turn the login URL a site returned into one that is safe to send a
+     * browser, or this app's own HTTP client, to.
+     *
+     * The URL is part of the site's response, so a compromised or
+     * misconfigured site chooses it. It is never followed as returned: it is
+     * checked, then rebuilt from its parts, so the result is always
+     * `https://<a host Control has on record for this site><path>?<query>`.
+     *
+     * Hosts accepted are the site's own domain and the domains of the site
+     * rows an operator consolidated into it, each with or without `www.`.
+     * Control records nothing else about where a site's WordPress home URL
+     * points (the stored snapshot carries no home/site URL), and taking the
+     * site's word for it would defeat the check. A site whose home host is
+     * something else is refused with a message naming that host.
+     *
+     * @throws RuntimeException saying why the URL was refused
+     */
+    public function trustedSsoUrl(string $returnedUrl): string
+    {
+        if ($returnedUrl === '') {
+            throw new RuntimeException('no login URL in the response');
+        }
+
+        // Browsers read "\" as "/" in an https URL and drop tabs and newlines,
+        // parse_url() does neither: "https://evil.example\@site.example/"
+        // parses with the site as its host and navigates to evil.example.
+        // Refuse every character the two disagree on rather than trying to
+        // parse the way a browser does.
+        if (preg_match('/[\x00-\x20\x7F\\\\]/', $returnedUrl) === 1) {
+            throw new RuntimeException('the login URL contains a backslash, whitespace or control character');
+        }
+
+        if (preg_match('~^https://([^/?#]*)([^#]*)~i', $returnedUrl, $parts) !== 1) {
+            throw new RuntimeException('the login URL is not an https:// URL');
+        }
+
+        // The authority must be a bare hostname, optionally with the default
+        // port. That rules out credentials ("user@host"), other ports, IP
+        // literals in brackets and percent-escapes in one test.
+        if (preg_match('/^([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::443)?$/i', $parts[1], $authority) !== 1) {
+            throw new RuntimeException('the login URL host is not a plain hostname (it carries credentials, a port or unexpected characters)');
+        }
+
+        $host = strtolower($authority[1]);
+        if (! $this->isKnownSiteHost($host)) {
+            throw new RuntimeException(
+                "the login URL points at {$host}, which is not a domain on record for this site "
+                ."(its WordPress home URL differs from {$this->site->domain})"
+            );
+        }
+
+        $pathAndQuery = $parts[2];
+        if ($pathAndQuery === '' || $pathAndQuery[0] !== '/') {
+            $pathAndQuery = '/'.$pathAndQuery;
+        }
+
+        return 'https://'.$host.$pathAndQuery;
+    }
+
+    /**
+     * Whether $host is this site's domain or one of the domains consolidated
+     * into it, ignoring a leading `www.`.
+     */
+    private function isKnownSiteHost(string $host): bool
+    {
+        $known = [(string) $this->site->domain];
+        if ($this->site->exists) {
+            $known = array_merge($known, $this->site->aliasDomains());
+        }
+
+        foreach ($known as $domain) {
+            if (self::isSameSiteHost($host, (string) $domain)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -775,6 +863,8 @@ class ClockworkCompanionClient
             ) {
                 return $fallback;
             }
+
+            $result = self::withFallbackReason($result, $fallback);
         }
 
         return $result;
@@ -809,77 +899,13 @@ class ClockworkCompanionClient
             $beforeVersion = (string) ($beforePlugin['version'] ?? '');
             $wasActive = (bool) ($beforePlugin['active'] ?? false);
 
-            $admins = $this->admins()['admins'] ?? [];
-            if (! is_array($admins) || $admins === []) {
-                return ['ok' => false, 'slug' => $slug, 'before_version' => $beforeVersion, 'after_version' => null, 'was_active' => $wasActive, 'reactivated' => false, 'messages' => [], 'elapsed_ms' => 0, 'error' => 'admin_ajax_fallback_no_admins'];
+            $session = $this->openAdminAjaxSession('/wp-admin/plugins.php');
+            if (isset($session['error'])) {
+                return ['ok' => false, 'slug' => $slug, 'before_version' => $beforeVersion, 'after_version' => null, 'was_active' => $wasActive, 'reactivated' => false, 'messages' => [$session['detail']], 'elapsed_ms' => 0, 'error' => $session['error']];
             }
-
-            // Sort agency logins first (exempt from 2FA EnrollmentNudge in Renegade 1.1.3+),
-            // then fall back to remaining administrators.
-            usort($admins, static function (array $a, array $b): int {
-                $aAgency = str_ends_with(strtolower((string) ($a['email'] ?? '')), '@clockworkwd.com')
-                    || str_ends_with(strtolower((string) ($a['email'] ?? '')), '@clockworkwp.com');
-                $bAgency = str_ends_with(strtolower((string) ($b['email'] ?? '')), '@clockworkwd.com')
-                    || str_ends_with(strtolower((string) ($b['email'] ?? '')), '@clockworkwp.com');
-
-                return $bAgency <=> $aAgency;
-            });
-
-            $jar = null;
-            $nonce = '';
-            $baseUrl = '';
-
-            foreach ($admins as $admin) {
-                $login = (string) ($admin['login'] ?? '');
-                if ($login === '') {
-                    continue;
-                }
-
-                $sso = $this->generateSsoLink($login, 90, '/wp-admin/plugins.php');
-                $ssoUrl = (string) ($sso['url'] ?? '');
-                if ($ssoUrl === '') {
-                    continue;
-                }
-
-                $parts = parse_url($ssoUrl);
-                if (
-                    ! is_array($parts)
-                    || strtolower((string) ($parts['scheme'] ?? '')) !== 'https'
-                    || empty($parts['host'])
-                    || ! self::isSameSiteHost((string) $parts['host'], (string) $this->site->domain)
-                ) {
-                    continue;
-                }
-
-                $candidateBase = 'https://'.$parts['host'].(isset($parts['port']) ? ':'.$parts['port'] : '');
-                SsrfGuard::assertPublic($ssoUrl);
-
-                $candidateJar = new CookieJar;
-                $page = Http::withHeaders(['User-Agent' => self::USER_AGENT])
-                    ->withOptions([
-                        'cookies' => $candidateJar,
-                        'verify' => $this->verifiesTls(),
-                        'allow_redirects' => [
-                            'max' => 5,
-                            'strict' => true,
-                            'protocols' => ['https'],
-                            'on_redirect' => SsrfGuard::onRedirect(),
-                        ],
-                    ])
-                    ->timeout(45)
-                    ->get($ssoUrl);
-
-                if (preg_match('/"ajax_nonce":"([a-f0-9]+)"/i', $page->body(), $m)) {
-                    $jar = $candidateJar;
-                    $nonce = $m[1];
-                    $baseUrl = $candidateBase;
-                    break;
-                }
-            }
-
-            if ($jar === null || $nonce === '' || $baseUrl === '') {
-                return ['ok' => false, 'slug' => $slug, 'before_version' => $beforeVersion, 'after_version' => null, 'was_active' => $wasActive, 'reactivated' => false, 'messages' => [], 'elapsed_ms' => 0, 'error' => 'admin_ajax_fallback_no_nonce'];
-            }
+            $jar = $session['jar'];
+            $nonce = $session['nonce'];
+            $baseUrl = $session['base_url'];
 
             $slugDir = explode('/', $slug)[0];
             $up = Http::withHeaders(['User-Agent' => self::USER_AGENT])
@@ -952,6 +978,125 @@ class ClockworkCompanionClient
     }
 
     /**
+     * Log in to wp-admin through a one-time SSO link and return what an
+     * admin-ajax call needs: the session cookies, the page's ajax nonce and
+     * the origin to post to.
+     *
+     * The session belongs to a real WordPress administrator, so the account
+     * is chosen deliberately: only one whose email is on the agency's own
+     * domain (see agencyEmailDomain()). A site's administrators also include
+     * the client's own people, and acting as one of them would attribute
+     * our plugin and theme changes to a person who never made them. With no
+     * agency account on the site there is no fallback to "the first admin".
+     *
+     * @return array{jar: CookieJar, nonce: string, base_url: string}|array{error: string, detail: string}
+     */
+    private function openAdminAjaxSession(string $landingPath): array
+    {
+        $admins = $this->admins()['admins'] ?? [];
+        if (! is_array($admins) || $admins === []) {
+            return ['error' => 'admin_ajax_fallback_no_admins', 'detail' => 'wp-admin fallback skipped: the site reported no administrators.'];
+        }
+
+        $agencyDomain = $this->agencyEmailDomain();
+        if ($agencyDomain === '') {
+            return [
+                'error' => 'admin_ajax_fallback_no_agency_domain',
+                'detail' => 'wp-admin fallback skipped: no agency domain is configured (Settings → Companion → Agency Primary Hub Domain), '
+                    .'so there is no way to tell an agency account from a client account.',
+            ];
+        }
+
+        $logins = [];
+        foreach ($admins as $admin) {
+            $login = is_array($admin) ? (string) ($admin['login'] ?? '') : '';
+            if ($login !== '' && self::emailIsOnDomain((string) ($admin['email'] ?? ''), $agencyDomain)) {
+                $logins[] = $login;
+            }
+        }
+        if ($logins === []) {
+            return [
+                'error' => 'admin_ajax_fallback_no_agency_admin',
+                'detail' => "wp-admin fallback skipped: no administrator on {$this->site->domain} has an @{$agencyDomain} email address, "
+                    .'and Control does not log in as a client account. Add an agency administrator to the site, or correct the '
+                    .'Agency Primary Hub Domain under Settings → Companion.',
+            ];
+        }
+
+        $lastFailure = 'no wp-admin page with an ajax nonce was returned';
+        foreach ($logins as $login) {
+            try {
+                $ssoUrl = $this->generateSsoLink($login, 90, $landingPath)['url'];
+            } catch (\Throwable $e) {
+                $lastFailure = $e->getMessage();
+
+                continue;
+            }
+
+            SsrfGuard::assertPublic($ssoUrl);
+
+            $jar = new CookieJar;
+            $page = Http::withHeaders(['User-Agent' => self::USER_AGENT])
+                ->withOptions([
+                    'cookies' => $jar,
+                    'verify' => $this->verifiesTls(),
+                    'allow_redirects' => [
+                        'max' => 5,
+                        'strict' => true,
+                        'protocols' => ['https'],
+                        'on_redirect' => SsrfGuard::onRedirect(),
+                    ],
+                ])
+                ->timeout(45)
+                ->get($ssoUrl);
+
+            if (preg_match('/"ajax_nonce":"([a-f0-9]+)"/i', $page->body(), $m)) {
+                return [
+                    'jar' => $jar,
+                    'nonce' => $m[1],
+                    // generateSsoLink() only returns URLs on a host Control
+                    // has on record for this site, so this is one of ours.
+                    'base_url' => 'https://'.parse_url($ssoUrl, PHP_URL_HOST),
+                ];
+            }
+        }
+
+        return ['error' => 'admin_ajax_fallback_no_nonce', 'detail' => "wp-admin fallback failed: {$lastFailure}."];
+    }
+
+    /**
+     * The domain the agency's own WordPress accounts use, lowercase and
+     * without "www." — the "Agency Primary Hub Domain" from the Companion
+     * branding settings, which is the one place Control records who the
+     * agency is, and which the plugins already use to recognise agency staff
+     * by email address.
+     */
+    private function agencyEmailDomain(): string
+    {
+        $hub = (string) (app(CompanionBrandingManager::class)->get()['unlock_hub_domain'] ?? '');
+        $hub = strtolower(trim($hub));
+        $hub = (string) preg_replace('#^https?://#', '', $hub);
+        $hub = (string) preg_replace('/^www\./', '', explode('/', $hub)[0]);
+
+        return preg_match('/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$/', $hub) === 1 ? $hub : '';
+    }
+
+    /**
+     * True when the address is at $domain or at a subdomain of it
+     * (ops@mail.agency.example for agency.example).
+     */
+    private static function emailIsOnDomain(string $email, string $domain): bool
+    {
+        $at = strrpos($email, '@');
+        if ($at === false || $domain === '') {
+            return false;
+        }
+        $emailDomain = strtolower(substr($email, $at + 1));
+
+        return $emailDomain === $domain || str_ends_with($emailDomain, '.'.$domain);
+    }
+
+    /**
      * Update a single theme to its latest version. Companion-side wraps
      * `Theme_Upgrader::upgrade()`. Same response shape as updatePlugin().
      *
@@ -992,7 +1137,30 @@ class ClockworkCompanionClient
             if ($fallbackErr !== '' && ! str_starts_with($fallbackErr, 'admin_ajax_fallback_')) {
                 return $fallback;
             }
+
+            $result = self::withFallbackReason($result, $fallback);
         }
+
+        return $result;
+    }
+
+    /**
+     * When the wp-admin fallback could not run, the caller gets the original
+     * REST result back. Carry the fallback's reason along in `messages` so
+     * the operator sees why the second route was not taken instead of only
+     * the first failure.
+     *
+     * @param  array<string, mixed>  $result
+     * @param  array<string, mixed>  $fallback
+     * @return array<string, mixed>
+     */
+    private static function withFallbackReason(array $result, array $fallback): array
+    {
+        $reasons = array_values(array_filter((array) ($fallback['messages'] ?? []), 'is_string'));
+        if ($reasons === [] && ($fallback['error'] ?? '') !== '') {
+            $reasons = ['wp-admin fallback failed: '.$fallback['error']];
+        }
+        $result['messages'] = array_merge(array_values((array) ($result['messages'] ?? [])), $reasons);
 
         return $result;
     }
@@ -1026,75 +1194,13 @@ class ClockworkCompanionClient
             $beforeVersion = (string) ($beforeTheme['version'] ?? '');
             $wasActive = (bool) ($beforeTheme['active'] ?? false);
 
-            $admins = $this->admins()['admins'] ?? [];
-            if (! is_array($admins) || $admins === []) {
-                return ['ok' => false, 'slug' => $slug, 'before_version' => $beforeVersion, 'after_version' => null, 'was_active' => $wasActive, 'reactivated' => false, 'messages' => [], 'elapsed_ms' => 0, 'error' => 'admin_ajax_fallback_no_admins'];
+            $session = $this->openAdminAjaxSession('/wp-admin/themes.php');
+            if (isset($session['error'])) {
+                return ['ok' => false, 'slug' => $slug, 'before_version' => $beforeVersion, 'after_version' => null, 'was_active' => $wasActive, 'reactivated' => false, 'messages' => [$session['detail']], 'elapsed_ms' => 0, 'error' => $session['error']];
             }
-
-            usort($admins, static function (array $a, array $b): int {
-                $aAgency = str_ends_with(strtolower((string) ($a['email'] ?? '')), '@clockworkwd.com')
-                    || str_ends_with(strtolower((string) ($a['email'] ?? '')), '@clockworkwp.com');
-                $bAgency = str_ends_with(strtolower((string) ($b['email'] ?? '')), '@clockworkwd.com')
-                    || str_ends_with(strtolower((string) ($b['email'] ?? '')), '@clockworkwp.com');
-
-                return $bAgency <=> $aAgency;
-            });
-
-            $jar = null;
-            $nonce = '';
-            $baseUrl = '';
-
-            foreach ($admins as $admin) {
-                $login = (string) ($admin['login'] ?? '');
-                if ($login === '') {
-                    continue;
-                }
-
-                $sso = $this->generateSsoLink($login, 90, '/wp-admin/themes.php');
-                $ssoUrl = (string) ($sso['url'] ?? '');
-                if ($ssoUrl === '') {
-                    continue;
-                }
-
-                $parts = parse_url($ssoUrl);
-                if (
-                    ! is_array($parts)
-                    || strtolower((string) ($parts['scheme'] ?? '')) !== 'https'
-                    || empty($parts['host'])
-                    || ! self::isSameSiteHost((string) $parts['host'], (string) $this->site->domain)
-                ) {
-                    continue;
-                }
-
-                $candidateBase = 'https://'.$parts['host'].(isset($parts['port']) ? ':'.$parts['port'] : '');
-                SsrfGuard::assertPublic($ssoUrl);
-
-                $candidateJar = new CookieJar;
-                $page = Http::withHeaders(['User-Agent' => self::USER_AGENT])
-                    ->withOptions([
-                        'cookies' => $candidateJar,
-                        'verify' => $this->verifiesTls(),
-                        'allow_redirects' => [
-                            'max' => 5,
-                            'strict' => true,
-                            'protocols' => ['https'],
-                            'on_redirect' => SsrfGuard::onRedirect(),
-                        ],
-                    ])
-                    ->timeout(45)
-                    ->get($ssoUrl);
-
-                if (preg_match('/"ajax_nonce":"([a-f0-9]+)"/i', $page->body(), $m)) {
-                    $jar = $candidateJar;
-                    $nonce = $m[1];
-                    $baseUrl = $candidateBase;
-                    break;
-                }
-            }
-
-            if ($jar === null || $nonce === '' || $baseUrl === '') {
-                return ['ok' => false, 'slug' => $slug, 'before_version' => $beforeVersion, 'after_version' => null, 'was_active' => $wasActive, 'reactivated' => false, 'messages' => [], 'elapsed_ms' => 0, 'error' => 'admin_ajax_fallback_no_nonce'];
-            }
+            $jar = $session['jar'];
+            $nonce = $session['nonce'];
+            $baseUrl = $session['base_url'];
 
             $up = Http::withHeaders(['User-Agent' => self::USER_AGENT])
                 ->withOptions([
