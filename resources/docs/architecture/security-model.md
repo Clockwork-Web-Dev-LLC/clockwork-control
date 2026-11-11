@@ -162,6 +162,17 @@ Pressable has no SSH equivalent — the Companion secret has to reach the site s
 
 `PressableCompanionInstaller` avoids this with a **bootstrap-then-rotate** sequence: a throwaway secret goes through the logged install command, `/health` verifies the plugin loaded, then `rotateSecret()` replaces it with the real secret over authenticated HTTPS — a channel Pressable doesn't log. If rotation fails, the install is reported as a loud warning rather than a silent success, precisely so a site left running on the throwaway (logged) secret doesn't go unnoticed. See [Integrations → Pressable](/documentation/integrations/pressable).
 
+### TLS certificate verification
+
+The HMAC signature on each request proves to the site that the request came from Control. Nothing proves to Control that a *response* came from the site except the site's TLS certificate, and some responses carry credentials: `/secret/rotate` returns the new shared secret and `/sso/magic-link` returns a one-time admin login link. Certificate validation is therefore on by default (`CLOCKWORK_COMPANION_VERIFY_TLS=true`).
+
+An origin that serves an incomplete intermediate chain fails validation even though browsers load it (browsers fetch the missing intermediate; cURL does not). Such a site can be exempted on its own with the **Verify TLS certificate** switch in the Companion card of its Settings tab (admin-only; stored as `sites.companion_tls_verify`; every change is in the action log). While a site is exempt:
+
+- its other Companion calls go ahead without validation, so anyone on the network path can read and forge those responses;
+- SSO login and HTTP secret rotation are refused for it. Rotate over SSH instead (reinstall Companion with secret rotation), or fix the chain.
+
+`php artisan clockwork:companion-tls-check` reports, for every Companion site, whether its certificate validates. It makes one unsigned request per site and sends no credentials. Run it after upgrading, and whenever a site starts failing Companion calls with a certificate error.
+
 ## SSH
 
 - Auth precedence: per-server stored key → local default key (`CLOCKWORK_SSH_KEY_PATH`) → per-server password.

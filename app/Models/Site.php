@@ -76,6 +76,7 @@ use Modules\Core\Contracts\HostingProvider;
  * @property ?string $companion_version
  * @property ?array $companion_capabilities
  * @property ?string $companion_secret encrypted at rest
+ * @property bool $companion_tls_verify validate this site's TLS certificate on Companion calls
  * @property ?Carbon $companion_last_seen_at
  * @property ?array $companion_snapshot
  * @property ?Carbon $companion_snapshot_at
@@ -322,6 +323,7 @@ class Site extends Model
         'companion_version',
         'companion_capabilities',
         'companion_secret',
+        'companion_tls_verify',
         'companion_last_seen_at',
         'companion_snapshot',
         'companion_snapshot_at',
@@ -430,6 +432,7 @@ class Site extends Model
             'companion_capabilities' => 'array',
             'gatekeeper_settings' => 'array',
             'companion_secret' => 'encrypted',
+            'companion_tls_verify' => 'boolean',
             'dashboard_layout' => 'array',
             'settings_layout' => 'array',
             'domain_expires_at' => 'datetime',

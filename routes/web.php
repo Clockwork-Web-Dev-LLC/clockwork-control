@@ -333,6 +333,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/sites/{site}/companion/push-update', [SitesController::class, 'pushCompanionData'])->name('sites.companion.push-update');
     Route::post('/sites/{site}/companion/refresh-snapshot', [SitesController::class, 'refreshCompanionSnapshot'])->name('sites.companion.refresh-snapshot');
     Route::post('/sites/{site}/companion/sso', [SitesController::class, 'ssoLaunch'])->name('sites.companion.sso');
+    Route::patch('/sites/{site}/companion/tls-verify', [SitesController::class, 'updateCompanionTlsVerify'])->middleware('admin')->name('sites.companion.tls-verify');
     Route::post('/sites/{site}/companion/plugin-update', [SitesController::class, 'updatePlugin'])->name('sites.companion.plugin-update');
     Route::post('/sites/{site}/pressable/flush-object-cache', [SitesController::class, 'flushPressableObjectCache'])->name('sites.pressable.flush-object-cache');
     Route::get('/sites/{site}/pressable/resource-metrics', [SitesController::class, 'pressableResourceMetrics'])->name('sites.pressable.resource-metrics');

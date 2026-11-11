@@ -445,6 +445,7 @@
                                                                                 <span>Inspect</span>
                                                                             </button>
                                                                             <a :href="archive.download_url"
+                                                                               x-show="archive.download_url"
                                                                                target="_blank"
                                                                                rel="noopener noreferrer"
                                                                                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[var(--color-brand)]/10 text-[var(--color-brand)] hover:bg-[var(--color-brand)] hover:text-white transition-all cursor-pointer shadow-xs">

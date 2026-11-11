@@ -2012,6 +2012,41 @@ class SitesController extends Controller
         return back()->with('status', "{$site->domain} reactivated — issues and alerts will resume.");
     }
 
+    /**
+     * Per-site switch for TLS certificate validation on Companion calls.
+     * Exists so one origin with a broken certificate chain can be exempted
+     * without turning validation off for the fleet. Admin-only: turning it
+     * off lets anyone on the network path read and forge that site's
+     * Companion responses.
+     */
+    public function updateCompanionTlsVerify(Site $site, Request $request, ActionLogger $logger): RedirectResponse
+    {
+        $validated = $request->validate(['verify' => ['required', 'boolean']]);
+
+        $previous = (bool) ($site->companion_tls_verify ?? true);
+        $verify = (bool) $validated['verify'];
+
+        if ($previous !== $verify) {
+            $site->forceFill(['companion_tls_verify' => $verify])->save();
+
+            $logger->record(
+                actionType: ActionLog::TYPE_COMPANION_TLS_VERIFY_TOGGLED,
+                summary: sprintf(
+                    'Turned %s TLS certificate verification for Companion calls to %s.',
+                    $verify ? 'on' : 'off',
+                    $site->domain,
+                ),
+                site: $site,
+                target: $verify ? 'on' : 'off',
+                details: ['previous' => $previous, 'now' => $verify],
+            );
+        }
+
+        return back()->with('status', $verify
+            ? "TLS certificate verification is on for {$site->domain}."
+            : "TLS certificate verification is off for {$site->domain}. SSO and secret rotation over HTTP are unavailable until it is back on.");
+    }
+
     public function rotateCompanionSecret(Site $site, CompanionInstaller $installer): JsonResponse
     {
         $result = $installer->installOrUpdate($site, rotateSecret: true);
@@ -2200,7 +2235,10 @@ class SitesController extends Controller
             try {
                 if (class_exists(BackupArchiveEnumerator::class)) {
                     $enumerator = app(BackupArchiveEnumerator::class);
-                    $relayData = $enumerator->forSite($site);
+                    // Never forSite(): its presigned S3 links would let any
+                    // signed-in user fetch a full backup and bypass the
+                    // audited download route.
+                    $relayData = $enumerator->forSiteListing($site, (bool) Auth::user()?->isAdmin());
                     $relayArchives = $relayData['archives'] ?? [];
                 }
             } catch (Throwable) {

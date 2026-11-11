@@ -187,7 +187,12 @@ describe('ClockworkCompanionClient HMAC request signing', function () {
         Http::assertNothingSent();
     });
 
-    it('applies verify => false on every signed request (self-signed / broken-chain TLS tolerance, not "skip auth")', function () {
+    it('validates the TLS certificate on every signed request unless the site has been exempted', function () {
+        // Was: "applies verify => false on every signed request". The
+        // signature authenticates Control to the site; only the certificate
+        // authenticates the site's response to Control. Per-site exemption and
+        // the calls refused while exempt are covered in
+        // CompanionTlsVerificationTest.
         $site = companionSite();
 
         $client = new ClockworkCompanionClient($site);
@@ -209,7 +214,11 @@ describe('ClockworkCompanionClient HMAC request signing', function () {
         $options = $optionsProperty->getValue($pendingRequest);
 
         expect($options)->toHaveKey('verify');
-        expect($options['verify'])->toBeFalse();
+        expect($options['verify'])->toBeTrue();
+
+        $site->forceFill(['companion_tls_verify' => false])->save();
+        $exempt = $method->invoke(new ClockworkCompanionClient($site->fresh()), 'GET', '/detect', '');
+        expect($optionsProperty->getValue($exempt)['verify'])->toBeFalse();
 
         // Belt-and-suspenders: confirm it's still true end-to-end through a
         // real signed call, not just when signedRequest() is invoked in
@@ -225,9 +234,8 @@ describe('ClockworkCompanionClient HMAC request signing', function () {
         $client->detect();
 
         Http::assertSent(function ($request) {
-            // The signature/timestamp headers are the auth mechanism;
-            // verify => false only relaxes TLS chain validation, so it must
-            // coexist with a genuine signature rather than replace one.
+            // The signature/timestamp headers authenticate the request;
+            // certificate validation authenticates the response. Both apply.
             expect($request->header('X-Clockwork-Signature'))->not->toBeEmpty();
 
             return true;

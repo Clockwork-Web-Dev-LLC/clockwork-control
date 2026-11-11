@@ -2,10 +2,12 @@
 
 namespace Tests\Feature\Controllers;
 
+use App\Models\ActionLog;
 use App\Models\Site;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
+use Modules\BackupRelay\Services\BackupArchiveEnumerator;
 use Tests\Concerns\RendersAuthenticatedPages;
 use Tests\TestCase;
 
@@ -171,5 +173,79 @@ class BackupRelayArchivesTest extends TestCase
 
         // Depending on disk driver (fake supports download stream), verify success
         $this->assertTrue(in_array($res->getStatusCode(), [200, 302], true));
+    }
+
+    /**
+     * A disk that presigns, like the real S3 relay disk, holding one archive.
+     */
+    private function siteWithPresignableArchive(string $domain): Site
+    {
+        Storage::fake('s3-backup-relay');
+        $disk = Storage::disk('s3-backup-relay');
+        $disk->buildTemporaryUrlsUsing(
+            fn (string $path) => 'https://s3.example/'.$path.'?X-Amz-Signature=presigned-secret'
+        );
+
+        $site = Site::query()->create([
+            'domain' => $domain,
+            'hosting_provider' => Site::HOSTING_PROVIDER_CUSTOM,
+            'backup_relay_enabled' => true,
+            'is_wordpress' => true,
+        ]);
+        $disk->put("archives/{$domain}/2026-11-10.zip", 'archive-bytes');
+
+        return $site;
+    }
+
+    /**
+     * Regression: the listing returned a 24-hour presigned S3 URL for every
+     * archive to any signed-in user, so the admin-only, audited download
+     * route could simply be skipped.
+     */
+    public function test_archive_listings_never_contain_presigned_urls(): void
+    {
+        $site = $this->siteWithPresignableArchive('presign-test.example.com');
+        $key = "archives/{$site->domain}/2026-11-10.zip";
+
+        // Sanity: the enumerator itself does presign (the wp-admin report needs it).
+        $this->assertStringContainsString(
+            'X-Amz-Signature',
+            app(BackupArchiveEnumerator::class)->forSite($site)['archives'][0]['download_url']
+        );
+
+        $admin = User::factory()->admin()->create();
+        $operator = User::factory()->operator()->create();
+        $gated = route('settings.backup-relay.download', ['site' => $site->id, 'key' => base64_encode($key)]);
+
+        foreach ([
+            route('settings.backup-relay.archives', ['site' => $site->id]) => 'archives',
+            route('sites.backups.history', $site) => 'relay_archives',
+        ] as $url => $listKey) {
+            $asAdmin = $this->actingAs($admin)->getJson($url)->assertOk();
+            $this->assertStringNotContainsString('X-Amz-Signature', $asAdmin->getContent(), $url);
+            $this->assertSame($gated, $asAdmin->json($listKey.'.0.download_url'), $url);
+
+            $asOperator = $this->actingAs($operator)->getJson($url)->assertOk();
+            $this->assertStringNotContainsString('X-Amz-Signature', $asOperator->getContent(), $url);
+            $this->assertNull($asOperator->json($listKey.'.0.download_url'), $url);
+            $this->assertSame($key, $asOperator->json($listKey.'.0.key'), $url);
+        }
+    }
+
+    public function test_the_download_route_is_admin_only_and_audited(): void
+    {
+        $site = $this->siteWithPresignableArchive('audited-download.example.com');
+        $key = base64_encode("archives/{$site->domain}/2026-11-10.zip");
+        $url = route('settings.backup-relay.download', ['site' => $site->id, 'key' => $key]);
+
+        $this->actingAs(User::factory()->operator()->create())->get($url)->assertForbidden();
+        $this->assertSame(0, ActionLog::query()
+            ->where('action_type', ActionLog::TYPE_BACKUP_RELAY_DOWNLOADED)->count());
+
+        $this->actingAs(User::factory()->admin()->create())->get($url)
+            ->assertRedirectContains('X-Amz-Signature');
+        $this->assertSame(1, ActionLog::query()
+            ->where('site_id', $site->id)
+            ->where('action_type', ActionLog::TYPE_BACKUP_RELAY_DOWNLOADED)->count());
     }
 }

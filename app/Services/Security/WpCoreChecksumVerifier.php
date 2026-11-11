@@ -333,31 +333,32 @@ class WpCoreChecksumVerifier
         // (newer 2.x). Without both, a stripped-readme.html site falls all
         // the way through to the "wp-cli failed" branch and gets recorded
         // as STATUS_FAILED instead of as a parseable finding.
-        $isSafeRelPath = static fn (string $p): bool => $p !== ''
-            && ! str_starts_with($p, '/')
-            && ! str_contains($p, '..')
-            && ! str_contains($p, '\\')
-            && ! preg_match('/[\r\n\0]/', $p);
+        //
+        // Every path wp-cli reports is a finding and is kept. A filter that
+        // discarded "unsafe looking" paths here (anything containing "..")
+        // made the scan lie: `wp-includes/shell..php` is an ordinary filename,
+        // its warning was thrown away, and with only ignored warnings left
+        // the site was recorded CLEAN. Path safety is enforced where a path
+        // is used — the file viewer checks realpath containment on the
+        // server before reading — not by pretending the file was not reported.
+        // Only control characters are stripped, so the stored value is safe
+        // to display.
+        $clean = static function (string $p): string {
+            $p = trim((string) preg_replace('/[\x00-\x1F\x7F]/', '', $p));
+
+            return $p === '' ? '(unnamed file)' : $p;
+        };
 
         $modified = [];
         $missing = [];
         $shouldNotExist = [];
         foreach (preg_split('/\r?\n/', $rawTrim) as $line) {
             if (preg_match('/^(?:Warning:\s+)?File doesn\'t verify against checksum:\s*(.+)$/', $line, $m)) {
-                $candidate = trim($m[1]);
-                if ($isSafeRelPath($candidate)) {
-                    $modified[] = $candidate;
-                }
+                $modified[] = $clean($m[1]);
             } elseif (preg_match('/^(?:Warning:\s+)?File (?:is missing|doesn\'t exist):\s*(.+)$/', $line, $m)) {
-                $candidate = trim($m[1]);
-                if ($isSafeRelPath($candidate)) {
-                    $missing[] = $candidate;
-                }
+                $missing[] = $clean($m[1]);
             } elseif (preg_match('/^(?:Warning:\s+)?File should not exist:\s*(.+)$/', $line, $m)) {
-                $candidate = trim($m[1]);
-                if ($isSafeRelPath($candidate)) {
-                    $shouldNotExist[] = $candidate;
-                }
+                $shouldNotExist[] = $clean($m[1]);
             }
         }
 

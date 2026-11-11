@@ -1069,6 +1069,99 @@ describe('sending a partly sent report by hand', function () {
 });
 
 describe('bidirectional WordPress report recipient sync', function () {
+    it('keeps a client\'s WordPress edit when a report run happens before the next sync', function () {
+        // Regression: "which side is newer" compared the WordPress edit time
+        // with schedule.updated_at, and a report run bumps updated_at
+        // (advanceNextRun, last_sent_at). A client who removed a recipient
+        // the day before the monthly run had the old list pushed back.
+        $this->travelTo(Carbon::parse('2026-11-20 12:00:00', 'UTC'));
+        $site = reportableSite(['domain' => 'run-between.test']);
+        $schedule = ClientReportSchedule::create([
+            'site_id' => $site->id,
+            'frequency' => ClientReportSchedule::FREQUENCY_MONTHLY,
+            'delivery_mode' => ClientReportSchedule::MODE_AUTO,
+            'recipients' => ['stays@run-between.test', 'removed@run-between.test'],
+            'is_enabled' => true,
+        ]);
+
+        // Nov 30: the client removes a recipient in wp-admin.
+        $this->travelTo(Carbon::parse('2026-11-30 15:00:00', 'UTC'));
+        $wpEditedAt = now()->toIso8601String();
+
+        // Dec 1 06:00: the monthly run advances the schedule and records a send.
+        $this->travelTo(Carbon::parse('2026-12-01 06:00:00', 'UTC'));
+        $schedule->advanceNextRun();
+        $schedule->update(['last_sent_at' => now()]);
+        expect($schedule->fresh()->updated_at->toIso8601String())->toBe(now()->toIso8601String());
+
+        // Dec 1 06:30: the nightly snapshot reconciles.
+        $this->travelTo(Carbon::parse('2026-12-01 06:30:00', 'UTC'));
+        Http::fake();
+        app(ReportRecipientsSyncService::class)->reconcileFromSnapshot($site, [
+            'client_notifications' => [
+                'report_recipients' => ['stays@run-between.test'],
+                'report_frequency' => 'monthly',
+                'report_enabled' => true,
+                'report_recipients_updated_at' => $wpEditedAt,
+                'report_recipients_updated_by' => 'wp_admin',
+            ],
+        ]);
+
+        expect($schedule->fresh()->recipients)->toBe(['stays@run-between.test']);
+        Http::assertNothingSent(); // Control did not push the old list back
+    });
+
+    it('only moves recipients_changed_at when recipients, frequency or enabled state change', function () {
+        $this->travelTo(Carbon::parse('2026-11-01 00:00:00', 'UTC'));
+        $schedule = ClientReportSchedule::create([
+            'site_id' => reportableSite(['domain' => 'stamp.test'])->id,
+            'frequency' => ClientReportSchedule::FREQUENCY_MONTHLY,
+            'delivery_mode' => ClientReportSchedule::MODE_AUTO,
+            'recipients' => ['a@stamp.test'],
+            'is_enabled' => true,
+        ]);
+        $created = $schedule->recipients_changed_at->toIso8601String();
+        expect($created)->toBe(now()->toIso8601String());
+
+        $this->travel(1)->days();
+        $schedule->advanceNextRun();
+        $schedule->update(['last_sent_at' => now(), 'delivery_mode' => ClientReportSchedule::MODE_DRAFT]);
+        expect($schedule->fresh()->recipients_changed_at->toIso8601String())->toBe($created);
+
+        $this->travel(1)->days();
+        $schedule->update(['recipients' => ['a@stamp.test', 'b@stamp.test']]);
+        $afterRecipients = $schedule->fresh()->recipients_changed_at->toIso8601String();
+        expect($afterRecipients)->toBe(now()->toIso8601String());
+
+        $this->travel(1)->days();
+        $schedule->update(['is_enabled' => false]);
+        expect($schedule->fresh()->recipients_changed_at->toIso8601String())->toBe(now()->toIso8601String());
+    });
+
+    it('does not let a WordPress timestamp from the future override Control', function () {
+        $site = reportableSite(['domain' => 'fast-clock.test']);
+        $schedule = ClientReportSchedule::create([
+            'site_id' => $site->id,
+            'frequency' => ClientReportSchedule::FREQUENCY_MONTHLY,
+            'delivery_mode' => ClientReportSchedule::MODE_AUTO,
+            'recipients' => ['control@fast-clock.test'],
+            'is_enabled' => true,
+        ]);
+        Http::fake(['*' => Http::response(['ok' => true], 200)]);
+
+        app(ReportRecipientsSyncService::class)->reconcileFromSnapshot($site, [
+            'client_notifications' => [
+                'report_recipients' => ['injected@elsewhere.test'],
+                'report_frequency' => 'monthly',
+                'report_enabled' => true,
+                'report_recipients_updated_at' => now()->addYears(5)->toIso8601String(),
+                'report_recipients_updated_by' => 'wp_admin',
+            ],
+        ]);
+
+        expect($schedule->fresh()->recipients)->toBe(['control@fast-clock.test']);
+    });
+
     it('updates an existing ClientReportSchedule when WP admin saves newer recipients in Companion/Renegade', function () {
         $site = reportableSite(['domain' => 'wp-sync.test']);
         $schedule = ClientReportSchedule::create([

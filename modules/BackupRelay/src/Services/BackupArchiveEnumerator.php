@@ -69,7 +69,7 @@ class BackupArchiveEnumerator
      *     manifest_links: ?array<string, mixed>
      * }
      */
-    public function forSite(Site $site): array
+    public function forSite(Site $site, bool $presign = true): array
     {
         $domain = $site->domain;
         $archives = [];
@@ -161,7 +161,7 @@ class BackupArchiveEnumerator
 
                 // If external droplet manifest provided a verified presigned download URL for this file, use it
                 $downloadUrl = null;
-                if ($manifestLinks) {
+                if ($presign && $manifestLinks) {
                     $cleanFile = '/'.ltrim($file, '/');
                     if (! empty($manifestLinks['fs_download_url']) && str_contains($manifestLinks['fs_download_url'], $cleanFile)) {
                         $downloadUrl = $manifestLinks['fs_download_url'];
@@ -170,7 +170,7 @@ class BackupArchiveEnumerator
                     }
                 }
 
-                if (! $downloadUrl) {
+                if ($presign && ! $downloadUrl) {
                     $downloadUrl = $this->getDownloadUrl($site, $file);
                 }
 
@@ -228,6 +228,45 @@ class BackupArchiveEnumerator
             'last_archived_at_diff' => $lastArchivedAt ? Carbon::parse($lastArchivedAt)->diffForHumans() : null,
             'manifest_links' => $manifestLinks,
         ];
+    }
+
+    /**
+     * The archive listing as it may be sent to a browser.
+     *
+     * A presigned S3 URL is a bearer credential: whoever holds it can fetch
+     * the full files-and-database archive until it expires, with no login
+     * and no audit row. forSite() produces them because the report pushed to
+     * a site's own wp-admin needs them; a listing rendered into Control's UI
+     * must not. Here every archive links to the audited, admin-only
+     * `settings.backup-relay.download` route instead — and only when the
+     * viewer is allowed to use it — and the relay manifest's own presigned
+     * links are left out.
+     *
+     * @return array<string, mixed> same shape as forSite()
+     */
+    public function forSiteListing(Site $site, bool $canDownload): array
+    {
+        $data = $this->forSite($site, presign: false);
+
+        $data['manifest_links'] = null;
+        $data['archives'] = array_map(function (array $archive) use ($site, $canDownload): array {
+            $archive['download_url'] = $canDownload
+                ? $this->downloadRouteUrl($site, (string) $archive['key'])
+                : null;
+
+            return $archive;
+        }, $data['archives']);
+
+        return $data;
+    }
+
+    /** URL of the audited, admin-only download route for one archive. */
+    public function downloadRouteUrl(Site $site, string $key): string
+    {
+        return route('settings.backup-relay.download', [
+            'site' => $site->id,
+            'key' => base64_encode($key),
+        ]);
     }
 
     /**
@@ -313,10 +352,7 @@ class BackupArchiveEnumerator
             // Fall back to direct controller download proxy
         }
 
-        return route('settings.backup-relay.download', [
-            'site' => $site->id,
-            'key' => base64_encode($key),
-        ]);
+        return $this->downloadRouteUrl($site, $key);
     }
 
     /**

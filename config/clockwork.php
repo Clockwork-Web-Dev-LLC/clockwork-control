@@ -355,11 +355,20 @@ return [
         // own timeout in $options.
         'timeout_multisite' => env('CLOCKWORK_COMPANION_TIMEOUT_MULTISITE', 60),
 
-        // Opt-in strict TLS chain validation for Companion/Renegade REST calls.
-        // Defaults to false because origin hosts with incomplete Sectigo/GoDaddy
-        // intermediate chains (common in shared/managed hosting) fail cURL chain
-        // verification even though browsers resolve intermediates via AIA.
-        'verify_tls' => (bool) env('CLOCKWORK_COMPANION_VERIFY_TLS', false),
+        // TLS certificate validation for Companion/Renegade REST calls. On by
+        // default: these calls return credentials (a rotated HMAC secret, SSO
+        // login links), and without validation anyone on the network path can
+        // read and forge the responses — the request signature authenticates
+        // Control to the site, not the site to Control.
+        //
+        // An origin with an incomplete intermediate chain (some Sectigo /
+        // GoDaddy installs) fails cURL validation even though browsers fetch
+        // the missing intermediate themselves. Exempt that one site with its
+        // "Verify TLS certificate" switch (sites.companion_tls_verify) rather
+        // than turning this off: false here disables validation fleet-wide.
+        // `php artisan clockwork:companion-tls-check` lists the sites that
+        // would fail.
+        'verify_tls' => (bool) env('CLOCKWORK_COMPANION_VERIFY_TLS', true),
     ],
 
     'renegade' => [

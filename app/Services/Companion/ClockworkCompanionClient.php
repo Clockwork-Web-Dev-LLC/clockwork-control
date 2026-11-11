@@ -70,6 +70,35 @@ class ClockworkCompanionClient
     }
 
     /**
+     * Whether calls to this site validate its TLS certificate: the fleet-wide
+     * setting and the site's own switch must both be on.
+     */
+    public function verifiesTls(): bool
+    {
+        return (bool) config('clockwork.companion.verify_tls', true)
+            && ($this->site->companion_tls_verify ?? true);
+    }
+
+    /**
+     * Refuse a call whose response carries a credential when the connection
+     * to the site is not authenticated. With certificate validation off,
+     * anyone on the network path can answer in the site's place and read the
+     * reply, so a rotated secret or an SSO login link would be handed to them.
+     */
+    private function assertAuthenticatedChannel(string $what): void
+    {
+        if ($this->verifiesTls()) {
+            return;
+        }
+
+        throw new RuntimeException(
+            "{$what} is unavailable for {$this->site->domain} while TLS certificate verification is turned off: "
+            .'the response would travel over a connection that cannot be authenticated. '
+            ."Fix the site's certificate chain and switch verification back on."
+        );
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function health(): array
@@ -679,6 +708,8 @@ class ClockworkCompanionClient
      */
     public function generateSsoLink(string $userLogin, int $ttlSeconds = 60, string $redirectTo = '/wp-admin/'): array
     {
+        $this->assertAuthenticatedChannel('SSO login');
+
         $payload = $this->postJson('/sso/magic-link', [
             'user_login' => $userLogin,
             'ttl_seconds' => $ttlSeconds,
@@ -827,7 +858,7 @@ class ClockworkCompanionClient
                 $page = Http::withHeaders(['User-Agent' => self::USER_AGENT])
                     ->withOptions([
                         'cookies' => $candidateJar,
-                        'verify' => (bool) config('clockwork.companion.verify_tls', false),
+                        'verify' => $this->verifiesTls(),
                         'allow_redirects' => [
                             'max' => 5,
                             'strict' => true,
@@ -854,7 +885,7 @@ class ClockworkCompanionClient
             $up = Http::withHeaders(['User-Agent' => self::USER_AGENT])
                 ->withOptions([
                     'cookies' => $jar,
-                    'verify' => (bool) config('clockwork.companion.verify_tls', false),
+                    'verify' => $this->verifiesTls(),
                     'allow_redirects' => [
                         'max' => 5,
                         'strict' => true,
@@ -1042,7 +1073,7 @@ class ClockworkCompanionClient
                 $page = Http::withHeaders(['User-Agent' => self::USER_AGENT])
                     ->withOptions([
                         'cookies' => $candidateJar,
-                        'verify' => (bool) config('clockwork.companion.verify_tls', false),
+                        'verify' => $this->verifiesTls(),
                         'allow_redirects' => [
                             'max' => 5,
                             'strict' => true,
@@ -1068,7 +1099,7 @@ class ClockworkCompanionClient
             $up = Http::withHeaders(['User-Agent' => self::USER_AGENT])
                 ->withOptions([
                     'cookies' => $jar,
-                    'verify' => (bool) config('clockwork.companion.verify_tls', false),
+                    'verify' => $this->verifiesTls(),
                     'allow_redirects' => [
                         'max' => 5,
                         'strict' => true,
@@ -1271,6 +1302,15 @@ class ClockworkCompanionClient
 
     public function rotateSecret(): array
     {
+        if (! $this->verifiesTls()) {
+            return [
+                'ok' => false,
+                'error_code' => 'tls_verification_disabled',
+                'error' => 'Secret rotation over HTTP is refused while TLS certificate verification is turned off for this site: '
+                    .'the new secret would be returned over a connection that cannot be authenticated.',
+            ];
+        }
+
         $response = $this->post('/secret/rotate', [], ['retries' => 0]);
 
         // MUST salvage-parse, not raw ->json(): on a site that injects output
@@ -1652,20 +1692,13 @@ class ClockworkCompanionClient
             ->withUserAgent(self::USER_AGENT)
             ->withHeaders($headers)
             ->acceptJson()
-            // verify => false matches UptimeProber's stance — browsers do
-            // AIA fetching for missing intermediates (common with GoDaddy /
-            // Sectigo installs that ship the leaf without the chain), but
-            // PHP's cURL does not. The TLS handshake still has to succeed
-            // (so a genuinely-broken cert / wrong protocol / no listener
-            // still fails), and our own HMAC signature in X-Clockwork-
-            // Signature is what gates the WP-side request. Skipping chain
-            // validation here lets us install Companion on sites whose
-            // SSL chain is misconfigured at the origin without first
-            // requiring the operator to fix the chain. The dedicated
-            // clockwork:check-ssl-certs job is where chain validity gets
-            // tracked; it's not this client's job.
+            // The certificate is validated unless verification has been
+            // switched off for this site (see verifiesTls()). The signature
+            // in X-Clockwork-Signature only proves to the site that the
+            // request is ours; nothing proves to us that the response is the
+            // site's except the TLS certificate.
             ->withOptions([
-                'verify' => (bool) ($options['verify'] ?? config('clockwork.companion.verify_tls', false)),
+                'verify' => $this->verifiesTls(),
                 'allow_redirects' => [
                     'max' => 5,
                     'strict' => true,

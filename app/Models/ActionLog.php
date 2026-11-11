@@ -105,6 +105,8 @@ class ActionLog extends Model
 
     public const TYPE_COMPANION_SECRET_ROTATED = 'companion_secret_rotated';
 
+    public const TYPE_COMPANION_TLS_VERIFY_TOGGLED = 'companion_tls_verify_toggled';
+
     public const TYPE_SERVER_UPDATE_REAPED = 'server_update_reaped';
 
     public const TYPE_SERVER_UPDATE_FAILED = 'server_update_failed';
@@ -199,6 +201,8 @@ class ActionLog extends Model
     public const LOCAL_ONLY_TYPES = [
         ...self::OBSERVED_UPDATE_TYPES,
         self::TYPE_THEME_UPDATE_REFUSED,
+        // How Control connects to the site is Control's own configuration.
+        self::TYPE_COMPANION_TLS_VERIFY_TOGGLED,
     ];
 
     protected $fillable = [

@@ -47,7 +47,7 @@ class ReportRecipientsSyncService
                     : ClientReportSchedule::FREQUENCY_MONTHLY,
                 'report_enabled' => (bool) $schedule->is_enabled,
                 'report_last_sent_at' => $schedule->last_sent_at?->toIso8601String(),
-                'report_recipients_updated_at' => ($schedule->updated_at ?? now())->toIso8601String(),
+                'report_recipients_updated_at' => ($schedule->recipients_changed_at ?? $schedule->updated_at ?? now())->toIso8601String(),
             ];
         }
 
@@ -154,8 +154,20 @@ class ReportRecipientsSyncService
             if ($updatedAtRaw !== null) {
                 try {
                     $parsed = Carbon::parse($updatedAtRaw);
-                    $maxSkew = now()->addMinutes(5);
-                    $wpUpdatedAt = $parsed->gt($maxSkew) ? now() : $parsed;
+                    // A stamp from the future cannot be trusted to order
+                    // edits. Clamping it to now() still made it newer than
+                    // anything in Control, so a site with a fast clock (or
+                    // one sending a far-future stamp on purpose) overwrote
+                    // Control's recipients on every sync. Treat it as no
+                    // timestamp at all: Control's side stands.
+                    if ($parsed->gt(now()->addMinutes(5))) {
+                        Log::warning('client_reports.recipient_sync.future_timestamp', [
+                            'site_id' => $site->id,
+                            'reported_at' => $updatedAtRaw,
+                        ]);
+                    } else {
+                        $wpUpdatedAt = $parsed;
+                    }
                 } catch (Throwable) {
                     $wpUpdatedAt = null;
                 }
@@ -188,8 +200,13 @@ class ReportRecipientsSyncService
                 return;
             }
 
+            // Compared against when these settings last really changed in
+            // Control — not updated_at, which every report run and send
+            // bumps. With updated_at, a client who removed a recipient the
+            // day before the monthly run had the old list pushed back.
+            $controlChangedAt = $schedule->recipients_changed_at;
             $isNewer = $wpUpdatedAt !== null
-                && ($schedule->updated_at === null || $wpUpdatedAt->gt($schedule->updated_at));
+                && ($controlChangedAt === null || $wpUpdatedAt->gt($controlChangedAt));
 
             if (! $isNewer) {
                 // Control is newer. If WordPress still shows older values (e.g. an
@@ -222,7 +239,6 @@ class ReportRecipientsSyncService
                 }
 
                 $schedule->fill($updates);
-                $schedule->updated_at = now();
                 $schedule->save();
 
                 $this->logWpSync($site, $currentRecipients, $wpRecipients, $wpFrequency, $wpEnabled);
@@ -231,9 +247,6 @@ class ReportRecipientsSyncService
                 if ($this->wordpressDiffers($schedule, $cn)) {
                     $this->pushToSite($site, $schedule);
                 }
-            } else {
-                // Advance schedule updated_at so we don't re-evaluate on future snapshots
-                $schedule->touch();
             }
 
             return;

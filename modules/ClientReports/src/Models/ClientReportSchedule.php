@@ -16,6 +16,7 @@ use Illuminate\Support\Carbon;
  * @property string $delivery_mode
  * @property array $recipients
  * @property bool $is_enabled
+ * @property ?Carbon $recipients_changed_at when recipients, frequency or is_enabled last really changed
  * @property ?Carbon $last_sent_at
  * @property ?Carbon $next_run_at
  * @property ?Carbon $created_at
@@ -44,6 +45,7 @@ class ClientReportSchedule extends Model
         'delivery_mode',
         'recipients',
         'is_enabled',
+        'recipients_changed_at',
         'last_sent_at',
         'next_run_at',
     ];
@@ -53,9 +55,29 @@ class ClientReportSchedule extends Model
         return [
             'recipients' => 'array',
             'is_enabled' => 'boolean',
+            'recipients_changed_at' => 'datetime',
             'last_sent_at' => 'datetime',
             'next_run_at' => 'datetime',
         ];
+    }
+
+    /**
+     * The settings a client can also edit from WordPress. A change to any of
+     * them is what the recipient sync means by "this side was edited".
+     */
+    public const SYNCED_ATTRIBUTES = ['recipients', 'frequency', 'is_enabled'];
+
+    protected static function booted(): void
+    {
+        // Stamp real edits here, in one place, rather than in every caller:
+        // the sync compares this against WordPress's edit time, so a caller
+        // that forgot to stamp would have its edit overwritten. updated_at
+        // cannot be used — report runs bump it without changing any of these.
+        static::saving(function (self $schedule) {
+            if ($schedule->isDirty(self::SYNCED_ATTRIBUTES) && ! $schedule->isDirty('recipients_changed_at')) {
+                $schedule->recipients_changed_at = $schedule->freshTimestamp();
+            }
+        });
     }
 
     public function site(): BelongsTo

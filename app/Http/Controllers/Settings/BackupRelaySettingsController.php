@@ -287,7 +287,9 @@ class BackupRelaySettingsController extends Controller
 
     public function archives(Site $site, BackupArchiveEnumerator $enumerator): JsonResponse
     {
-        $data = $enumerator->forSite($site);
+        // Never forSite(): its presigned S3 links would let any signed-in
+        // user fetch a full backup and bypass the audited download route.
+        $data = $enumerator->forSiteListing($site, (bool) Auth::user()?->isAdmin());
 
         return response()->json(array_merge([
             'success' => true,

@@ -1477,6 +1477,29 @@
                         {{ $site->companion_last_seen_at?->diffForHumans() ?? 'never' }}
                     </span>
                 </div>
+                @php $companionTlsVerify = (bool) ($site->companion_tls_verify ?? true); @endphp
+                <div class="flex items-center justify-between text-[11px]">
+                    <span class="text-[var(--color-ink-muted)]"
+                          title="Whether Control validates this site's TLS certificate on Companion calls. Turn it off only for an origin whose certificate chain is incomplete; SSO and secret rotation over HTTP are unavailable while it is off.">
+                        TLS certificate:
+                    </span>
+                    <span class="flex items-center gap-2">
+                        <span class="font-medium {{ $companionTlsVerify ? 'text-[var(--color-ink-strong)]' : 'text-amber-600' }}">
+                            {{ $companionTlsVerify ? 'Verified' : 'Not verified' }}
+                        </span>
+                        @if (auth()->user()?->isAdmin())
+                            <form method="POST" action="{{ route('sites.companion.tls-verify', $site) }}" class="inline"
+                                  @if ($companionTlsVerify) onsubmit="return confirm('Turn off TLS certificate verification for Companion calls to this site? SSO and secret rotation over HTTP will be unavailable until it is back on.');" @endif>
+                                @csrf
+                                @method('PATCH')
+                                <input type="hidden" name="verify" value="{{ $companionTlsVerify ? 0 : 1 }}">
+                                <button type="submit" class="btn-pill-nav text-[10px] py-0.5 px-2">
+                                    {{ $companionTlsVerify ? 'Turn off' : 'Turn on' }}
+                                </button>
+                            </form>
+                        @endif
+                    </span>
+                </div>
             </div>
 
             @if ($site->companion_installed)

@@ -143,15 +143,26 @@ class CoreChecksumAllowlist
      * coercing the SSH viewer into reading arbitrary files. Returns the
      * matched bucket name on success, null if the path isn't in the scan.
      */
+    /**
+     * True for a path that stays inside the directory it is joined to: not
+     * absolute, no backslashes or control characters, and no `..` segment.
+     *
+     * `..` is tested as a whole path segment. A substring test would also
+     * reject `shell..php`, which is a perfectly ordinary (and suspicious)
+     * filename an operator needs to be able to open.
+     */
+    public static function isSafeRelativePath(string $path): bool
+    {
+        return $path !== ''
+            && ! str_starts_with($path, '/')
+            && ! str_contains($path, '\\')
+            && preg_match('/[\x00-\x1F\x7F]/', $path) !== 1
+            && ! in_array('..', explode('/', $path), true);
+    }
+
     public function bucketForPathInLatestScan(Site $site, string $path): ?string
     {
-        if (
-            $path === ''
-            || str_contains($path, '..')
-            || str_starts_with($path, '/')
-            || str_contains($path, '\\')
-            || preg_match('/[\r\n\0]/', $path)
-        ) {
+        if (! self::isSafeRelativePath($path)) {
             return null;
         }
 

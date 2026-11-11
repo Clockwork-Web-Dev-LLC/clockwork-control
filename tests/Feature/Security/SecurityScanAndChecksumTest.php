@@ -147,6 +147,64 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
         expect($result->details['modified'])->toBe(['wp-includes/load.php']);
     });
 
+    it('flags a file whose name merely contains ".." instead of silently dropping it', function () {
+        $site = spinupSiteForChecksumVerify();
+
+        // Regression: a path filter discarded any reported path containing
+        // "..". Alongside an ignored warning (here the readme every hardened
+        // site removes) nothing was left to flag, and a planted file was
+        // recorded as "All core files match".
+        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+            fakeSshRawOutput(
+                "Warning: File doesn't exist: readme.html\n"
+                .'Warning: File should not exist: wp-includes/shell..php',
+                1
+            )
+        );
+        $this->mock(PressableCommandRunner::class)->shouldNotReceive('run');
+
+        $result = app(WpCoreChecksumVerifier::class)->verify($site->fresh());
+
+        expect($result->status)->toBe(SiteSecurityScan::STATUS_ISSUES_FOUND);
+        expect($result->details['should_not_exist'])->toBe(['wp-includes/shell..php']);
+        expect($result->modifiedFilesCount)->toBe(1);
+    });
+
+    it('keeps findings with traversal-shaped, absolute or backslashed paths in their bucket', function () {
+        $site = spinupSiteForChecksumVerify();
+
+        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+            fakeSshRawOutput(
+                "Warning: File doesn't verify against checksum: wp-includes/../wp-config.php\n"
+                ."Warning: File should not exist: /etc/passwd\n"
+                .'Warning: File should not exist: wp-admin\\evil.php',
+                1
+            )
+        );
+        $this->mock(PressableCommandRunner::class)->shouldNotReceive('run');
+
+        $result = app(WpCoreChecksumVerifier::class)->verify($site->fresh());
+
+        expect($result->status)->toBe(SiteSecurityScan::STATUS_ISSUES_FOUND);
+        expect($result->details['modified'])->toBe(['wp-includes/../wp-config.php']);
+        expect($result->details['should_not_exist'])->toBe(['/etc/passwd', 'wp-admin\\evil.php']);
+        expect($result->modifiedFilesCount)->toBe(3);
+    });
+
+    it('strips control characters from a reported path but still records the finding', function () {
+        $site = spinupSiteForChecksumVerify();
+
+        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+            fakeSshRawOutput("Warning: File should not exist: wp-includes/a\x00b\x1b[31m.php", 1)
+        );
+        $this->mock(PressableCommandRunner::class)->shouldNotReceive('run');
+
+        $result = app(WpCoreChecksumVerifier::class)->verify($site->fresh());
+
+        expect($result->status)->toBe(SiteSecurityScan::STATUS_ISSUES_FOUND);
+        expect($result->details['should_not_exist'])->toBe(['wp-includes/ab[31m.php']);
+    });
+
     it('reports clean when wp-cli exits 0 with no warnings at all', function () {
         $site = spinupSiteForChecksumVerify();
 
@@ -159,6 +217,16 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
 
         expect($result->status)->toBe(SiteSecurityScan::STATUS_CLEAN);
     });
+});
+
+describe('CoreChecksumAllowlist::isSafeRelativePath', function () {
+    it('accepts ordinary relative paths, including filenames that contain ".."', function (string $path) {
+        expect(CoreChecksumAllowlist::isSafeRelativePath($path))->toBeTrue();
+    })->with(['wp-includes/load.php', 'wp-includes/shell..php', 'wp-admin/a...b/c.php', '..hidden.php']);
+
+    it('rejects paths that can leave the WordPress root or are not displayable', function (string $path) {
+        expect(CoreChecksumAllowlist::isSafeRelativePath($path))->toBeFalse();
+    })->with(['', '/etc/passwd', '../wp-config.php', 'wp-includes/../../x', 'wp-includes/..', 'wp-admin\\evil.php', "a\nb", "a\0b"]);
 });
 
 describe('CoreChecksumAllowlist bucket suppression', function () {
