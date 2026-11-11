@@ -48,7 +48,7 @@ class CoverageChecker
     {
         [$coveredExact, $coveredPrefixes] = $this->buildCoverageSets($pages);
 
-        $candidates = [];
+        $candidates = $this->moduleEntryPoints();
         foreach (self::SCOPE_DIRS as $dir) {
             $candidates = array_merge($candidates, $this->phpFilesIn($dir));
         }
@@ -181,10 +181,35 @@ class CoverageChecker
     }
 
     /**
-     * Direct .php files in a directory — not recursive. Both scope dirs
-     * are flat in this codebase (no Controllers/Api subdirectory, no
-     * Commands subfolders), so this matches how tracks: entries actually
-     * reference them.
+     * Commands and controllers that live in modules. Feature code moved
+     * into `modules/` long after this checker was written, and it kept
+     * looking only under `app/`, so an entire module could ship with no
+     * documentation and never be listed.
+     *
+     * @return list<string> paths relative to repoRoot
+     */
+    private function moduleEntryPoints(): array
+    {
+        $files = [];
+        foreach (glob($this->repoRoot.'/modules/*/src', GLOB_ONLYDIR) ?: [] as $srcDir) {
+            $relativeDir = substr($srcDir, strlen($this->repoRoot) + 1);
+            foreach ($this->phpFilesIn($relativeDir) as $file) {
+                $isCommand = preg_match('#/Commands/[^/]+\.php$#', $file) === 1;
+                $isController = str_ends_with($file, 'Controller.php');
+                if ($isCommand || $isController) {
+                    $files[] = $file;
+                }
+            }
+        }
+
+        return $files;
+    }
+
+    /**
+     * Every .php file under a directory, recursively. The scope dirs were
+     * flat when this was written; controllers have since gained
+     * subdirectories (Auth/, Settings/, Sites/), and a non-recursive scan
+     * left everything in them unchecked.
      *
      * @return list<string> paths relative to repoRoot
      */
@@ -196,12 +221,15 @@ class CoverageChecker
         }
 
         $files = [];
-        foreach (scandir($abs) ?: [] as $name) {
-            if (! str_ends_with($name, '.php')) {
-                continue;
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($abs, \FilesystemIterator::SKIP_DOTS)
+        );
+        foreach ($iterator as $entry) {
+            if ($entry->isFile() && $entry->getExtension() === 'php') {
+                $files[] = substr($entry->getPathname(), strlen($this->repoRoot) + 1);
             }
-            $files[] = $relativeDir.'/'.$name;
         }
+        sort($files);
 
         return $files;
     }

@@ -1,6 +1,8 @@
 <?php
 
+use App\Services\Docs\CoverageChecker;
 use App\Services\Docs\DocPage;
+use App\Services\Docs\GlobExpander;
 use App\Services\Docs\StalenessChecker;
 use Illuminate\Support\Carbon;
 use Symfony\Component\Process\Process;
@@ -168,4 +170,68 @@ it('treats a missing `updated:` date as stale-with-unknown days_behind', functio
 
     expect($result['stale'])->toBeTrue();
     expect($result['days_behind'])->toBeNull();
+});
+
+it('reports a page whose tracked paths no longer exist as stale, with the dead entries listed', function () {
+    $this->tempRepo = makeTempGitRepo();
+    commitFileAt($this->tempRepo, 'app/Live.php', '2026-08-01T12:00:00-04:00');
+
+    $checker = new StalenessChecker($this->tempRepo);
+
+    // Every track is dead: this used to read as "not stale", forever.
+    $allDead = $checker->evaluate(pageTracking(['app/Services/Moved/**', 'app/Gone.php'], '2026-09-01'));
+    expect($allDead['stale'])->toBeTrue()
+        ->and($allDead['dead_tracks'])->toBe(['app/Services/Moved/**', 'app/Gone.php'])
+        ->and($allDead['latest_code_commit'])->toBeNull();
+
+    // One live track that is not newer than the page, one dead: still stale.
+    $mixed = $checker->evaluate(pageTracking(['app/Live.php', 'app/Gone.php'], '2026-09-01'));
+    expect($mixed['stale'])->toBeTrue()
+        ->and($mixed['dead_tracks'])->toBe(['app/Gone.php'])
+        ->and($mixed['days_behind'])->toBe(0);
+
+    $healthy = $checker->evaluate(pageTracking(['app/Live.php'], '2026-09-01'));
+    expect($healthy['stale'])->toBeFalse()->and($healthy['dead_tracks'])->toBe([]);
+});
+
+it('expands a recursive track whose base directory is itself a glob', function () {
+    $this->tempRepo = makeTempGitRepo();
+    commitFileAt($this->tempRepo, 'modules/Alpha/src/Commands/One.php', '2026-08-01T12:00:00-04:00');
+    commitFileAt($this->tempRepo, 'modules/Beta/src/Commands/Two.php', '2026-10-15T12:00:00-04:00');
+    commitFileAt($this->tempRepo, 'modules/Gamma/src/Other.php', '2026-11-01T12:00:00-04:00');
+
+    expect(GlobExpander::expand($this->tempRepo, 'modules/*/src/Commands/**'))
+        ->toBe(['modules/Alpha/src/Commands', 'modules/Beta/src/Commands']);
+
+    // The newer commit under Beta now counts; the unrelated Gamma file does not.
+    $result = (new StalenessChecker($this->tempRepo))->evaluate(pageTracking(['modules/*/src/Commands/**'], '2026-09-01'));
+    expect($result['stale'])->toBeTrue()
+        ->and($result['dead_tracks'])->toBe([])
+        ->and($result['latest_code_commit']->toDateString())->toBe('2026-10-15');
+});
+
+it('lists undocumented controllers in subdirectories and commands and controllers in modules', function () {
+    $this->tempRepo = makeTempGitRepo();
+    foreach ([
+        'app/Http/Controllers/Covered.php',
+        'app/Http/Controllers/Sites/NestedController.php',
+        'app/Console/Commands/TopLevelCommand.php',
+        'modules/Alpha/src/Commands/AlphaCommand.php',
+        'modules/Alpha/src/Http/Controllers/AlphaController.php',
+        'modules/Alpha/src/AlphaSettingsController.php',
+        'modules/Alpha/src/Services/NotAnEntryPoint.php',
+        'modules/Beta/src/Commands/BetaCommand.php',
+    ] as $file) {
+        commitFileAt($this->tempRepo, $file, '2026-08-01T12:00:00-04:00');
+    }
+
+    $pages = collect([pageTracking(['app/Http/Controllers/Covered.php', 'modules/Beta/**'], '2026-09-01')]);
+
+    expect((new CoverageChecker($this->tempRepo))->undocumented($pages))->toBe([
+        'app/Console/Commands/TopLevelCommand.php',
+        'app/Http/Controllers/Sites/NestedController.php',
+        'modules/Alpha/src/AlphaSettingsController.php',
+        'modules/Alpha/src/Commands/AlphaCommand.php',
+        'modules/Alpha/src/Http/Controllers/AlphaController.php',
+    ]);
 });

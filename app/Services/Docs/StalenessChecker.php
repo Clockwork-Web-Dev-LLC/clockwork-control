@@ -32,18 +32,27 @@ class StalenessChecker
     ) {}
 
     /**
-     * @return array{stale: bool, latest_code_commit: ?Carbon, days_behind: ?int, tracked_paths: list<string>}
+     * `dead_tracks` lists the page's `tracks:` entries that match nothing in
+     * the repository — the code they pointed at was moved, renamed or
+     * deleted. Such an entry can never report a newer commit, so a page
+     * whose tracks had all gone dead used to look permanently fresh. A page
+     * with any dead track is reported stale: its frontmatter, and probably
+     * its content, no longer describes the code.
+     *
+     * @return array{stale: bool, latest_code_commit: ?Carbon, days_behind: ?int, tracked_paths: list<string>, dead_tracks: list<string>}
      */
     public function evaluate(DocPage $page): array
     {
         $tracks = $page->tracks;
         if ($tracks === []) {
-            return ['stale' => false, 'latest_code_commit' => null, 'days_behind' => null, 'tracked_paths' => []];
+            return ['stale' => false, 'latest_code_commit' => null, 'days_behind' => null, 'tracked_paths' => [], 'dead_tracks' => []];
         }
+
+        $dead = $this->deadTracks($tracks);
 
         $latest = $this->latestCommitAcross($tracks);
         if ($latest === null) {
-            return ['stale' => false, 'latest_code_commit' => null, 'days_behind' => null, 'tracked_paths' => $tracks];
+            return ['stale' => $dead !== [], 'latest_code_commit' => null, 'days_behind' => null, 'tracked_paths' => $tracks, 'dead_tracks' => $dead];
         }
 
         if ($page->updated === null) {
@@ -53,6 +62,7 @@ class StalenessChecker
                 'latest_code_commit' => $latest,
                 'days_behind' => null,
                 'tracked_paths' => $tracks,
+                'dead_tracks' => $dead,
             ];
         }
 
@@ -63,11 +73,24 @@ class StalenessChecker
         $stale = $latest->copy()->startOfDay()->gt($page->updated->copy()->startOfDay());
 
         return [
-            'stale' => $stale,
+            'stale' => $stale || $dead !== [],
             'latest_code_commit' => $latest,
             'days_behind' => $stale ? (int) $page->updated->diffInDays($latest) : 0,
             'tracked_paths' => $tracks,
+            'dead_tracks' => $dead,
         ];
+    }
+
+    /**
+     * @param  list<string>  $tracks
+     * @return list<string>
+     */
+    private function deadTracks(array $tracks): array
+    {
+        return array_values(array_filter(
+            $tracks,
+            fn (string $track): bool => GlobExpander::expand($this->repoRoot, $track) === [],
+        ));
     }
 
     /**
