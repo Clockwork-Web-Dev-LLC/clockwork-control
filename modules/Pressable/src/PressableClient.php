@@ -425,6 +425,12 @@ class PressableClient
         return $token;
     }
 
+    /** Lower-cased host of the Pressable API base URL. */
+    public function apiHost(): string
+    {
+        return strtolower((string) parse_url((string) $this->baseUrl, PHP_URL_HOST));
+    }
+
     public function getAccessToken(): string
     {
         return $this->accessToken();
