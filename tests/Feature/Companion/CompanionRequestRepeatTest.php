@@ -4,6 +4,7 @@ namespace Tests\Feature\Companion;
 
 use App\Models\Site;
 use App\Services\Companion\ClockworkCompanionClient;
+use App\Support\SsrfGuard;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -154,5 +155,22 @@ describe('documented non-2xx outcomes', function () {
 
         expect(fn () => (new ClockworkCompanionClient(repeatTestSite()))->malwareScan())
             ->toThrow(\RuntimeException::class, 'HTTP 500');
+    });
+});
+
+describe('address pinning', function () {
+    it('connects a signed request to the address the SSRF check validated', function () {
+        SsrfGuard::fake(['repeat-site.example' => ['9.9.9.9']]);
+        $seen = new \ArrayObject;
+        Http::globalMiddleware(fn (callable $handler) => function ($request, array $options) use ($handler, $seen) {
+            $seen->append($options['curl'][CURLOPT_RESOLVE] ?? null);
+
+            return $handler($request, $options);
+        });
+        Http::fake(['*' => Http::response(['ok' => true], 200)]);
+
+        (new ClockworkCompanionClient(repeatTestSite()))->health();
+
+        expect($seen->getArrayCopy())->toBe([['repeat-site.example:443:9.9.9.9']]);
     });
 });

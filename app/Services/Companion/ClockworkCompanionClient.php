@@ -906,12 +906,13 @@ class ClockworkCompanionClient
                 return ['ok' => false, 'slug' => $slug, 'before_version' => $beforeVersion, 'after_version' => null, 'was_active' => $wasActive, 'reactivated' => false, 'messages' => [$session['detail']], 'elapsed_ms' => 0, 'error' => $session['error']];
             }
             $jar = $session['jar'];
+            $pinned = $session['pinned'];
             $nonce = $session['nonce'];
             $baseUrl = $session['base_url'];
 
             $slugDir = explode('/', $slug)[0];
             $up = Http::withHeaders(['User-Agent' => self::USER_AGENT])
-                ->withOptions([
+                ->withOptions($pinned + [
                     'cookies' => $jar,
                     'verify' => $this->verifiesTls(),
                     'allow_redirects' => [
@@ -991,7 +992,7 @@ class ClockworkCompanionClient
      * our plugin and theme changes to a person who never made them. With no
      * agency account on the site there is no fallback to "the first admin".
      *
-     * @return array{jar: CookieJar, nonce: string, base_url: string}|array{error: string, detail: string}
+     * @return array{jar: CookieJar, pinned: array<string, mixed>, nonce: string, base_url: string}|array{error: string, detail: string}
      */
     private function openAdminAjaxSession(string $landingPath): array
     {
@@ -1035,11 +1036,11 @@ class ClockworkCompanionClient
                 continue;
             }
 
-            SsrfGuard::assertPublic($ssoUrl);
+            $pinned = SsrfGuard::pinnedOptions($ssoUrl);
 
             $jar = new CookieJar;
             $page = Http::withHeaders(['User-Agent' => self::USER_AGENT])
-                ->withOptions([
+                ->withOptions($pinned + [
                     'cookies' => $jar,
                     'verify' => $this->verifiesTls(),
                     'allow_redirects' => [
@@ -1055,6 +1056,7 @@ class ClockworkCompanionClient
             if (preg_match('/"ajax_nonce":"([a-f0-9]+)"/i', $page->body(), $m)) {
                 return [
                     'jar' => $jar,
+                    'pinned' => $pinned,
                     'nonce' => $m[1],
                     // generateSsoLink() only returns URLs on a host Control
                     // has on record for this site, so this is one of ours.
@@ -1201,11 +1203,12 @@ class ClockworkCompanionClient
                 return ['ok' => false, 'slug' => $slug, 'before_version' => $beforeVersion, 'after_version' => null, 'was_active' => $wasActive, 'reactivated' => false, 'messages' => [$session['detail']], 'elapsed_ms' => 0, 'error' => $session['error']];
             }
             $jar = $session['jar'];
+            $pinned = $session['pinned'];
             $nonce = $session['nonce'];
             $baseUrl = $session['base_url'];
 
             $up = Http::withHeaders(['User-Agent' => self::USER_AGENT])
-                ->withOptions([
+                ->withOptions($pinned + [
                     'cookies' => $jar,
                     'verify' => $this->verifiesTls(),
                     'allow_redirects' => [
@@ -1878,7 +1881,10 @@ class ClockworkCompanionClient
         // 2 = one retry after first failure). Default 2 = single retry.
         $retries = max(1, (int) ($options['retries'] ?? 2));
 
-        SsrfGuard::assertPublic($this->buildUrl($route));
+        // Connect to the addresses just checked rather than letting cURL
+        // resolve the name again (see SsrfGuard::pinnedOptions()). Covers the
+        // ?rest_route= fallback too: same host and port.
+        $pinned = SsrfGuard::pinnedOptions($this->buildUrl($route));
 
         return Http::timeout($options['timeout'] ?? $this->timeout)
             ->withUserAgent(self::USER_AGENT)
@@ -1889,7 +1895,7 @@ class ClockworkCompanionClient
             // in X-Clockwork-Signature only proves to the site that the
             // request is ours; nothing proves to us that the response is the
             // site's except the TLS certificate.
-            ->withOptions([
+            ->withOptions($pinned + [
                 'verify' => $this->verifiesTls(),
                 'allow_redirects' => [
                     'max' => 5,

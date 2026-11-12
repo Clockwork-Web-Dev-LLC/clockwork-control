@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\Site;
 use App\Support\Settings;
+use App\Support\SsrfGuard;
 use Illuminate\Console\Command;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
@@ -117,12 +118,18 @@ class VerifyCanarySiteHealth extends Command
     private function probe(string $url, int $timeout, bool $allowRedirects): array
     {
         try {
+            // Site domains are operator- and import-supplied: refuse private
+            // targets, connect to the checked address, re-check redirects.
             $request = Http::timeout($timeout)
                 ->withUserAgent('ClockworkControl-HealthCheck/1.0')
-                ->withOptions(['verify' => false]); // skip cert errors for staging sites
+                ->withOptions(SsrfGuard::pinnedOptions($url) + ['verify' => false]); // skip cert errors for staging sites
 
             $response = $allowRedirects
-                ? $request->get($url)
+                ? $request->withOptions(['allow_redirects' => [
+                    'max' => 5,
+                    'protocols' => ['http', 'https'],
+                    'on_redirect' => SsrfGuard::onRedirect(),
+                ]])->get($url)
                 : $request->withOptions(['allow_redirects' => false])->get($url);
 
             $status = $response->status();
