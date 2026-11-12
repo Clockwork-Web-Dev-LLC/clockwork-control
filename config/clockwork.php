@@ -563,6 +563,10 @@ return [
         // plugin's folder belongs to an unrelated directory plugin (a private
         // plugin sharing a public slug). Themes are always checked.
         'plugin_identity_check' => (bool) env('CLOCKWORK_UPDATES_PLUGIN_IDENTITY_CHECK', true),
+        // The stale-job reaper fails a long-pending update only when the
+        // update queue has made no progress for this many minutes (or, on
+        // the database queue driver, when no queued job exists for it).
+        'stalled_queue_minutes' => (int) env('CLOCKWORK_UPDATES_STALLED_QUEUE_MINUTES', 30),
     ],
 
     // RDAP Domain Expiration & Registrar tracking settings.

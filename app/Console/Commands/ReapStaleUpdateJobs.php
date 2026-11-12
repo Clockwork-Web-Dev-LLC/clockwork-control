@@ -6,7 +6,7 @@ use App\Models\PluginUpdateJob;
 use App\Services\Chat\ChatNotifier;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -20,23 +20,25 @@ use Throwable;
  *   the kernel won't interrupt. The row stays 'running', the per-row badge
  *   keeps spinning, no progress.
  *
- * Pass 2 — STUCK PENDING (60 min threshold)
- *   Real bug we caught the morning of 2026-06-18: AbstractRunUpdate's
- *   `Cache::lock("site_update:{site_id}", 300)` contention path calls
- *   `$this->release(15)` and returns early. The Laravel worker logs the
- *   job as DONE (no exception thrown), the queue entry vanishes, but the
- *   plugin_update_jobs row never moves past 'pending'. After 3 release
- *   cycles → MaxAttemptsExceeded → failed_jobs entry — but again, the
- *   plugin_update_jobs row stays 'pending'. Result: orphaned rows
- *   forever, the "Batch starting…" banner stays up on /updates, the
- *   user thinks nothing is happening. 60 min is far past any legitimate
- *   "queued waiting for worker" window — worst-case a 200-job batch at
- *   ~10s/job is ~33 min — so 60 min reaps only truly stuck rows.
+ * Pass 2 — STUCK PENDING
+ *   A pending row whose queue entry was lost (a worker silently dropped
+ *   it, or Laravel failed it without its failed() running) never moves on
+ *   and keeps the "Batch starting…" banner up on /updates.
  *
- *   This pass also CLEARS the orphaned Cache::lock for each affected site.
- *   That lock has a 300s TTL so it should be gone already, but if the
- *   site has been stuck in a contention loop the lock may have been
- *   periodically refreshed by other (also-stuck) jobs. Defensive cleanup.
+ *   Age alone can't tell that apart from a row that is simply waiting its
+ *   turn: the nightly batch runs serially on one worker for hours, so its
+ *   tail rows are legitimately pending long after they were queued — and
+ *   reaping them by age failed them (with a failure ping each) only for the
+ *   worker to skip them silently when it got there. So a pending row older
+ *   than STUCK_PENDING_THRESHOLD_MINUTES is reaped only when
+ *     - the update queue has made no progress (no row started or finished)
+ *       for clockwork.site_updates.stalled_queue_minutes, or
+ *     - the database queue holds no job for it (database driver only; for
+ *       other drivers this signal is unavailable and only a stall reaps).
+ *
+ *   Site locks are not touched: each is owned by its job row and expires on
+ *   its own a little after the job timeout, and force-releasing one here
+ *   could let a second update race one that is still running.
  *
  * Scheduled hourly. Idempotent — re-running over an already-reaped row
  * is a no-op (filters require live status + age past threshold).
@@ -56,7 +58,7 @@ class ReapStaleUpdateJobs extends Command
 
     protected $signature = 'clockwork:reap-stale-update-jobs';
 
-    protected $description = 'Flip plugin_update_jobs rows orphaned in running (>10 min) or pending (>60 min) to failed.';
+    protected $description = 'Flip plugin_update_jobs rows orphaned in running (>10 min) or in pending (lost from a stalled or empty queue) to failed.';
 
     public function handle(ChatNotifier $chatNotifier): int
     {
@@ -79,34 +81,34 @@ class ReapStaleUpdateJobs extends Command
         }
 
         // Pass 2: orphaned pending
-        $stuckPending = PluginUpdateJob::query()
+        $candidates = PluginUpdateJob::query()
             ->where('status', PluginUpdateJob::STATUS_PENDING)
             ->where('queued_at', '<', $stuckPendingCutoff)
             ->get();
 
-        $sitesToUnlock = [];
-        foreach ($stuckPending as $row) {
-            $row->forceFill([
-                'status' => PluginUpdateJob::STATUS_FAILED,
-                'error' => 'reaped: orphaned in pending state past '.self::STUCK_PENDING_THRESHOLD_MINUTES.' min threshold (Cache::lock contention loop or worker silently dropped the job — re-queue from the UI to retry)',
-                'completed_at' => $now,
-            ])->save();
-            $sitesToUnlock[$row->site_id] = true;
-        }
+        $stuckPending = collect();
+        if ($candidates->isNotEmpty()) {
+            $stalledMinutes = max(5, (int) config('clockwork.site_updates.stalled_queue_minutes', 30));
+            $progressCutoff = $now->copy()->subMinutes($stalledMinutes);
+            // Rows pass 1 just reaped are not progress: their worker died.
+            $queueStalled = ! PluginUpdateJob::query()
+                ->whereNotIn('id', $stuckRunning->pluck('id')->all())
+                ->where(fn ($q) => $q->where('started_at', '>=', $progressCutoff)->orWhere('completed_at', '>=', $progressCutoff))
+                ->exists();
+            $queuedIds = $queueStalled ? null : $this->queuedJobRowIds();
 
-        // Clear orphaned site_update Cache locks so the next retry/redispatch
-        // for these sites doesn't immediately hit the same contention loop.
-        // Laravel's Cache::lock with the same key is acquired via lock()->get();
-        // we forcibly release by reconstructing the lock and calling forceRelease().
-        $unlocked = 0;
-        foreach (array_keys($sitesToUnlock) as $siteId) {
-            try {
-                Cache::lock('site_update:'.$siteId)->forceRelease();
-                $unlocked++;
-            } catch (Throwable $e) {
-                // Lock driver may not support forceRelease on every backend;
-                // log + continue rather than abort the whole reaper run.
-                $this->warn("  could not forceRelease site_update:{$siteId} — {$e->getMessage()}");
+            $stuckPending = $candidates->filter(
+                fn (PluginUpdateJob $row) => $queueStalled || ($queuedIds !== null && ! isset($queuedIds[$row->id]))
+            )->values();
+
+            foreach ($stuckPending as $row) {
+                $row->forceFill([
+                    'status' => PluginUpdateJob::STATUS_FAILED,
+                    'error' => $queueStalled
+                        ? 'reaped: still pending and the update queue made no progress for '.$stalledMinutes.' min (worker stopped?) — re-queue from the UI to retry'
+                        : 'reaped: pending but no queued job exists for it (dropped from the queue) — re-queue from the UI to retry',
+                    'completed_at' => $now,
+                ])->save();
             }
         }
 
@@ -135,13 +137,43 @@ class ReapStaleUpdateJobs extends Command
         }
 
         $this->warn(sprintf(
-            'Reaped %d stale update job(s): %d stuck-running, %d stuck-pending. Force-released %d site_update lock(s).',
+            'Reaped %d stale update job(s): %d stuck-running, %d stuck-pending.',
             $totalReaped,
             $stuckRunning->count(),
             $stuckPending->count(),
-            $unlocked,
         ));
 
         return self::SUCCESS;
+    }
+
+    /**
+     * plugin_update_jobs ids that still have a job waiting in the database
+     * queue, or null when that can't be known (another queue driver).
+     *
+     * @return ?array<int, true>
+     */
+    private function queuedJobRowIds(): ?array
+    {
+        $connection = (string) config('queue.default');
+        if (config("queue.connections.{$connection}.driver") !== 'database') {
+            return null;
+        }
+
+        $table = (string) config("queue.connections.{$connection}.table", 'jobs');
+        try {
+            $ids = [];
+            foreach (DB::connection(config("queue.connections.{$connection}.connection"))->table($table)->where('queue', 'plugin-updates')->pluck('payload') as $payload) {
+                $command = json_decode((string) $payload, true)['data']['command'] ?? '';
+                if (is_string($command) && preg_match('/jobRowId";i:(\d+);/', $command, $m) === 1) {
+                    $ids[(int) $m[1]] = true;
+                }
+            }
+
+            return $ids;
+        } catch (Throwable $e) {
+            Log::warning('reap_stale_update_jobs.queue_inspect_failed', ['error' => $e->getMessage()]);
+
+            return null;
+        }
     }
 }

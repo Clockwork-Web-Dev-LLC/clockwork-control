@@ -3,9 +3,11 @@
 namespace Tests\Feature\Console;
 
 use App\Console\Commands\ReapStaleUpdateJobs;
+use App\Jobs\RunPluginUpdate;
 use App\Models\PluginUpdateJob;
 use App\Models\Site;
 use App\Services\Chat\ChatNotifier;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /*
@@ -190,5 +192,73 @@ describe('no-op run', function () {
         $this->artisan('clockwork:reap-stale-update-jobs')->assertSuccessful();
 
         expect($job->refresh()->status)->toBe(PluginUpdateJob::STATUS_COMPLETE);
+    });
+});
+
+describe('pass 2: a long nightly batch that is still being worked through', function () {
+    it('leaves a long-pending row alone while the queue is making progress and its job is still queued', function () {
+        config(['queue.default' => 'database']);
+        $site = Site::factory()->create(['is_inactive' => false]);
+        $batch = 'nightly-'.substr((string) Str::uuid(), 0, 28);
+
+        // The worker finished another row of the batch a few minutes ago.
+        PluginUpdateJob::factory()->for($site)->create([
+            'status' => PluginUpdateJob::STATUS_COMPLETE,
+            'queued_at' => now()->subMinutes(200),
+            'started_at' => now()->subMinutes(6),
+            'completed_at' => now()->subMinutes(5),
+            'batch_id' => $batch,
+        ]);
+        $tail = PluginUpdateJob::factory()->for($site)->create([
+            'status' => PluginUpdateJob::STATUS_PENDING,
+            'queued_at' => now()->subMinutes(200),
+            'batch_id' => $batch,
+        ]);
+        RunPluginUpdate::dispatch($tail->id);
+        expect(DB::table('jobs')->count())->toBe(1);
+
+        $this->mock(ChatNotifier::class, fn ($mock) => $mock->shouldReceive('pluginUpdateFailed')->never());
+
+        $this->artisan('clockwork:reap-stale-update-jobs')->assertSuccessful();
+
+        expect($tail->refresh()->status)->toBe(PluginUpdateJob::STATUS_PENDING);
+    });
+
+    it('reaps a long-pending row that has no queued job, even while the queue is making progress', function () {
+        config(['queue.default' => 'database']);
+        $site = Site::factory()->create(['is_inactive' => false]);
+
+        PluginUpdateJob::factory()->for($site)->create([
+            'status' => PluginUpdateJob::STATUS_COMPLETE,
+            'started_at' => now()->subMinutes(3),
+            'completed_at' => now()->subMinutes(2),
+        ]);
+        $orphan = PluginUpdateJob::factory()->for($site)->create([
+            'status' => PluginUpdateJob::STATUS_PENDING,
+            'queued_at' => now()->subMinutes(90),
+            'batch_id' => (string) Str::uuid(),
+        ]);
+
+        $this->artisan('clockwork:reap-stale-update-jobs')->assertSuccessful();
+
+        expect($orphan->refresh()->status)->toBe(PluginUpdateJob::STATUS_FAILED)
+            ->and($orphan->error)->toContain('no queued job');
+    });
+
+    it('cannot see the queue on a non-database driver, so it reaps only when the queue is stalled', function () {
+        $site = Site::factory()->create(['is_inactive' => false]);
+        PluginUpdateJob::factory()->for($site)->create([
+            'status' => PluginUpdateJob::STATUS_COMPLETE,
+            'started_at' => now()->subMinutes(3),
+            'completed_at' => now()->subMinutes(2),
+        ]);
+        $row = PluginUpdateJob::factory()->for($site)->create([
+            'status' => PluginUpdateJob::STATUS_PENDING,
+            'queued_at' => now()->subMinutes(90),
+        ]);
+
+        $this->artisan('clockwork:reap-stale-update-jobs')->assertSuccessful();
+
+        expect($row->refresh()->status)->toBe(PluginUpdateJob::STATUS_PENDING);
     });
 });
