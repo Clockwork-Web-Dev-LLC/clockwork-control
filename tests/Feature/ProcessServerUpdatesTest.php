@@ -222,4 +222,44 @@ class ProcessServerUpdatesTest extends TestCase
         $this->assertSame(ServerUpdateSnapshot::STATUS_OK, $snapshot->poll_status);
         $this->assertSame(0, $snapshot->total_updates);
     }
+
+    public function test_a_reboot_window_that_passed_before_processing_is_not_turned_into_an_immediate_reboot(): void
+    {
+        Http::fake();
+        $server = $this->makeQueuedServer();
+        $server->update([
+            'update_queued_at' => now()->subHours(3),
+            'scheduled_reboot_at' => now()->subHour()->startOfMinute(),
+        ]);
+        $window = now()->subHour()->format('H:i');
+
+        $this->mock(ServerUpdater::class, function ($mock) use ($server, $window) {
+            $mock->shouldReceive('update')
+                ->once()
+                ->withArgs(fn ($srv, $rebootAt, $alwaysReboot) => $srv->id === $server->id && $rebootAt === $window && $alwaysReboot === false)
+                ->andReturn(['ok' => true, 'output' => 'ok', 'reboot_required_after' => true, 'reboot_scheduled' => true, 'nginx_state_after' => 'active']);
+        });
+        $this->mock(AptUpdateProbe::class, fn ($mock) => $mock->shouldReceive('probe')->andThrow(new \RuntimeException('not relevant')));
+
+        $this->artisan('clockwork:process-server-updates')->assertSuccessful();
+    }
+
+    public function test_a_failed_update_keeps_the_upgrade_and_reboot_flags(): void
+    {
+        Http::fake();
+        $server = $this->makeQueuedServer();
+        $server->update(['upgrade_required' => true, 'reboot_required' => true]);
+
+        $this->mock(ServerUpdater::class, function ($mock) {
+            $mock->shouldReceive('update')->once()->andReturn([
+                'ok' => false, 'output' => 'E: dpkg was interrupted', 'reboot_required_after' => false, 'reboot_scheduled' => false, 'nginx_state_after' => 'active',
+            ]);
+        });
+
+        $this->artisan('clockwork:process-server-updates')->assertSuccessful();
+
+        $server->refresh();
+        $this->assertTrue((bool) $server->upgrade_required);
+        $this->assertTrue((bool) $server->reboot_required);
+    }
 }

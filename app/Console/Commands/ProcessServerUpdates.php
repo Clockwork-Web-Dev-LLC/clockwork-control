@@ -76,9 +76,19 @@ class ProcessServerUpdates extends Command
                 continue;
             }
 
-            $alwaysReboot = $server->scheduled_reboot_at !== null && $server->scheduled_reboot_at->isPast();
-            $rebootAt = ($server->scheduled_reboot_at && ! $alwaysReboot)
-                ? $server->scheduled_reboot_at->format('H:i')
+            // "Reboot immediately" (Operations page) is queued with
+            // scheduled_reboot_at = the queue time itself. Anything later
+            // is an operator-chosen window: pass its HH:MM (server-local
+            // wall clock, see ServerUpdateController) even when the
+            // processor only gets to it after that time — shutdown(8) then
+            // takes the next occurrence. A window that has passed must never
+            // turn into "reboot now", nor into a reboot the update didn't
+            // need.
+            $scheduled = $server->scheduled_reboot_at;
+            $alwaysReboot = $scheduled !== null
+                && ($server->update_queued_at === null || $scheduled->lessThanOrEqualTo($server->update_queued_at->copy()->addMinute()));
+            $rebootAt = ($scheduled !== null && ! $alwaysReboot)
+                ? $scheduled->copy()->setTimezone(config('app.timezone', 'UTC'))->format('H:i')
                 : null;
 
             Log::info('process_server_updates.start', [
@@ -97,15 +107,19 @@ class ProcessServerUpdates extends Command
                 'nginx_state_after' => $result['nginx_state_after'],
             ]);
 
-            $server->update([
+            $fields = [
                 'update_status' => $result['ok'] ? Server::UPDATE_STATUS_COMPLETED : Server::UPDATE_STATUS_FAILED,
                 'update_completed_at' => Carbon::now(),
                 'last_update_log' => $result['output'],
-                // Now that we've upgraded, refresh the local mirror of the SpinupWP
-                // booleans with the truth from the server itself.
-                'reboot_required' => $result['reboot_required_after'],
-                'upgrade_required' => false,
-            ]);
+            ];
+            if ($result['ok']) {
+                // Now that we've upgraded, refresh the local mirror of the
+                // SpinupWP booleans with the truth from the server itself.
+                // A failed run proves neither, so they keep their values.
+                $fields['reboot_required'] = $result['reboot_required_after'];
+                $fields['upgrade_required'] = false;
+            }
+            $server->update($fields);
 
             if (! $result['ok']) {
                 $excerpt = Str::limit((string) $result['output'], 500);

@@ -70,7 +70,7 @@ describe('queue', function () {
             ->post(route('servers.update.queue', $server), ['reboot_at' => '11:30']);
 
         $response->assertSessionHas('status');
-        expect(session('status'))->toContain('Reboot will be scheduled for 11:30');
+        expect(session('status'))->toContain('scheduled for 11:30 server-local time');
 
         $fresh = $server->fresh();
         expect($fresh->update_status)->toBe(Server::UPDATE_STATUS_QUEUED);
@@ -116,6 +116,16 @@ describe('queue', function () {
 
         $response->assertSessionHas('status_error', 'An update is already queued or running for this server.');
         expect($server->fresh()->update_status)->toBe(Server::UPDATE_STATUS_RUNNING);
+    });
+
+    it('rejects an out-of-range reboot_at such as 99:99', function () {
+        $server = Server::factory()->create();
+
+        $this->actingAs(User::factory()->create())
+            ->post(route('servers.update.queue', $server), ['reboot_at' => '99:99'])
+            ->assertSessionHasErrors('reboot_at');
+
+        expect($server->fresh()->update_status)->not->toBe(Server::UPDATE_STATUS_QUEUED);
     });
 
     it('rejects a malformed reboot_at value via validation', function () {
