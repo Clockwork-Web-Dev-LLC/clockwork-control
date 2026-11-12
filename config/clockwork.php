@@ -509,6 +509,12 @@ return [
         // back so we can still attach sites whose last invoice was years ago.
         'customer_link_window_days' => env('CLOCKWORK_BILL_COM_CUSTOMER_LINK_WINDOW_DAYS', 1095),
         'care_plan_window_days' => env('CLOCKWORK_BILL_COM_CARE_PLAN_WINDOW_DAYS', 400),
+        // The care-plan sync refuses to switch more sites off in one run than
+        // the larger of this many, or this share of the sites currently on a
+        // plan; a bigger drop is far likelier a partial Bill.com answer than
+        // real cancellations. Override once with --allow-mass-off.
+        'care_plan_max_off_count' => env('CLOCKWORK_BILL_COM_CARE_PLAN_MAX_OFF_COUNT', 3),
+        'care_plan_max_off_share' => env('CLOCKWORK_BILL_COM_CARE_PLAN_MAX_OFF_SHARE', 0.25),
     ],
 
     // Modules Directory Feed. Queries the official Clockwork Control directory
