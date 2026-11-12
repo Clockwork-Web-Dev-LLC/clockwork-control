@@ -203,6 +203,9 @@ class ActionLog extends Model
         self::TYPE_THEME_UPDATE_REFUSED,
         // How Control connects to the site is Control's own configuration.
         self::TYPE_COMPANION_TLS_VERIFY_TOGGLED,
+        // Operator tooling: a snippet's error text can echo what the code
+        // did, and none of it belongs in the client's own activity log.
+        self::TYPE_CODE_SNIPPET_EXECUTED,
     ];
 
     protected $fillable = [
