@@ -26,7 +26,7 @@
     $moduleState = app(\Modules\Core\ModuleStateResolver::class);
     $refreshPanel = match (true) {
         $server->spinupwp_id !== null && $moduleState->isEnabled('spinupwp') => 'spinupwp',
-        $server->provider === Server::PROVIDER_GRIDPANE && $moduleState->isEnabled('gridpane') => 'gridpane',
+        $server->isGridPane() && $moduleState->isEnabled('gridpane') => 'gridpane',
         $server->turnkeywp_server_id !== null && $moduleState->isEnabled('turnkeywp') => 'turnkeywp',
         default => null,
     };

@@ -140,11 +140,9 @@ function roleBoundaryOperatorRoutes(): array
  */
 function roleBoundaryExternallyOwnedRoutes(): array
 {
-    return [
-        'settings.exploit-shield.unban',
-        'settings.exploit-shield.toggle-ban',
-        'settings.exploit-shield.scan',
-    ];
+    // Exploit Shield's unban, toggle-ban and scan routes are admin-only now
+    // and are judged like every other route.
+    return [];
 }
 
 /**
@@ -303,6 +301,7 @@ it('keeps the routes this boundary was drawn around behind admin', function (str
     'servers.ban', 'servers.toggleIgnore', 'servers.toggleAutoBanLlar', 'servers.toggleAutoBanWordfence',
     'review-queue.toggleAutoApprove', 'review-queue.bulkApprove', 'review-queue.bulkDismiss',
     'blocked-ips.unban', 'sites.bans.unban', 'sites.bans.unban-all',
+    'settings.exploit-shield.unban', 'settings.exploit-shield.toggle-ban', 'settings.exploit-shield.scan',
     // Credentials and Companion trust.
     'sites.companion.install', 'sites.contact-form.install-companion', 'sites.contact-form.rotate-secret',
     'sites.fetch-db-creds', 'issues.fetch-all-db-creds', 'sites.store', 'sites.gatekeeper.update', 'sites.gatekeeper.push',
