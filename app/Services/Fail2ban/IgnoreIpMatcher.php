@@ -37,8 +37,8 @@ class IgnoreIpMatcher
 
         $this->load();
 
-        if (in_array($ip, $this->loaded['exact'], true)) {
-            return 'fleet IP / loopback';
+        if (in_array(self::normalize($ip), $this->loaded['exact'], true)) {
+            return 'fleet IP / Control egress IP / loopback';
         }
 
         $isV4 = (bool) filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4);
@@ -71,11 +71,22 @@ class IgnoreIpMatcher
             if (str_contains($entry, '/')) {
                 str_contains($entry, ':') ? $v6[] = $entry : $v4[] = $entry;
             } else {
-                $exact[] = $entry;
+                $exact[] = self::normalize($entry);
             }
         }
 
         $this->loaded = ['v4' => $v4, 'v6' => $v6, 'exact' => $exact];
+    }
+
+    /**
+     * Canonical text form, so `2001:DB8:0::1` and `2001:db8::1` compare equal.
+     */
+    private static function normalize(string $ip): string
+    {
+        $packed = @inet_pton($ip);
+        $text = $packed === false ? false : @inet_ntop($packed);
+
+        return $text === false ? $ip : $text;
     }
 
     private function ipv4InCidr(string $ip, string $cidr): bool

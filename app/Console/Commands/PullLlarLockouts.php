@@ -9,6 +9,7 @@ use App\Models\Site;
 use App\Services\Chat\ChatNotifier;
 use App\Services\Fail2ban\Fail2banClient;
 use App\Services\Fail2ban\IgnoreIpMatcher;
+use App\Services\Fail2ban\SiteReportedIpFilter;
 use App\Services\Ingest\IngestScheduleGate;
 use App\Services\Llar\LlarLockoutPuller;
 use Illuminate\Console\Command;
@@ -62,7 +63,7 @@ class PullLlarLockouts extends Command
         foreach ($serverlessSites as $site) {
             $totals['sites']++;
             // Serverless sites (e.g. Pressable) have no fail2ban server, so auto_ban is always false.
-            $this->pullForSite(null, $site, $puller, $fail2ban, $ignoreMatcher, false, $dryRun, $chat, $totals);
+            $this->pullForSiteSafely(null, $site, $puller, $fail2ban, $ignoreMatcher, false, $dryRun, $chat, $totals);
         }
 
         $msg = sprintf(
@@ -154,7 +155,7 @@ class PullLlarLockouts extends Command
         /** @var Site $site */
         foreach ($sites as $site) {
             $stats['sites']++;
-            $this->pullForSite($server, $site, $puller, $fail2ban, $ignoreMatcher, $autoBan, $dryRun, $chat, $stats);
+            $this->pullForSiteSafely($server, $site, $puller, $fail2ban, $ignoreMatcher, $autoBan, $dryRun, $chat, $stats);
         }
 
         if (! $dryRun) {
@@ -162,6 +163,35 @@ class PullLlarLockouts extends Command
         }
 
         return $stats;
+    }
+
+    /**
+     * One site's failure (bad data, a DB error writing its rows) must not stop
+     * the pull for every site after it, on every run.
+     *
+     * @param  array<string, int>  $stats
+     */
+    private function pullForSiteSafely(
+        ?Server $server,
+        Site $site,
+        LlarLockoutPuller $puller,
+        Fail2banClient $fail2ban,
+        IgnoreIpMatcher $ignoreMatcher,
+        bool $autoBan,
+        bool $dryRun,
+        ChatNotifier $chat,
+        array &$stats,
+    ): void {
+        try {
+            $this->pullForSite($server, $site, $puller, $fail2ban, $ignoreMatcher, $autoBan, $dryRun, $chat, $stats);
+        } catch (\Throwable $e) {
+            $stats['errors']++;
+            Log::warning('llar.pull.site_aborted', [
+                'server' => $server?->name,
+                'site' => $site->domain,
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     /**
@@ -193,6 +223,8 @@ class PullLlarLockouts extends Command
             return;
         }
 
+        $lockouts = app(SiteReportedIpFilter::class)->filter($lockouts, $site, 'llar');
+
         foreach ($lockouts as $lockout) {
             $stats['lockouts']++;
 
@@ -211,7 +243,19 @@ class PullLlarLockouts extends Command
                 continue;
             }
 
-            $action = $this->processLockout($server, $site, $lockout, $autoBan, $dryRun, $fail2ban, $chat, $stats);
+            try {
+                $action = $this->processLockout($server, $site, $lockout, $autoBan, $dryRun, $fail2ban, $chat, $stats);
+            } catch (\Throwable $e) {
+                $stats['errors']++;
+                Log::warning('llar.lockout.failed', [
+                    'server' => $serverName,
+                    'site' => $site->domain,
+                    'ip' => $lockout['ip'],
+                    'error' => $e->getMessage(),
+                ]);
+
+                continue;
+            }
 
             // activeLockouts() returns every lockout still active on the
             // site, not just new ones — logging unconditionally here

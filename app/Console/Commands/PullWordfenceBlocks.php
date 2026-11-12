@@ -9,6 +9,7 @@ use App\Models\Site;
 use App\Services\Chat\ChatNotifier;
 use App\Services\Fail2ban\Fail2banClient;
 use App\Services\Fail2ban\IgnoreIpMatcher;
+use App\Services\Fail2ban\SiteReportedIpFilter;
 use App\Services\Ingest\IngestScheduleGate;
 use App\Services\Wordfence\WordfenceBlocksPuller;
 use Illuminate\Console\Command;
@@ -136,6 +137,8 @@ class PullWordfenceBlocks extends Command
                 continue;
             }
 
+            $blocks = app(SiteReportedIpFilter::class)->filter($blocks, $site, 'wordfence');
+
             foreach ($blocks as $block) {
                 $stats['blocks']++;
 
@@ -154,7 +157,21 @@ class PullWordfenceBlocks extends Command
                     continue;
                 }
 
-                $action = $this->processBlock($server, $site, $block, $autoBan, $dryRun, $fail2ban, $chat, $stats);
+                // One bad row (or a DB error writing it) must not abort this
+                // site, every later site, and every later run.
+                try {
+                    $action = $this->processBlock($server, $site, $block, $autoBan, $dryRun, $fail2ban, $chat, $stats);
+                } catch (\Throwable $e) {
+                    $stats['errors']++;
+                    Log::warning('wordfence.block.failed', [
+                        'server' => $server->name,
+                        'site' => $site->domain,
+                        'ip' => $block['ip'],
+                        'error' => $e->getMessage(),
+                    ]);
+
+                    continue;
+                }
 
                 // Same fix as PullLlarLockouts::pullForServer() — the source
                 // query returns every block still active, not just new ones,
