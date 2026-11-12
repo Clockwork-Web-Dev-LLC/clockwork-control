@@ -331,27 +331,16 @@ BASH;
      *
      * **Idempotency.** WP's `update_option()` returns false when the new
      * value equals the existing value — long-standing quirk. wp-cli surfaces
-     * that false as exit 1 with "Could not update option", which we used to
-     * treat as a hard failure. On re-installs (where $site->companion_secret
-     * already matches what's stored remotely) that meant every re-install
-     * after the first one looked broken. Fix: read the current value first
-     * and skip the write entirely when it's already what we want.
+     * that false as exit 1 with "Could not update option", which used to make
+     * every re-install after the first one look broken. The SQL upsert below
+     * succeeds whether or not the value changed, so it always runs: there is
+     * no "already matches, skip the write" shortcut, because the same write
+     * also clears any pending rotation secret, which must happen regardless.
      *
      * @return array{output: string, exit: int}
      */
     private function pushSecret(Site $site, string $wpPath, string $secret): array
     {
-        // Read first. If the remote already has our exact secret, skip the
-        // write entirely — saves a Redis cache flush on every re-install.
-        $readScript = sprintf(
-            '/usr/local/bin/wp --path=%s option get clockwork_companion_secret 2>/dev/null',
-            escapeshellarg($wpPath),
-        );
-        $read = $this->runAsSiteUser($site, $readScript);
-        if ($read['exit'] === 0 && trim($read['output']) === $secret) {
-            return ['output' => 'OK: secret already matches; no write needed', 'exit' => 0];
-        }
-
         // **The bulletproof path.** Skip wp-cli's `option update` (which
         // routes through WP's update_option, which on Redis-backed sites
         // sometimes returns false for reasons that are hard to debug

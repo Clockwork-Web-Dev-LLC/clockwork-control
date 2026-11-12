@@ -61,6 +61,36 @@ it('does not chain cache flush into the same command as the SQL upsert', functio
     expect($method->invoke($installer, '12345', str_repeat('ab', 32)))->toBeTrue();
 });
 
+it('clears a pending rotation secret in the same db query as the bootstrap secret write', function () {
+    $runner = Mockery::mock(PressableCommandRunner::class);
+    $writes = new ArrayObject;
+
+    $runner->shouldReceive('runOrFail')
+        ->withArgs(fn ($psId, string $cmd) => str_contains($cmd, 'config get table_prefix'))
+        ->andReturn('wpx_');
+    $runner->shouldReceive('run')
+        ->withArgs(fn ($psId, string $cmd) => str_contains($cmd, 'db query'))
+        ->andReturnUsing(function ($psId, string $cmd) use ($writes) {
+            // Undo escapeshellarg()'s quoting to look at the SQL itself.
+            $writes[] = str_replace("'\\''", "'", $cmd);
+
+            return ['ok' => true, 'exit' => 0, 'output' => 'Success: Query succeeded. Rows affected: 1'];
+        });
+    $runner->shouldReceive('runOrFail')
+        ->withArgs(fn ($psId, string $cmd) => str_contains($cmd, 'cache flush'))
+        ->andReturn('');
+
+    [$installer, $method] = pushBootstrapSecretHarness($runner);
+    $secret = str_repeat('cd', 32);
+
+    expect($method->invoke($installer, '12345', $secret))->toBeTrue()
+        ->and($writes)->toHaveCount(1)
+        ->and($writes[0])->toContain("VALUES ('clockwork_companion_secret', '{$secret}', 'no')")
+        ->and($writes[0])->toContain("DELETE FROM `wpx_options` WHERE option_name = 'clockwork_companion_secret_pending'")
+        ->and($writes[0])->toContain('START TRANSACTION;')
+        ->and($writes[0])->toContain('COMMIT;');
+});
+
 it('does not fail the secret push when only the cache flush fails', function () {
     $runner = Mockery::mock(PressableCommandRunner::class);
 

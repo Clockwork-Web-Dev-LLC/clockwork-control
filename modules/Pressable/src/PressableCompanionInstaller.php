@@ -328,9 +328,21 @@ class PressableCompanionInstaller implements CompanionInstallerContract
             throw new \RuntimeException("Could not read a sane table_prefix from wp-config (got '{$tablePrefix}').");
         }
 
-        $sql = "INSERT INTO `{$tablePrefix}options` (option_name, option_value, autoload) "
+        // Pressable's command API has no stdin, so the secret is on the
+        // command line here, and Pressable logs commands; that is why this is
+        // a throwaway bootstrap secret, rotated away once the plugin answers.
+        //
+        // The plugin also accepts a not-yet-confirmed secret stored under
+        // clockwork_companion_secret_pending (two-phase rotation). Writing the
+        // secret directly bypasses that handshake, so drop any pending value
+        // in the same statement batch; otherwise a stale pending secret would
+        // stay valid alongside the bootstrap one.
+        $sql = 'START TRANSACTION; '
+            ."INSERT INTO `{$tablePrefix}options` (option_name, option_value, autoload) "
             ."VALUES ('clockwork_companion_secret', '{$secret}', 'no') "
-            ."ON DUPLICATE KEY UPDATE option_value = '{$secret}', autoload = 'no'";
+            ."ON DUPLICATE KEY UPDATE option_value = '{$secret}', autoload = 'no'; "
+            ."DELETE FROM `{$tablePrefix}options` WHERE option_name = 'clockwork_companion_secret_pending'; "
+            .'COMMIT;';
 
         // The SQL write is the actual operation and must succeed. The cache
         // flush is only belt-and-suspenders freshness for the row we just

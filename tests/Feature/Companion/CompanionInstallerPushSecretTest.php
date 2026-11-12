@@ -223,6 +223,38 @@ it('sends the secret upsert to wp db query on stdin, never on a command line, an
         ->and($captured['stdin'])->toContain('COMMIT;');
 });
 
+it('still writes the secret and clears the pending one when the site already holds the same secret', function () {
+    $ssh = Mockery::mock(SshClient::class);
+    $stdin = null;
+
+    // The site already reports our secret; that must not skip the write,
+    // because the write is also what clears a stale pending secret.
+    $ssh->shouldReceive('execPrivileged')
+        ->withArgs(fn (Server $server, string $cmd, ...$rest) => str_contains($cmd, 'option get clockwork_companion_secret'))
+        ->andReturn(sentinelOutput('the-real-secret', 0));
+    $ssh->shouldReceive('execPrivileged')
+        ->withArgs(fn (Server $server, string $cmd, ...$rest) => str_contains($cmd, 'config get table_prefix'))
+        ->andReturn(sentinelOutput('wp_', 0));
+    $ssh->shouldReceive('execPrivileged')
+        ->once()
+        ->withArgs(fn (Server $server, string $cmd, ...$rest) => str_contains($cmd, 'db query'))
+        ->andReturnUsing(function (Server $server, string $cmd, ?int $timeout = null, bool $throw = false, string $in = '') use (&$stdin) {
+            $stdin = $in;
+
+            return sentinelOutput('OK: secret upserted', 0);
+        });
+    $ssh->shouldReceive('execPrivileged')
+        ->withArgs(fn (Server $server, string $cmd, ...$rest) => str_contains($cmd, 'cache flush'))
+        ->andReturn(sentinelOutput('', 0));
+
+    [$installer, $method, $site] = pushSecretHarness($ssh);
+    $result = $method->invoke($installer, $site, '/sites/example.com/files', 'the-real-secret');
+
+    expect($result['exit'])->toBe(0)
+        ->and($result['output'])->toContain('OK: secret upserted')
+        ->and($stdin)->toContain("DELETE FROM `wp_options` WHERE option_name = 'clockwork_companion_secret_pending'");
+});
+
 it('refuses to start a second install for a site while one is running', function () {
     $server = Server::factory()->create(['ssh_password' => 'sudo-pw']);
     $site = Site::factory()->for($server, 'server')->create(['site_user' => 'siteuser', 'is_wordpress' => true]);

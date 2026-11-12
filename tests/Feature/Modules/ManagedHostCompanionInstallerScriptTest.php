@@ -6,13 +6,15 @@ use Modules\Kinsta\KinstaClient;
 use Modules\Kinsta\KinstaCompanionInstaller;
 use Modules\WPEngine\WPEngineCompanionInstaller;
 use phpseclib3\Net\SSH2;
+use Tests\Fixtures\FakeSsh2;
 
 /*
 | The Kinsta and WP Engine installers build shell scripts that run over SSH in
 | the environment user's login directory. These tests capture the scripts the
 | installers send and check the two properties that matter: the relative
-| WordPress path is made absolute before the script changes directory, and the
-| secret write is not failed by a cache-flush error.
+| WordPress path is made absolute before the script changes directory, the
+| secret write is not failed by a cache-flush error, and the secret reaches
+| `wp db query` on stdin, together with clearing any pending rotation secret.
 */
 
 /**
@@ -61,13 +63,53 @@ it('resolves the relative WordPress path before changing into the plugins direct
         ->and($resolve)->toBeLessThan($cd);
 })->with(['kinsta', 'wpengine']);
 
+/**
+ * A session that answers the stdin-fed secret write like the remote shell
+ * would (the sentinel echo with exit 0) and records what it was sent.
+ */
+function managedHostSecretSession(): FakeSsh2
+{
+    return new FakeSsh2(function (string $cmd, string $stdin): string {
+        $sentinel = preg_match('/echo "(__[A-Z_]+__):\$\?"/', $cmd, $m) ? $m[1] : '__NONE__';
+
+        return "OK: secret upserted\n{$sentinel}:0";
+    });
+}
+
 it('does not fail the secret write when only the cache flush fails', function (string $which) {
-    [$connector, $sent] = managedHostRecordingConnector();
+    [$connector] = managedHostRecordingConnector();
     [$installer, $wpPath] = managedHostInstallers($connector)[$which];
+    $ssh = managedHostSecretSession();
 
     $method = new ReflectionMethod($installer, 'pushSecret');
-    $method->invoke($installer, Mockery::mock(SSH2::class), $wpPath, str_repeat('ab', 32));
+    $result = $method->invoke($installer, $ssh, $wpPath, str_repeat('ab', 32));
 
-    $write = collect($sent)->first(fn (string $c) => str_contains($c, 'db query'));
-    expect($write)->toContain('cache flush > /dev/null 2>&1 || true; } && echo OK');
+    $write = collect($ssh->commands)->first(fn (string $c) => str_contains($c, 'db query'));
+    expect($write)->toContain('cache flush > /dev/null 2>&1 || true; } && echo OK')
+        ->and($result['exit'])->toBe(0);
+})->with(['kinsta', 'wpengine']);
+
+it('sends the secret SQL to wp db query on stdin and clears the pending secret, even when the site already holds that secret', function (string $which) {
+    [$connector, $sent] = managedHostRecordingConnector();
+    [$installer, $wpPath] = managedHostInstallers($connector)[$which];
+    $ssh = managedHostSecretSession();
+    $secret = str_repeat('ab', 32);
+
+    $method = new ReflectionMethod($installer, 'pushSecret');
+    $result = $method->invoke($installer, $ssh, $wpPath, $secret);
+
+    $allCommands = array_merge($sent->getArrayCopy(), $ssh->commands);
+    $write = collect($ssh->commands)->first(fn (string $c) => str_contains($c, 'db query'));
+    $stdin = implode('', $ssh->stdinWrites);
+
+    expect($result['exit'])->toBe(0)
+        ->and($write)->not->toBeNull()
+        // The secret is never on any command line.
+        ->and(collect($allCommands)->filter(fn (string $c) => str_contains($c, $secret)))->toBeEmpty()
+        // No "already matches" read that could skip the write.
+        ->and(collect($allCommands)->filter(fn (string $c) => str_contains($c, 'option get')))->toBeEmpty()
+        ->and($stdin)->toStartWith('START TRANSACTION;')
+        ->and($stdin)->toContain("VALUES ('clockwork_companion_secret', '{$secret}', 'no')")
+        ->and($stdin)->toContain("DELETE FROM `wp_options` WHERE option_name = 'clockwork_companion_secret_pending'")
+        ->and($stdin)->toContain('COMMIT;');
 })->with(['kinsta', 'wpengine']);

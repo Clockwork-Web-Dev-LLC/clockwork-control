@@ -5,6 +5,7 @@ namespace Modules\WPEngine;
 use App\Models\Site;
 use App\Services\Companion\ClockworkCompanionClient;
 use App\Services\Companion\CompanionTarballBuilder;
+use App\Services\Ssh\SshClient;
 use Modules\Core\Contracts\CompanionInstaller as CompanionInstallerContract;
 use Modules\Core\Support\SshConnector;
 use phpseclib3\Net\SSH2;
@@ -225,15 +226,9 @@ BASH;
     {
         $sentinel = '__CLOCKWORK_WPE_EXIT__';
 
-        $readScript = sprintf('wp --path=%s option get clockwork_companion_secret 2>/dev/null', escapeshellarg($wpPath));
-        $read = $this->parseSentinelOutput(
-            $this->connector->exec($ssh, $readScript.'; echo "'.$sentinel.':$?"', 30),
-            $sentinel,
-        );
-        if ($read['exit'] === 0 && trim($read['output']) === $secret) {
-            return ['output' => 'OK: secret already matches; no write needed', 'exit' => 0];
-        }
-
+        // No "already matches, skip the write" shortcut: the write below also
+        // clears any pending (two-phase rotation) secret, which must happen
+        // even when the main secret is unchanged.
         $prefixScript = sprintf('wp --path=%s config get table_prefix 2>/dev/null', escapeshellarg($wpPath));
         $prefixRead = $this->parseSentinelOutput(
             $this->connector->exec($ssh, $prefixScript.'; echo "'.$sentinel.':$?"', 30),
@@ -248,23 +243,34 @@ BASH;
         }
         $optionsTable = $tablePrefix.'options';
 
-        $sqlEsc = str_replace("'", "''", $secret);
-        $sql = "INSERT INTO `{$optionsTable}` (option_name, option_value, autoload) "
+        // The plugin also accepts a not-yet-confirmed secret stored under
+        // clockwork_companion_secret_pending (two-phase rotation). Writing the
+        // secret directly bypasses that handshake, so drop any pending value
+        // in the same transaction; otherwise a stale pending secret would stay
+        // valid alongside the new one.
+        $sqlEsc = str_replace(['\\', "'"], ['\\\\', "''"], $secret);
+        $sql = "START TRANSACTION;\n"
+            ."INSERT INTO `{$optionsTable}` (option_name, option_value, autoload) "
             ."VALUES ('clockwork_companion_secret', '{$sqlEsc}', 'no') "
-            ."ON DUPLICATE KEY UPDATE option_value = '{$sqlEsc}', autoload = 'no'";
+            ."ON DUPLICATE KEY UPDATE option_value = '{$sqlEsc}', autoload = 'no';\n"
+            ."DELETE FROM `{$optionsTable}` WHERE option_name = 'clockwork_companion_secret_pending';\n"
+            ."COMMIT;\n";
 
+        // The SQL carries the secret, so it goes to `wp db query` on stdin
+        // rather than as an argument: a command line is readable by every
+        // local user in /proc/<pid>/cmdline while it runs.
+        //
         // The flush is best-effort: once the db query succeeded the site
         // holds the new secret, and failing the step on a flush error (no
         // object cache, say) would make Control discard a live secret.
         $script = sprintf(
-            'wp --path=%s db query %s && { wp --path=%s cache flush > /dev/null 2>&1 || true; } && echo OK: secret upserted',
+            'wp --path=%s db query && { wp --path=%s cache flush > /dev/null 2>&1 || true; } && echo OK: secret upserted',
             escapeshellarg($wpPath),
-            escapeshellarg($sql),
             escapeshellarg($wpPath),
         );
 
         return $this->parseSentinelOutput(
-            $this->connector->exec($ssh, $script.'; echo "'.$sentinel.':$?"', 30),
+            SshClient::runWithStdin($ssh, $script.'; echo "'.$sentinel.':$?"', $sql, 30),
             $sentinel,
         );
     }
