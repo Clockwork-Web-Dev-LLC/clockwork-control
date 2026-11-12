@@ -6,6 +6,8 @@ use App\Models\Site;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
 use Modules\Core\InstalledModule;
 use Modules\Core\ModuleCatalog;
@@ -187,6 +189,15 @@ class ModuleDirectoryController extends Controller
         );
 
         $resolver->flush();
+
+        // Queue workers registered their modules when they booted; ask them
+        // to finish their current job and restart so the change applies
+        // there too (the supervisor/launchd brings them back up).
+        try {
+            Artisan::call('queue:restart');
+        } catch (\Throwable $e) {
+            Log::warning('modules.toggle.queue_restart_failed', ['error' => $e->getMessage()]);
+        }
 
         if ($request->wantsJson()) {
             return response()->json([
