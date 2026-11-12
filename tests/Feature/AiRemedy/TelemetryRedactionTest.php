@@ -62,3 +62,20 @@ test('raw telemetry is redacted before it is truncated', function () {
 
     expect($telemetry['raw_output'])->not->toContain('sk-or-v1-01');
 });
+
+test('collected telemetry has invalid UTF-8 replaced', function () {
+    $raw = "===UPTIME===\n up 1 day, load average: 1.00, 1.00, 1.00\n===NGINX_ERR===\nupstream \xff\xfe error\n===END===\n";
+
+    $session = Mockery::mock(SSH2::class);
+    $session->shouldReceive('setTimeout');
+    $session->shouldReceive('exec')->andReturn($raw);
+    $session->shouldReceive('disconnect');
+    $ssh = Mockery::mock(SshClient::class);
+    $ssh->shouldReceive('connect')->andReturn($session);
+    app()->instance(SshClient::class, $ssh);
+
+    $telemetry = app(ServerTelemetryCollector::class)->collect(Server::factory()->create());
+
+    expect(json_encode($telemetry))->not->toBeFalse()
+        ->and($telemetry['recent_errors'])->toContain('upstream');
+});

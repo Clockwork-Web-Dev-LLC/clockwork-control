@@ -81,6 +81,64 @@ class AiRemedyTriager
     }
 
     /**
+     * Create the run row. The cooldown is keyed on these rows, so if the full
+     * row can't be saved (e.g. an oversized or unencodable value) a minimal
+     * failed row is written instead: without any row the next sweep would
+     * call the LLM again for the same incident every few minutes.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    protected function recordRun(array $attributes): AiRemedyRun
+    {
+        // trigger_reason is a 255-character column and can quote a long process command line.
+        $attributes['trigger_reason'] = mb_strimwidth(mb_scrub((string) ($attributes['trigger_reason'] ?? '')), 0, 255, '…');
+
+        try {
+            return AiRemedyRun::create($attributes);
+        } catch (Throwable $e) {
+            Log::warning('ai_remedy.run_record_failed', [
+                'server_id' => $attributes['server_id'] ?? null,
+                'site_id' => $attributes['site_id'] ?? null,
+                'error' => $e->getMessage(),
+            ]);
+
+            return AiRemedyRun::create([
+                'trigger_type' => $attributes['trigger_type'],
+                'status' => AiRemedyRun::STATUS_FAILED,
+                'server_id' => $attributes['server_id'] ?? null,
+                'site_id' => $attributes['site_id'] ?? null,
+                'actor' => $attributes['actor'],
+                'model_used' => $attributes['model_used'],
+                'prompt_tokens' => $attributes['prompt_tokens'] ?? 0,
+                'completion_tokens' => $attributes['completion_tokens'] ?? 0,
+                'total_cost_usd' => $attributes['total_cost_usd'] ?? 0,
+                'trigger_reason' => $attributes['trigger_reason'],
+                'safety_tier' => AiRemedyRun::TIER_UNFIXABLE,
+                'is_fixable' => false,
+                'error_message' => 'The diagnosis could not be saved: '.mb_strimwidth(mb_scrub($e->getMessage()), 0, 500, '…'),
+                'started_at' => $attributes['started_at'] ?? now(),
+            ]);
+        }
+    }
+
+    /**
+     * Replace invalid UTF-8 in every string of a nested array.
+     *
+     * @param  array<array-key, mixed>  $data
+     * @return array<array-key, mixed>
+     */
+    public static function scrubUtf8(array $data): array
+    {
+        array_walk_recursive($data, function (mixed &$value): void {
+            if (is_string($value)) {
+                $value = mb_scrub($value, 'UTF-8');
+            }
+        });
+
+        return $data;
+    }
+
+    /**
      * Get the configured cooldown window in minutes (default: 30).
      */
     public function getCooldownMinutes(): int
@@ -154,6 +212,7 @@ class AiRemedyTriager
             ] : null,
             'ssh_diagnostics' => $sshDiagnosis,
         ];
+        $telemetry = self::scrubUtf8($telemetry);
 
         try {
             $analysis = $this->client->diagnoseSiteDowntime(
@@ -174,7 +233,7 @@ class AiRemedyTriager
             $safety = $this->guard->evaluateBatch($analysis['commands'] ?? []);
             $effectiveTier = $safety['highest_tier'];
 
-            $run = AiRemedyRun::create([
+            $run = $this->recordRun([
                 'trigger_type' => AiRemedyRun::TRIGGER_SITE_DOWNTIME,
                 'status' => $status,
                 'site_id' => $site->id,
@@ -362,6 +421,10 @@ class AiRemedyTriager
             ];
         }
 
+        // Log excerpts and process arguments can hold invalid UTF-8, which
+        // json_encode (the prompt and the JSON columns) cannot represent.
+        $telemetry = self::scrubUtf8($telemetry);
+
         // Step 2: OpenRouter AI Analysis
         $triggerReason = $isSimulation ? "[SIMULATION / WATCH MODE] {$reason}" : $reason;
         $telemetry['wordpress_sites'] = app(ServerSiteContext::class)->sites($server);
@@ -395,7 +458,7 @@ class AiRemedyTriager
         $safety = $this->guard->evaluateBatch($analysis['commands'] ?? []);
         $effectiveTier = $safety['highest_tier'];
 
-        $run = AiRemedyRun::create([
+        $run = $this->recordRun([
             'trigger_type' => AiRemedyRun::TRIGGER_SERVER_SPIKE,
             'status' => $status,
             'server_id' => $server->id,

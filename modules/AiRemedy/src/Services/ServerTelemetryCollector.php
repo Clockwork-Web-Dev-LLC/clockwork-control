@@ -123,6 +123,10 @@ BASH;
      */
     protected function parseOutput(Server $server, string $raw): array
     {
+        // Logs and process arguments can carry invalid UTF-8, which would make
+        // the JSON-cast run columns and the LLM prompt fail to encode.
+        $raw = mb_scrub($raw, 'UTF-8');
+
         $sections = [];
         $current = null;
 

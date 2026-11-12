@@ -83,3 +83,44 @@ test('the second of two back-to-back triages sees the first run inside its claim
         ->and($triager->triageServerSpike($this->server, 'High load')['ok'])->toBeFalse()
         ->and(AiRemedyRun::count())->toBe(1);
 });
+
+test('telemetry with invalid UTF-8 is scrubbed and stored on the run', function () {
+    $this->mock(ServerTelemetryCollector::class, function ($mock) {
+        $mock->shouldReceive('collect')->andReturn(['ok' => true, 'loadavg' => [9, 8, 7], 'recent_errors' => "bad \xff byte"]);
+    });
+    airtFakeDiagnosis(1);
+
+    $result = app(AiRemedyTriager::class)->triageServerSpike($this->server, "rogue \xfe process");
+
+    $run = AiRemedyRun::sole();
+    expect($result['ok'])->toBeTrue()
+        ->and(mb_check_encoding($run->telemetry_snapshot['recent_errors'], 'UTF-8'))->toBeTrue()
+        ->and($run->telemetry_snapshot['recent_errors'])->toContain('byte')
+        ->and(mb_check_encoding((string) $run->trigger_reason, 'UTF-8'))->toBeTrue();
+});
+
+test('a diagnosis that cannot be saved still records a failed run so the cooldown applies', function () {
+    AiRemedyRun::creating(function (AiRemedyRun $run) {
+        if ($run->telemetry_snapshot !== null) {
+            throw new RuntimeException('simulated write failure');
+        }
+    });
+    airtFakeDiagnosis(1);
+
+    $triager = app(AiRemedyTriager::class);
+    $triager->triageServerSpike($this->server, 'High load');
+    $second = $triager->triageServerSpike($this->server, 'High load');
+
+    $run = AiRemedyRun::sole();
+    expect($run->status)->toBe(AiRemedyRun::STATUS_FAILED)
+        ->and($run->error_message)->toContain('simulated write failure')
+        ->and($second['error'])->toContain('cooldown');
+});
+
+test('long trigger reasons are trimmed to fit the column', function () {
+    airtFakeDiagnosis(1);
+
+    app(AiRemedyTriager::class)->triageServerSpike($this->server, 'Live SSH probe detected rogue process pegging CPU: '.str_repeat('a', 400));
+
+    expect(mb_strlen((string) AiRemedyRun::sole()->trigger_reason))->toBeLessThanOrEqual(255);
+});
