@@ -34,6 +34,7 @@ When AiRemedy is enabled, `OpenRouterClient` sends the LLM a diagnostic snapshot
 - **Run this on a desktop, not a laptop.** One stolen device would hand over SSH keys and passwords for the entire fleet.
 - **If a portable machine is unavoidable**, full-disk encryption plus a locked screen and a real login password are the floor, not the solution.
 - **Never bind the app server to a public interface** (no port-forwarding, no `php artisan serve --host 0.0.0.0`). The tunnel is the only way in, and it terminates on loopback.
+  - **One exception, off by default: Claude access.** If an admin turns it on at Settings → Claude access, a public hostname may expose `/mcp`, `/oauth/*`, `/.well-known/oauth-*` and the login pages, and nothing else. `/mcp` needs a per-user token and re-checks on every call that the user is still active. New things to protect: the signing key in `storage/oauth-private.key`, the Claude client secret, and people's tokens (revoked with the user). See [Claude access](/docs/features/claude-access).
 
 ## Human auth
 

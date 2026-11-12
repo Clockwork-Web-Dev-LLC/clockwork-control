@@ -123,6 +123,30 @@ function roleBoundaryOperatorRoutes(): array
         // so permanent deletion still needs an admin.
         'sites.comments.moderate',
 
+        // SEO client work (modules/Seo). Paid DataForSEO calls go through
+        // BudgetGuard: feature cap, total cap and a per-person allowance.
+        // Adding a client (it can create a site), changing a profile's Google
+        // properties (it can purge stored data) and deleting a tracked
+        // keyword's history are admin-only.
+        'seo.sites.properties.refresh',
+        'seo.sites.sync',
+        'seo.sites.ai-impressions.store',
+        'seo.sites.keyword-map.import',
+        'seo.sites.keyword-map.version',
+        'seo.sites.keyword-map.fill',
+        'seo.sites.keywords.lookup',
+        'seo.sites.keywords.buy',
+        'seo.sites.keywords.ideas',
+        'seo.sites.page-audit.run',
+        'seo.sites.research.buy',
+        'seo.sites.rankings.store',
+        'seo.sites.rankings.toggle',
+        'seo.sites.competitors',
+
+        // Claude access: anyone may disconnect their own Claude; the
+        // controller refuses anyone else's unless the actor is an admin.
+        'settings.claude-access.revoke',
+
         // Feedback notes. The controller freezes a reviewed item for
         // non-admins and only lets a non-admin delete their own open note.
         'feedback.store',
@@ -187,6 +211,8 @@ function roleBoundaryPublicRoutes(): array
 function roleBoundaryOperatorSensitiveGetRoutes(): array
 {
     return [
+        // A client's keyword map as CSV: client SEO data, no secrets.
+        'seo.sites.keyword-map.download',
         // Plugin packages: the same zips anyone installs; no fleet secrets.
         'downloads.index',
         'companion.download',
