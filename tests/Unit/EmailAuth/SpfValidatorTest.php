@@ -179,3 +179,51 @@ test('deprecated ptr mechanism generates warning finding', function () {
     expect($result['status'])->toBe('warn');
     expect(collect($result['findings'])->pluck('code')->all())->toContain('spf_ptr_deprecated');
 });
+
+/**
+ * A resolver answering TXT queries from $zone (name => records); names not
+ * in it have no records.
+ *
+ * @param  array<string, list<string>>  $zone
+ */
+function spfZoneResolver(array $zone): DnsTxtResolver
+{
+    $resolver = Mockery::mock(DnsTxtResolver::class);
+    $resolver->shouldReceive('resolveTxt')->andReturnUsing(fn (string $name) => $zone[$name] ?? []);
+    $resolver->shouldReceive('query')->andReturnUsing(fn (string $name) => isset($zone[$name])
+        ? ['status' => DnsTxtResolver::STATUS_OK, 'records' => $zone[$name], 'error' => null]
+        : ['status' => DnsTxtResolver::STATUS_NXDOMAIN, 'records' => [], 'error' => null]);
+
+    return $resolver;
+}
+
+test('a record that ends in redirect= takes the terminal qualifier of the redirect target', function () {
+    $result = (new SpfValidator(spfZoneResolver([
+        'example.com' => ['v=spf1 redirect=_spf.example.net'],
+        '_spf.example.net' => ['v=spf1 ip4:192.0.2.0/24 -all'],
+    ])))->validate('example.com');
+
+    expect(collect($result['findings'])->pluck('code')->all())->not->toContain('spf_missing_all')
+        ->and($result['status'])->toBe('pass');
+});
+
+test('a redirect target that is itself permissive, or ends without all, is still reported', function () {
+    $permissive = (new SpfValidator(spfZoneResolver([
+        'example.com' => ['v=spf1 include:_a.example.net redirect=_spf.example.net'],
+        '_a.example.net' => ['v=spf1 ip4:198.51.100.0/24 -all'],
+        '_spf.example.net' => ['v=spf1 +all'],
+    ])))->validate('example.com');
+    $open = (new SpfValidator(spfZoneResolver([
+        'example.org' => ['v=spf1 redirect=_spf.example.org'],
+        '_spf.example.org' => ['v=spf1 ip4:203.0.113.0/24'],
+    ])))->validate('example.org');
+
+    expect(collect($permissive['findings'])->pluck('code')->all())->toContain('spf_permissive_all')
+        ->and(collect($open['findings'])->pluck('code')->all())->toContain('spf_missing_all');
+});
+
+test('a bare all (no qualifier) is as permissive as +all', function () {
+    $result = (new SpfValidator(spfZoneResolver(['example.com' => ['v=spf1 ip4:192.0.2.1 all']])))->validate('example.com');
+
+    expect(collect($result['findings'])->pluck('code')->all())->toContain('spf_permissive_all');
+});

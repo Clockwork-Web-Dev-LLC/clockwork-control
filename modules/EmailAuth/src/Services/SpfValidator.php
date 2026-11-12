@@ -117,7 +117,7 @@ class SpfValidator
         }
 
         // Terminal qualifier check
-        $this->evaluateTerminalQualifier($record, $findings);
+        $this->evaluateTerminalQualifier($record, $findings, $domain);
 
         // Compute overall status
         $hasFail = collect($findings)->contains(fn ($f) => $f['severity'] === 'fail');
@@ -262,23 +262,23 @@ class SpfValidator
         $this->evaluateMechanisms($subSpf[0], $visited, $lookupCount, $voidCount, $hasPtr, $findings);
     }
 
-    protected function evaluateTerminalQualifier(string $record, array &$findings): void
+    protected function evaluateTerminalQualifier(string $record, array &$findings, string $domain = ''): void
     {
-        $tokens = preg_split('/\s+/', trim($record));
-        $allTokens = array_values(array_filter($tokens, fn ($t) => preg_match('/^[+\-~?]?all$/i', $t)));
+        $terminal = $this->effectiveAll($record, [$domain]);
 
-        if (empty($allTokens)) {
+        if ($terminal === null) {
+            $redirect = $this->redirectTarget($record);
             $findings[] = [
                 'check' => 'spf',
                 'severity' => 'fail',
                 'code' => 'spf_missing_all',
-                'message' => 'No terminal qualifier (e.g. -all or ~all) defined in SPF record.',
+                'message' => $redirect === null
+                    ? 'No terminal qualifier (e.g. -all or ~all) defined in SPF record.'
+                    : "No terminal qualifier (e.g. -all or ~all) in the SPF record or the record its redirect to '{$redirect}' leads to.",
             ];
 
             return;
         }
-
-        $terminal = strtolower($allTokens[count($allTokens) - 1]);
 
         if ($terminal === '+all') {
             $findings[] = [
@@ -296,5 +296,72 @@ class SpfValidator
             ];
         }
         // -all and ~all are considered valid/passing
+    }
+
+    /**
+     * The `all` that ends evaluation of $record: its own last `all`, or,
+     * when it has none, the one reached through its redirect= modifier
+     * (RFC 7208 6.1: redirect applies only to a record without `all`, and
+     * the target's result is the result). `v=spf1 include:x redirect=y` is
+     * valid and as strict as y's `-all`. Null when nothing ends it.
+     *
+     * @param  list<string>  $path  domains already followed, against redirect loops
+     */
+    private function effectiveAll(string $record, array $path): ?string
+    {
+        $tokens = preg_split('/\s+/', trim($record)) ?: [];
+        $allTokens = array_values(array_filter($tokens, fn ($t) => preg_match('/^[+\-~?]?all$/i', $t)));
+        if ($allTokens !== []) {
+            $terminal = strtolower($allTokens[count($allTokens) - 1]);
+
+            return $terminal === 'all' ? '+all' : $terminal;
+        }
+
+        $target = $this->redirectTarget($record);
+        if ($target === null || in_array($target, $path, true) || count($path) > self::MAX_DNS_LOOKUPS) {
+            return null;
+        }
+
+        $targetRecord = $this->spfRecordOf($target);
+
+        return $targetRecord === null ? null : $this->effectiveAll($targetRecord, [...$path, $target]);
+    }
+
+    private function redirectTarget(string $record): ?string
+    {
+        foreach (preg_split('/\s+/', trim($record)) ?: [] as $token) {
+            if (str_starts_with(strtolower($token), 'redirect=')) {
+                $target = strtolower(trim(substr($token, 9)));
+
+                return $target !== '' ? $target : null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The SPF record published at $domain, or null when there is none.
+     *
+     * @throws DnsLookupFailed
+     */
+    private function spfRecordOf(string $domain): ?string
+    {
+        $query = $this->resolver->query($domain, 'TXT');
+        if ($query['status'] === DnsTxtResolver::STATUS_NXDOMAIN || $query['status'] === DnsTxtResolver::STATUS_NO_DATA) {
+            return null;
+        }
+        if ($query['status'] !== DnsTxtResolver::STATUS_OK) {
+            throw DnsLookupFailed::for($domain, 'TXT', $query['error'] ?? null);
+        }
+
+        foreach ($query['records'] as $rec) {
+            $t = strtolower(trim((string) $rec));
+            if ($t === 'v=spf1' || str_starts_with($t, 'v=spf1 ') || str_starts_with($t, 'v=spf1;')) {
+                return (string) $rec;
+            }
+        }
+
+        return null;
     }
 }
