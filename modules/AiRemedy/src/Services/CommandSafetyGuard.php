@@ -94,7 +94,9 @@ class CommandSafetyGuard
             'label' => 'Flush WordPress Object Cache & Transients',
             'command_example' => 'wp cache flush / wp transient delete --all',
             'description' => 'Purges Redis, Memcached, and transient cache tables via WP-CLI.',
-            'pattern' => '/^(sudo\s+-u\s+[a-zA-Z0-9_\-\.]+\s+)?wp\s+(cache\s+flush|transient\s+delete(\s+--all)?)(\s+--path=[\'"]?\/[a-zA-Z0-9_\-\.\/]+[\'"]?)*$/i',
+            // At most one --path (wp-cli uses the last one, ServerSiteContext
+            // checks one), and never as root: site PHP runs as the site user.
+            'pattern' => '/^(sudo\s+-u\s+(?!root\s)[a-zA-Z0-9_\-\.]+\s+)?wp\s+(cache\s+flush|transient\s+delete(\s+--all)?)(\s+--path=[\'"]?\/[a-zA-Z0-9_\-\.\/]+[\'"]?)?$/i',
             'default_tier' => self::TIER_1_SAFE,
         ],
         'logrotate_flush' => [
@@ -136,7 +138,7 @@ class CommandSafetyGuard
             'label' => 'Deactivate Crashing WordPress Plugin',
             'command_example' => 'wp plugin deactivate <slug>',
             'description' => 'Deactivates an active plugin causing fatal PHP errors or memory exhaustion.',
-            'pattern' => '/^(sudo\s+-u\s+[a-zA-Z0-9_\-\.]+\s+)?wp\s+plugin\s+(activate|deactivate|status)(\s+[a-zA-Z0-9_\-]+)?(\s+--path=[\'"]?\/[a-zA-Z0-9_\-\.\/]+[\'"]?)*$/i',
+            'pattern' => '/^(sudo\s+-u\s+(?!root\s)[a-zA-Z0-9_\-\.]+\s+)?wp\s+plugin\s+(activate|deactivate|status)(\s+[a-zA-Z0-9_\-]+)?(\s+--path=[\'"]?\/[a-zA-Z0-9_\-\.\/]+[\'"]?)?$/i',
             'default_tier' => self::TIER_2_CAUTIOUS,
         ],
         'service_stop_start' => [

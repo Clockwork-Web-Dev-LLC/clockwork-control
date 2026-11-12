@@ -53,6 +53,12 @@ class ServerSiteContext
             return null;
         }
 
+        // wp-cli honours the last --path it sees, while only one is checked
+        // below, so a second --path would run against an unchecked directory.
+        if ($isWp && preg_match_all('/(?:^|\s)--path[=\s]/', $command) > 1) {
+            return 'wp-cli commands take exactly one --path.';
+        }
+
         $path = $maintenance ? $mm[2] : $this->pathArg($command);
         if ($path === null) {
             return 'wp-cli commands need --path=<site path> so they run against the right site.';
@@ -63,7 +69,13 @@ class ServerSiteContext
             return "{$path} isn't a WordPress site Clockwork knows on this server.";
         }
 
-        if ($isWp && $site['site_user']) {
+        // Without a known site user, wp-cli would load the site's PHP as the
+        // SSH management user (or root), so there is no safe user to run it as.
+        if ($isWp && ! $site['site_user']) {
+            return "{$site['domain']} has no site user recorded in Clockwork, so wp-cli can't be run for it safely.";
+        }
+
+        if ($isWp) {
             if (preg_match('/(?:^|\s)--allow-root(?:\s|$)/i', $command)) {
                 return "{$site['domain']} runs as {$site['site_user']}; do not use --allow-root.";
             }

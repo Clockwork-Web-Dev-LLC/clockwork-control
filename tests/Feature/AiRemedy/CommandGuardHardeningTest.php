@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Server;
+use App\Models\Site;
 use App\Services\Ssh\SshClient;
 use App\Support\Settings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -8,6 +9,7 @@ use Modules\AiRemedy\Models\AiRemedyRun;
 use Modules\AiRemedy\Services\CommandSafetyGuard;
 use Modules\AiRemedy\Services\RemedyExecutor;
 use Modules\AiRemedy\Services\RunApprovalPolicy;
+use Modules\AiRemedy\Services\ServerSiteContext;
 use Modules\Core\ModuleStateResolver;
 
 uses(RefreshDatabase::class);
@@ -105,6 +107,11 @@ test('guard rejects dangerous or malformed commands', function (string $command)
     'allow-root' => ['wp cache flush --allow-root --path=/sites/example.test/files'],
     'require' => ['sudo -u example wp cache flush --require=/tmp/x.php --path=/sites/example.test/files'],
     'exec' => ['sudo -u example wp cache flush --exec=phpinfo --path=/sites/example.test/files'],
+    // Site binding.
+    'duplicate path' => ['sudo -u example wp cache flush --path=/sites/example.test/files --path=/tmp/evil'],
+    'duplicate path plugin' => ['sudo -u example wp plugin deactivate hello-dolly --path=/sites/example.test/files --path=/tmp/evil'],
+    'wp as root' => ['sudo -u root wp cache flush --path=/sites/example.test/files'],
+    'plugin as root' => ['sudo -u root wp plugin deactivate hello-dolly --path=/sites/example.test/files'],
 ]);
 
 test('an explicit stored tier rule still overrides the safer code default', function () {
@@ -170,4 +177,25 @@ test('the executor refuses a kill for a PID the telemetry never showed, without 
     expect($result['ok'])->toBeFalse()
         ->and($result['error'])->toContain('PID 5555')
         ->and($run->fresh()->status)->toBe(AiRemedyRun::STATUS_ANALYZED);
+});
+
+test('site commands take exactly one path and need a recorded site user', function () {
+    $server = Server::factory()->create();
+    Site::factory()->create([
+        'server_id' => $server->id, 'domain' => 'example.test', 'site_user' => 'example',
+        'wp_path' => '/sites/example.test/files', 'is_inactive' => false,
+    ]);
+    Site::factory()->create([
+        'server_id' => $server->id, 'domain' => 'nouser.example', 'site_user' => null,
+        'wp_path' => '/sites/nouser.example/files', 'is_inactive' => false,
+    ]);
+    $ctx = app(ServerSiteContext::class);
+
+    expect($ctx->problem('sudo -u example wp cache flush --path=/sites/example.test/files', $server))->toBeNull()
+        ->and($ctx->problem('sudo -u example wp cache flush --path=/sites/example.test/files --path=/tmp/evil', $server))->toContain('exactly one --path')
+        ->and($ctx->problem('wp cache flush --path=/sites/nouser.example/files', $server))->toContain('no site user')
+        ->and($ctx->problem('sudo -u www-data wp cache flush --path=/sites/nouser.example/files', $server))->toContain('no site user')
+        ->and($ctx->suggestion('wp cache flush --path=/sites/nouser.example/files', $server))->toBeNull()
+        // .maintenance removal doesn't run site PHP, so it still works without a site user.
+        ->and($ctx->problem('rm -f /sites/nouser.example/files/.maintenance', $server))->toBeNull();
 });
