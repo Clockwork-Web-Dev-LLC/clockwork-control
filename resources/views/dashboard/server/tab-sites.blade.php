@@ -33,6 +33,7 @@
                 </form>
             @elseif (! $server->spinupwp_id && ! $server->isGridPane())
                 <div class="mt-4">
+                    @if (auth()->user()?->isAdmin())
                     <form method="POST" action="{{ route('servers.destroy', $server) }}"
                           data-confirm="Permanently remove {{ $server->display_name }} from Clockwork?"
                           data-confirm-details="No sites are mapped to this server. Removing it will clear its metrics and records from Clockwork inventory. This cannot be undone."
@@ -46,6 +47,7 @@
                             <i class="fa-solid fa-trash"></i> Remove this server from Clockwork
                         </button>
                     </form>
+                    @endif
                 </div>
             @endif
         </div>

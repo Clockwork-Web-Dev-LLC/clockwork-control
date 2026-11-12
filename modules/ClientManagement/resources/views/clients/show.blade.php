@@ -117,13 +117,15 @@
 
                     <div class="pt-3 border-t border-[var(--color-border-light)] flex items-center justify-between text-[11px] text-[var(--color-ink-soft)]">
                         <span>Created {{ $client->created_at->format('M j, Y') }}</span>
-                        <form method="POST" action="{{ route('clients.destroy', $client) }}" onsubmit="return confirm('Permanently delete {{ $client->name }}?');">
+                        @if (auth()->user()?->isAdmin())
+                        <form method="POST" action="{{ route('clients.destroy', $client) }}" onsubmit="return confirm(@js('Permanently delete ' . ($client->name) . '?'));">
                             @csrf
                             @method('DELETE')
                             <button type="submit" class="text-rose-600 hover:text-rose-700 hover:underline">
                                 Delete Client
                             </button>
                         </form>
+                        @endif
                     </div>
                 </div>
             </div>
@@ -216,7 +218,7 @@
                                                 <a href="{{ route('sites.show', $site) }}" class="btn-pill-secondary text-xs py-1 px-3">
                                                     <span>Site Dashboard</span>
                                                 </a>
-                                                <form method="POST" action="{{ route('clients.unassign-site', ['client' => $client, 'site' => $site]) }}" class="inline" onsubmit="return confirm('Unassign {{ $site->domain }} from {{ $client->name }}?');">
+                                                <form method="POST" action="{{ route('clients.unassign-site', ['client' => $client, 'site' => $site]) }}" class="inline" onsubmit="return confirm(@js('Unassign ' . ($site->domain) . ' from ' . ($client->name) . '?'));">
                                                     @csrf
                                                     <button type="submit" class="btn-pill-secondary text-xs py-1 px-2.5 text-[var(--color-ink-muted)] hover:text-rose-600" title="Unassign Site">
                                                         <i class="fa-solid fa-link-slash text-[10px]"></i>

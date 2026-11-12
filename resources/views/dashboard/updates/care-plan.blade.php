@@ -50,6 +50,7 @@
         {{-- Auto-ignore policy settings --}}
         <div class="card p-4 mb-4">
             <form method="POST" action="{{ route('updates.settings.update') }}" class="flex items-center justify-between gap-4 flex-wrap text-sm">
+                <fieldset @disabled(! auth()->user()?->isAdmin()) data-admin-readonly class="contents">
                 @csrf
                 <div>
                     <div class="font-medium text-[var(--color-ink-strong)] flex items-center gap-1.5">
@@ -82,6 +83,7 @@
                         Save policy
                     </button>
                 </div>
+                </fieldset>
             </form>
         </div>
 

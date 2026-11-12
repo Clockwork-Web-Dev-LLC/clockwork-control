@@ -50,6 +50,7 @@
                         ->first();
                 @endphp
                 @if ($entry)
+                    @if (auth()->user()?->isAdmin())
                     <form method="POST" action="{{ route('security.scans.allowlist.remove', [$site, $entry]) }}">
                         @csrf
                         @method('DELETE')
@@ -58,6 +59,7 @@
                             <i class="fa-solid fa-trash"></i> Remove from allowlist
                         </button>
                     </form>
+                    @endif
                 @endif
             </div>
             @if ($entry?->reason)
@@ -66,6 +68,7 @@
                 </div>
             @endif
         @else
+            @if (auth()->user()?->isAdmin())
             <form method="POST" action="{{ route('security.scans.allowlist.add', $site) }}" class="space-y-3">
                 @csrf
                 <input type="hidden" name="path" value="{{ $path }}">
@@ -90,6 +93,7 @@
                     </button>
                 </div>
             </form>
+            @endif
         @endif
     </div>
 

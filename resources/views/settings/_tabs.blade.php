@@ -27,7 +27,8 @@
             'key' => 'integrations',
             'label' => 'Integrations & Alerts',
             'icon' => 'fa-plug',
-            'route' => 'settings.integrations.index',
+            // API credentials are admin-only; operators land on the module directory.
+            'route' => $isAdmin ? 'settings.integrations.index' : 'settings.modules.index',
             'active' => request()->routeIs('settings.integrations.*') || request()->routeIs('settings.modules.*') || request()->routeIs('settings.notifications.*') || request()->routeIs('settings.slack.*') || request()->routeIs('settings.mattermost.*') || request()->routeIs('settings.bill-com.*') || request()->routeIs('feedback.*') || request()->routeIs('ai-remedy.settings'),
         ],
         [
@@ -59,9 +60,9 @@
                 : null,
         ])),
         'integrations' => array_values(array_filter([
-            ['label' => 'API Credentials', 'icon' => 'fa-solid fa-key', 'route' => 'settings.integrations.index', 'active' => request()->routeIs('settings.integrations.*')],
+            $isAdmin ? ['label' => 'API Credentials', 'icon' => 'fa-solid fa-key', 'route' => 'settings.integrations.index', 'active' => request()->routeIs('settings.integrations.*')] : null,
             ['label' => 'Module Directory', 'icon' => 'fa-solid fa-boxes-stacked', 'route' => 'settings.modules.index', 'active' => request()->routeIs('settings.modules.*')],
-            app(\Modules\Core\ModuleStateResolver::class)->isEnabled('ai-remedy')
+            $isAdmin && app(\Modules\Core\ModuleStateResolver::class)->isEnabled('ai-remedy')
                 ? ['label' => 'AiRemedy', 'icon' => 'fa-solid fa-wand-magic-sparkles', 'route' => 'ai-remedy.settings', 'active' => request()->routeIs('ai-remedy.settings')]
                 : null,
             app(\Modules\Core\ModuleStateResolver::class)->isEnabled('feedback')

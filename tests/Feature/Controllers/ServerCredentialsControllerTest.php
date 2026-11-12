@@ -106,7 +106,7 @@ describe('edit (GET /servers/{server}/edit)', function () {
         $response->assertSee($server->hostname);
     });
 
-    it('pre-populates the stored password and includes view and copy buttons', function () {
+    it('never echoes the stored password into the edit form', function () {
         $server = Server::factory()->create([
             'name' => 'secret-test.example.com',
             'ssh_password' => 'super-secret-password-123',
@@ -115,13 +115,98 @@ describe('edit (GET /servers/{server}/edit)', function () {
         $response = $this->actingAs(User::factory()->create())->get(route('servers.credentials.edit', $server));
 
         $response->assertOk();
-        $response->assertSee('value="super-secret-password-123"', false);
-        $response->assertSee('View');
-        $response->assertSee('Copy');
+        $response->assertDontSee('super-secret-password-123', false);
+        $response->assertSee('Password stored');
+        $response->assertSee('leave empty to keep');
+    });
+});
+
+describe('secrets in flashed old input', function () {
+    it('does not flash the SSH password back to the session when validation fails', function () {
+        $server = Server::factory()->create();
+
+        $this->actingAs(User::factory()->create())
+            ->from(route('servers.credentials.edit', $server))
+            ->patch(route('servers.credentials.update', $server), [
+                'ssh_user' => 'not a valid user!',
+                'ssh_port' => 22,
+                'ssh_password' => 'typed-secret-value',
+            ])
+            ->assertSessionHasErrors('ssh_user');
+
+        expect(session('_old_input'))->toHaveKey('ssh_port')
+            ->not->toHaveKey('ssh_password');
+    });
+
+    it('strips run-time secret field names a static list cannot name', function () {
+        $server = Server::factory()->create();
+
+        // Any failing validation flashes all input; these names stand in for
+        // the integration forms' generated field names.
+        $this->actingAs(User::factory()->create())
+            ->from(route('servers.credentials.edit', $server))
+            ->patch(route('servers.credentials.update', $server), [
+                'ssh_user' => '',
+                'ssh_port' => 22,
+                'cred_api_token' => 'tok-1',
+                'value_digitalocean_token' => 'tok-2',
+                'passwords' => [$server->id => 'pw-3'],
+                'webhook_secret' => 'sec-4',
+                'uptime_require_keyword' => 'Welcome',
+            ]);
+
+        $old = session('_old_input');
+        expect($old)->toHaveKey('uptime_require_keyword')
+            ->not->toHaveKey('cred_api_token')
+            ->not->toHaveKey('value_digitalocean_token')
+            ->not->toHaveKey('passwords')
+            ->not->toHaveKey('webhook_secret');
     });
 });
 
 describe('update (PATCH /servers/{server}/credentials)', function () {
+    it('keeps the stored password and its age when the password field is left blank', function () {
+        $updatedAt = now()->subDays(120)->startOfSecond();
+        $server = Server::factory()->create([
+            'ssh_user' => 'clockwork-deploy',
+            'ssh_port' => 22,
+            'ssh_password' => 'old-password',
+            'ssh_password_updated_at' => $updatedAt,
+        ]);
+        $this->mock(SshClient::class)->shouldReceive('test')->andReturn(['ok' => true, 'message' => 'ok']);
+
+        $this->actingAs(User::factory()->create())
+            ->patch(route('servers.credentials.update', $server), [
+                'ssh_user' => 'clockwork-deploy',
+                'ssh_port' => 2222,
+                'ssh_password' => '',
+            ])
+            ->assertRedirect();
+
+        $fresh = $server->fresh();
+        expect($fresh->ssh_password)->toBe('old-password');
+        expect($fresh->ssh_port)->toBe(2222);
+        expect($fresh->ssh_password_updated_at->equalTo($updatedAt))->toBeTrue();
+    });
+
+    it('does not restart the password-age clock when the same password is resubmitted', function () {
+        $updatedAt = now()->subDays(120)->startOfSecond();
+        $server = Server::factory()->create([
+            'ssh_password' => 'old-password',
+            'ssh_password_updated_at' => $updatedAt,
+        ]);
+        $this->mock(SshClient::class)->shouldReceive('test')->andReturn(['ok' => true, 'message' => 'ok']);
+
+        $this->actingAs(User::factory()->create())
+            ->patch(route('servers.credentials.update', $server), [
+                'ssh_user' => $server->ssh_user ?: 'root',
+                'ssh_port' => $server->ssh_port ?: 22,
+                'ssh_password' => 'old-password',
+            ]);
+
+        expect($server->fresh()->ssh_password_updated_at->equalTo($updatedAt))->toBeTrue();
+    });
+
     it('updates user/port/password, verifies over SSH, and persists the password encrypted', function () {
         $server = Server::factory()->create([
             'ssh_user' => 'clockwork-deploy',
@@ -365,4 +450,8 @@ describe('feedApply (POST /servers/credentials/feed/apply)', function () {
         $response->assertSessionHas('status', 'No changes. Skipped 1.');
         expect(Server::query()->where('hostname', '203.0.113.100')->exists())->toBeFalse();
     });
+});
+
+it('encrypts the session payload unless SESSION_ENCRYPT turns it off', function () {
+    expect(config('session.encrypt'))->toBeTrue();
 });

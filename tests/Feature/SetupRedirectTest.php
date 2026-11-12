@@ -33,6 +33,15 @@ class SetupRedirectTest extends TestCase
         $this->mockIssueCounterZero();
     }
 
+    public function test_operator_on_an_empty_install_gets_the_dashboard_not_the_admin_only_setup_page(): void
+    {
+        $operator = User::factory()->operator()->create();
+
+        $this->actingAs($operator)->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('An administrator needs to finish setup');
+    }
+
     public function test_dashboard_redirects_to_setup_when_fleet_is_empty(): void
     {
         $user = User::factory()->create();

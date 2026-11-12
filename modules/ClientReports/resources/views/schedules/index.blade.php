@@ -6,9 +6,11 @@
 <x-page-header title="Client Reports"
     subtitle="Who gets a monthly report, where it goes, and which care-plan sites still have none.">
     <x-slot:actions>
+        @if (auth()->user()?->isAdmin())
         <a href="{{ route('client-reports.schedules.create') }}" class="btn-primary text-xs py-2 px-4">
             <i class="fa-solid fa-plus text-[11px]"></i> New schedule
         </a>
+        @endif
     </x-slot:actions>
 </x-page-header>
 
@@ -37,6 +39,7 @@
             Schedules set to Automatic email their clean reports by themselves; only flagged ones (and a schedule's first report) wait for you.
         @endif
     </div>
+    @if (auth()->user()?->isAdmin())
     <form method="POST" action="{{ route('client-reports.schedules.approval') }}"
           data-confirm="{{ $approval ? 'Let clean reports send themselves?' : 'Make every report wait for approval?' }}"
           data-confirm-details="{{ $approval ? 'From the next run, schedules set to Automatic email clean reports to clients with nobody checking them first. Flagged reports are still held.' : 'From the next run, nothing is emailed until someone sends it from the Reports tab.' }}"
@@ -45,6 +48,7 @@
         <input type="hidden" name="require_approval" value="{{ $approval ? '0' : '1' }}">
         <button type="submit" class="cr-btn">{{ $approval ? 'Let clean reports send themselves' : 'Require approval' }}</button>
     </form>
+    @endif
 </div>
 
 {{-- The coverage gap: care-plan sites that get no report at all. --}}

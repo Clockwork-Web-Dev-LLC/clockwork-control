@@ -29,6 +29,7 @@ Route::middleware(['web', 'auth', 'active'])->group(function () {
     // Templates CRUD
     Route::resource('/client-reports/templates', TemplatesController::class)
         ->except(['show'])
+        ->middlewareFor('destroy', 'admin')
         ->names('client-reports.templates');
 
     // Schedules CRUD & Actions
@@ -41,8 +42,13 @@ Route::middleware(['web', 'auth', 'active'])->group(function () {
     Route::post('/client-reports/schedules/approval', [SchedulesController::class, 'setApproval'])
         ->middleware('admin')
         ->name('client-reports.schedules.approval');
+    // Creating or editing a schedule sets who a client's reports are emailed
+    // to, and deleting one removes a record — both admin-only. Operators keep
+    // the one-click default schedules above (recipients come from the client's
+    // contacts on file), pause/resume, and Send now.
     Route::resource('/client-reports/schedules', SchedulesController::class)
         ->except(['show'])
+        ->middlewareFor(['create', 'store', 'edit', 'update', 'destroy'], 'admin')
         ->names('client-reports.schedules');
     Route::patch('/client-reports/schedules/{schedule}/toggle', [SchedulesController::class, 'toggle'])
         ->name('client-reports.schedules.toggle');

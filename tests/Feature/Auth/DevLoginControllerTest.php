@@ -9,6 +9,21 @@ use Tests\Concerns\RendersAuthenticatedPages;
 uses(RendersAuthenticatedPages::class);
 
 describe('DevLoginController', function () {
+    it('404s in local env on loopback unless dev login is explicitly enabled', function () {
+        EnforceInstallerGate::fake(true);
+        $this->app['env'] = 'local';
+        config(['clockwork.dev_login_enabled' => false]);
+        User::factory()->create();
+
+        $this->withServerVariables([
+            'REMOTE_ADDR' => '127.0.0.1',
+            'HTTP_HOST' => 'localhost',
+        ])->get(route('dev-login'))->assertNotFound();
+        $this->assertGuest();
+
+        $this->app['env'] = 'testing';
+    });
+
     it('404s when APP_ENV is not local', function () {
         $this->get(route('dev-login'))->assertNotFound();
     });
@@ -20,6 +35,7 @@ describe('DevLoginController', function () {
         // DevLoginController runs — that is the CI 302 this test kept hitting.
         EnforceInstallerGate::fake(true);
         $this->app['env'] = 'local';
+        config(['clockwork.dev_login_enabled' => true]);
         User::factory()->create();
         User::query()->update(['revoked_at' => now()]);
 
@@ -34,6 +50,7 @@ describe('DevLoginController', function () {
     it('logs in the first active user on loopback when APP_ENV is local', function () {
         EnforceInstallerGate::fake(true);
         $this->app['env'] = 'local';
+        config(['clockwork.dev_login_enabled' => true]);
         $this->mockIssueCounterZero();
 
         $user = User::factory()->create(['email' => 'dev@example.com']);
@@ -53,6 +70,7 @@ describe('DevLoginController', function () {
     it('ignores an external redirect query on loopback local login', function () {
         EnforceInstallerGate::fake(true);
         $this->app['env'] = 'local';
+        config(['clockwork.dev_login_enabled' => true]);
         $this->mockIssueCounterZero();
         User::factory()->create();
 
@@ -69,6 +87,7 @@ describe('DevLoginController', function () {
     it('ignores an encoded protocol-relative redirect on loopback local login', function () {
         EnforceInstallerGate::fake(true);
         $this->app['env'] = 'local';
+        config(['clockwork.dev_login_enabled' => true]);
         $this->mockIssueCounterZero();
         User::factory()->create();
 

@@ -132,8 +132,8 @@
                 </label>
                 <input type="password"
                        name="password"
-                       value="{{ old('password', $data['password'] ?? '') }}"
-                       placeholder="••••••••"
+                       value=""
+                       placeholder="{{ ! empty($data['password_set']) ? 'Currently set — leave empty to keep' : '••••••••' }}"
                        class="w-full px-3.5 py-2.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-ink-strong)] text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[var(--color-brand)]" />
             </div>
         </div>

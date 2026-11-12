@@ -51,6 +51,8 @@
                             {{-- Auto-saving toggle: click posts immediately via fetch, no
                                  separate Save button. The <noscript> form is a fallback if
                                  Alpine fails to boot. --}}
+                            {{-- Changing which events post is admin-only. --}}
+                            @if (auth()->user()?->isAdmin())
                             <div x-data="{
                                     on: {{ $meta['enabled'] ? 'true' : 'false' }},
                                     busy: false,
@@ -98,6 +100,9 @@
                                     </button>
                                 </form>
                             </noscript>
+                            @else
+                                <span class="text-xs font-medium {{ $meta['enabled'] ? 'text-[var(--color-status-green)]' : 'text-[var(--color-ink-muted)]' }}">{{ $meta['enabled'] ? 'On' : 'Off' }}</span>
+                            @endif
                         </td>
                     </tr>
                 @endforeach

@@ -1,6 +1,8 @@
 <?php
 
 use App\Models\User;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Hash;
 use Tests\Concerns\RendersAuthenticatedPages;
 
 uses(RendersAuthenticatedPages::class);
@@ -172,12 +174,14 @@ describe('login (POST /login)', function () {
             'password' => 'secret1234',
         ]);
 
+        // Same message as a wrong password: the login form must not reveal
+        // which addresses have (revoked) accounts.
         $response->assertRedirect(route('login'))
-            ->assertSessionHas('login_denial', 'Your account has been revoked. Please contact an administrator.');
+            ->assertSessionHas('login_denial', 'Invalid email or password.');
         $this->assertGuest();
     });
 
-    it('guides user with null password to their OAuth provider', function () {
+    it('gives an SSO-only account the same generic failure as everyone else', function () {
         User::factory()->create([
             'email' => 'oauthonly@example.com',
             'password' => null,
@@ -190,10 +194,21 @@ describe('login (POST /login)', function () {
         ]);
 
         $response->assertRedirect(route('login'))
-            ->assertSessionHas('login_denial', function ($msg) {
-                return str_contains($msg, 'Single Sign-On');
-            });
+            ->assertSessionHas('login_denial', 'Invalid email or password.');
         $this->assertGuest();
+    });
+
+    it('runs a password hash check even when the email is unknown', function () {
+        expect(Cache::has('auth.login.timing_hash'))->toBeFalse();
+
+        $this->from(route('login'))->post(route('login.attempt'), [
+            'email' => 'nobody@example.com',
+            'password' => 'whatever-password',
+        ])->assertSessionHas('login_denial', 'Invalid email or password.');
+
+        // The unknown-address path checked the password against the
+        // throwaway bcrypt hash instead of returning straight away.
+        expect(Hash::info((string) Cache::get('auth.login.timing_hash'))['algoName'])->toBe('bcrypt');
     });
 
     it('throttles login attempts after 5 failures within one minute', function () {

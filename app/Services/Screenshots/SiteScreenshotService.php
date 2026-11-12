@@ -16,8 +16,16 @@ class SiteScreenshotService
     public const MSHOTS_PLACEHOLDER_MD5 = 'e89e34619e53928489a0c703c761cd58';
 
     /**
+     * Screenshots live on the private disk and are served through the
+     * authenticated `sites.screenshot` route. On the public disk they were
+     * reachable by anyone at the guessable /storage/screenshots/{id}.jpg,
+     * which listed the fleet's client sites to the internet.
+     */
+    public const DISK = 'local';
+
+    /**
      * Capture or refresh the homepage screenshot for a given site.
-     * Fetches from Automattic's mShots service and caches the resulting JPEG to public disk.
+     * Fetches from Automattic's mShots service and caches the resulting JPEG on the private disk.
      */
     public function capture(Site $site, bool $force = false): bool
     {
@@ -25,8 +33,7 @@ class SiteScreenshotService
         if (! $force
             && $site->screenshot_captured_at
             && $site->screenshot_captured_at->isAfter(now()->subDays(7))
-            && $site->screenshot_path
-            && Storage::disk('public')->exists($site->screenshot_path)) {
+            && $this->storedPath($site) !== null) {
             return true;
         }
 
@@ -64,7 +71,8 @@ class SiteScreenshotService
             }
 
             $filename = "screenshots/{$site->id}.jpg";
-            Storage::disk('public')->put($filename, $body);
+            Storage::disk(self::DISK)->put($filename, $body);
+            Storage::disk('public')->delete($filename);
 
             $site->update([
                 'screenshot_path' => $filename,
@@ -77,5 +85,36 @@ class SiteScreenshotService
 
             return false;
         }
+    }
+
+    /**
+     * The site's screenshot path on the private disk, or null when there is
+     * none. A screenshot still sitting on the public disk from before
+     * screenshots were made private is moved across (and the public copy
+     * deleted) the first time it is looked up.
+     */
+    public function storedPath(Site $site): ?string
+    {
+        $path = $site->screenshot_path;
+        if (! is_string($path) || $path === '' || str_contains($path, '..')) {
+            return null;
+        }
+
+        $private = Storage::disk(self::DISK);
+        if ($private->exists($path)) {
+            return $path;
+        }
+
+        $public = Storage::disk('public');
+        if ($public->exists($path)) {
+            $bytes = $public->get($path);
+            if ($bytes !== null && $private->put($path, $bytes)) {
+                $public->delete($path);
+
+                return $path;
+            }
+        }
+
+        return null;
     }
 }

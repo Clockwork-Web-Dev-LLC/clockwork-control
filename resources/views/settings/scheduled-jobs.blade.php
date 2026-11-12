@@ -121,6 +121,7 @@
                                 @endif
                             </td>
                             <td class="px-4 py-3 align-top text-right">
+                                @if (auth()->user()?->isAdmin())
                                 <form method="POST" action="{{ route('settings.scheduled-jobs.run') }}">
                                     @csrf
                                     <input type="hidden" name="command" value="{{ $job['command'] }}">
@@ -128,6 +129,7 @@
                                         <i class="fa-solid fa-play text-[10px] mr-1"></i> Run now
                                     </button>
                                 </form>
+                                @endif
                             </td>
                         </tr>
                     @endforeach

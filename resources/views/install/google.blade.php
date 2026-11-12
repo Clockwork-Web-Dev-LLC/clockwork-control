@@ -69,8 +69,8 @@
             </label>
             <input type="password"
                    name="client_secret"
-                   value="{{ old('client_secret', $data['client_secret'] ?? '') }}"
-                   placeholder="GOCSPX-•••••••••••••••• (Leave blank to skip)"
+                   value=""
+                   placeholder="{{ ! empty($data['client_secret_set']) ? 'Currently set — leave empty to keep' : 'GOCSPX-•••••••••••••••• (Leave blank to skip)' }}"
                    class="w-full px-3.5 py-2.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-ink-strong)] text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[var(--color-brand)]" />
         </div>
 

@@ -40,6 +40,7 @@ use App\Http\Controllers\SetupController;
 use App\Http\Controllers\Sites\DomainExpirationController;
 use App\Http\Controllers\Sites\SeoPreflightController;
 use App\Http\Controllers\SitesController;
+use App\Http\Controllers\SiteScreenshotController;
 use App\Http\Controllers\SiteWorkLogsController;
 use App\Http\Controllers\StyleguideController;
 use App\Http\Controllers\SystemUpdatesController;
@@ -140,6 +141,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         ->middleware('admin')
         ->name('servers.test');
     Route::post('/servers/{server}/toggle-ignore', [ServersController::class, 'toggleIgnore'])
+        ->middleware('admin')
         ->name('servers.toggleIgnore');
     Route::delete('/servers/{server}', [ServersController::class, 'destroy'])
         ->middleware('admin')
@@ -148,21 +150,28 @@ Route::middleware(['auth', 'active'])->group(function () {
         ->middleware('admin')
         ->name('servers.provision.fail2ban');
     Route::post('/servers/{server}/ban-ip', [BlockedIpsController::class, 'ban'])
+        ->middleware('admin')
         ->name('servers.ban');
     Route::post('/servers/{server}/auto-ban-llar', [ServersController::class, 'toggleAutoBanLlar'])
+        ->middleware('admin')
         ->name('servers.toggleAutoBanLlar');
     Route::post('/servers/{server}/auto-ban-wordfence', [ServersController::class, 'toggleAutoBanWordfence'])
+        ->middleware('admin')
         ->name('servers.toggleAutoBanWordfence');
     Route::post('/servers/{server}/recheck-health', [ServersController::class, 'recheckHealth'])
         ->name('servers.recheck-health');
 
     Route::post('/servers/{server}/update/queue', [ServerUpdateController::class, 'queue'])
+        ->middleware('admin')
         ->name('servers.update.queue');
     Route::post('/servers/{server}/update/cancel', [ServerUpdateController::class, 'cancel'])
+        ->middleware('admin')
         ->name('servers.update.cancel');
     Route::post('/servers/{server}/reboot', [ServerUpdateController::class, 'reboot'])
+        ->middleware('admin')
         ->name('servers.reboot');
     Route::post('/servers/{server}/reboot/cancel', [ServerUpdateController::class, 'cancelReboot'])
+        ->middleware('admin')
         ->name('servers.reboot.cancel');
     Route::post('/servers/{server}/reboot/probe', [ServerUpdateController::class, 'probeReboot'])
         ->name('servers.reboot.probe');
@@ -184,10 +193,13 @@ Route::middleware(['auth', 'active'])->group(function () {
 
     // Review queue mutation endpoints — unchanged URLs + names so existing forms keep posting here.
     Route::post('/review/auto-approve/toggle', [ReviewQueueController::class, 'toggleAutoApprove'])
+        ->middleware('admin')
         ->name('review-queue.toggleAutoApprove');
     Route::post('/review/bulk-approve', [ReviewQueueController::class, 'bulkApprove'])
+        ->middleware('admin')
         ->name('review-queue.bulkApprove');
     Route::post('/review/bulk-dismiss', [ReviewQueueController::class, 'bulkDismiss'])
+        ->middleware('admin')
         ->name('review-queue.bulkDismiss');
     Route::post('/review/{entry}/approve', [ReviewQueueController::class, 'approve'])
         ->name('review-queue.approve');
@@ -196,19 +208,19 @@ Route::middleware(['auth', 'active'])->group(function () {
 
     Route::get('/issues', [IssuesController::class, 'index'])->name('issues.index');
     Route::post('/issues/poll-servers', [IssuesController::class, 'pollServers'])->name('issues.poll-servers');
-    Route::post('/issues/fetch-all-db-creds', [IssuesController::class, 'fetchAllDbCreds'])->name('issues.fetch-all-db-creds');
-    Route::delete('/issues/orphans/{siteId}', [IssuesController::class, 'destroyOrphan'])->name('issues.orphans.destroy');
-    Route::post('/issues/ignore', [IssuesController::class, 'ignore'])->name('issues.ignore');
-    Route::post('/issues/unignore/{ignoredIssue}', [IssuesController::class, 'unignore'])->name('issues.unignore');
-    Route::post('/issues/category-level', [IssuesController::class, 'updateCategoryLevel'])->name('issues.category-level.update');
-    Route::post('/issues/category-levels', [IssuesController::class, 'updateAllCategoryLevels'])->name('issues.category-levels.update');
-    Route::post('/issues/category-levels/reset', [IssuesController::class, 'resetCategoryLevels'])->name('issues.category-levels.reset');
+    Route::post('/issues/fetch-all-db-creds', [IssuesController::class, 'fetchAllDbCreds'])->middleware('admin')->name('issues.fetch-all-db-creds');
+    Route::delete('/issues/orphans/{siteId}', [IssuesController::class, 'destroyOrphan'])->middleware('admin')->name('issues.orphans.destroy');
+    Route::post('/issues/ignore', [IssuesController::class, 'ignore'])->middleware('admin')->name('issues.ignore');
+    Route::post('/issues/unignore/{ignoredIssue}', [IssuesController::class, 'unignore'])->middleware('admin')->name('issues.unignore');
+    Route::post('/issues/category-level', [IssuesController::class, 'updateCategoryLevel'])->middleware('admin')->name('issues.category-level.update');
+    Route::post('/issues/category-levels', [IssuesController::class, 'updateAllCategoryLevels'])->middleware('admin')->name('issues.category-levels.update');
+    Route::post('/issues/category-levels/reset', [IssuesController::class, 'resetCategoryLevels'])->middleware('admin')->name('issues.category-levels.reset');
 
     Route::get('/capacity', [CapacityController::class, 'index'])->name('capacity.index');
     Route::get('/capacity/settings', [CapacityController::class, 'settings'])->name('capacity.settings');
-    Route::patch('/capacity/settings', [CapacityController::class, 'updateSettings'])->name('capacity.settings.update');
+    Route::patch('/capacity/settings', [CapacityController::class, 'updateSettings'])->middleware('admin')->name('capacity.settings.update');
     Route::get('/settings/capacity', fn () => redirect()->route('capacity.settings'))->name('settings.capacity.index');
-    Route::post('/capacity/site-metrics/toggle', [CapacityController::class, 'toggleSiteMetrics'])->name('capacity.site-metrics.toggle');
+    Route::post('/capacity/site-metrics/toggle', [CapacityController::class, 'toggleSiteMetrics'])->middleware('admin')->name('capacity.site-metrics.toggle');
 
     // In-app team documentation. Markdown files live in resources/docs/, organized
     // by section subdirectories. Path-traversal guarded inside DocsManifest.
@@ -227,7 +239,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::get('/', [MonitoringController::class, 'index'])->name('index');
         Route::post('/refresh', [MonitoringController::class, 'refresh'])->name('refresh');
         Route::get('/settings', [MonitoringController::class, 'settings'])->name('settings');
-        Route::patch('/settings', [MonitoringController::class, 'updateSettings'])->name('settings.update');
+        Route::patch('/settings', [MonitoringController::class, 'updateSettings'])->middleware('admin')->name('settings.update');
         Route::post('/sites/{site}/classify-outage', [MonitoringController::class, 'classifyOutage'])->name('sites.classify-outage');
         Route::post('/events/{event}/classify', [MonitoringController::class, 'classifyEvent'])->name('events.classify');
     });
@@ -238,16 +250,16 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::get('/scans', [SecurityScansController::class, 'index'])->name('scans');
         Route::get('/admins', [SecurityAdminsController::class, 'index'])->name('admins');
         Route::patch('/admins/allowlist', [SecurityAdminsController::class, 'updateAllowlist'])->middleware('admin')->name('admins.allowlist');
-        Route::post('/admins/{site}/ignore', [SecurityAdminsController::class, 'ignore'])->name('admins.ignore');
-        Route::delete('/admins/{site}/ignore/{ignoredWpAdmin}', [SecurityAdminsController::class, 'unignore'])->name('admins.unignore');
+        Route::post('/admins/{site}/ignore', [SecurityAdminsController::class, 'ignore'])->middleware('admin')->name('admins.ignore');
+        Route::delete('/admins/{site}/ignore/{ignoredWpAdmin}', [SecurityAdminsController::class, 'unignore'])->middleware('admin')->name('admins.unignore');
         Route::post('/scans/{site}/run', [SecurityScansController::class, 'runForSite'])->name('scans.run');
 
         // File-contents view + per-site allowlist for core_checksums findings.
         // The viewer SSHs to read the flagged file (path-validated against the
         // latest scan). Allowlist entries suppress benign findings from /issues.
         Route::get('/scans/{site}/file', [SecurityScansController::class, 'viewFile'])->name('scans.file');
-        Route::post('/scans/{site}/allowlist', [SecurityScansController::class, 'addToAllowlist'])->name('scans.allowlist.add');
-        Route::delete('/scans/{site}/allowlist/{entry}', [SecurityScansController::class, 'removeFromAllowlist'])->name('scans.allowlist.remove');
+        Route::post('/scans/{site}/allowlist', [SecurityScansController::class, 'addToAllowlist'])->middleware('admin')->name('scans.allowlist.add');
+        Route::delete('/scans/{site}/allowlist/{entry}', [SecurityScansController::class, 'removeFromAllowlist'])->middleware('admin')->name('scans.allowlist.remove');
     });
 
     // Fleet-wide Updates page — plugins/themes/core/translations grouped by
@@ -260,7 +272,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::post('/bulk-update', [UpdatesController::class, 'bulkUpdate'])->name('bulkUpdate');
         Route::post('/bulk-ignore', [UpdatesController::class, 'bulkIgnore'])->name('bulkIgnore');
         Route::post('/bulk-unignore', [UpdatesController::class, 'bulkUnignore'])->name('bulkUnignore');
-        Route::post('/settings', [UpdatesController::class, 'updateSettings'])->name('settings.update');
+        Route::post('/settings', [UpdatesController::class, 'updateSettings'])->middleware('admin')->name('settings.update');
         Route::get('/batches/{batchId}/status', [UpdatesController::class, 'batchStatus'])
             ->where('batchId', '[0-9a-f-]{36}')
             ->name('batches.status');
@@ -276,7 +288,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     // operator queue updates one-by-one or in bulk.
     Route::prefix('operations/server-updates')->name('operations.server-updates.')->group(function () {
         Route::get('/', [OperationsUpdatesController::class, 'index'])->name('index');
-        Route::post('/queue-bulk', [OperationsUpdatesController::class, 'queueBulk'])->name('queueBulk');
+        Route::post('/queue-bulk', [OperationsUpdatesController::class, 'queueBulk'])->middleware('admin')->name('queueBulk');
         Route::post('/refresh', [OperationsUpdatesController::class, 'refresh'])->name('refresh');
         // GET handler exists only so a browser reloading the URL after a
         // POST doesn't 405 — bounces straight to the index.
@@ -287,14 +299,15 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/operations/system-updates', fn () => redirect()->route('operations.server-updates.index', request()->query(), 301))
         ->name('operations.system-updates.index');
     Route::post('/operations/system-updates/queue-bulk', [OperationsUpdatesController::class, 'queueBulk'])
+        ->middleware('admin')
         ->name('operations.system-updates.queueBulk');
     Route::post('/operations/system-updates/refresh', [OperationsUpdatesController::class, 'refresh'])
         ->name('operations.system-updates.refresh');
     Route::get('/operations/system-updates/refresh', [OperationsUpdatesController::class, 'refreshRedirect']);
 
     Route::get('/sites', [SitesController::class, 'index'])->name('sites.index');
-    Route::get('/sites/create', [SitesController::class, 'create'])->name('sites.create');
-    Route::post('/sites', [SitesController::class, 'store'])->name('sites.store');
+    Route::get('/sites/create', [SitesController::class, 'create'])->middleware('admin')->name('sites.create');
+    Route::post('/sites', [SitesController::class, 'store'])->middleware('admin')->name('sites.store');
     Route::get('/downloads', [CompanionDownloadController::class, 'index'])->name('downloads.index');
     Route::get('/companion/download', [CompanionDownloadController::class, 'downloadZip'])->name('companion.download');
     Route::get('/renegade/download', [CompanionDownloadController::class, 'downloadRenegadeZip'])->name('renegade.download');
@@ -307,6 +320,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/sites/{site}/{tab?}', [SitesController::class, 'show'])
         ->whereIn('tab', ['overview', 'traffic', 'bans', 'security', 'performance', 'settings', 'forms', 'updates'])
         ->name('sites.show');
+    Route::get('/sites/{site}/screenshot', [SiteScreenshotController::class, 'show'])->name('sites.screenshot');
     Route::patch('/sites/{site}/cert', [SitesController::class, 'updateCert'])->name('sites.cert.update');
     Route::patch('/sites/{site}/notes', [SitesController::class, 'updateNotes'])->name('sites.notes.update');
     Route::post('/sites/{site}/work-logs', [SiteWorkLogsController::class, 'store'])->name('sites.work-logs.store');
@@ -321,12 +335,12 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/sites/{site}/uptime/recheck', [SitesController::class, 'recheckUptime'])->name('sites.uptime.recheck');
     Route::post('/sites/{site}/domain/recheck', [DomainExpirationController::class, 'recheck'])->name('sites.domain.recheck');
     Route::post('/sites/{site}/seo/pre-flight-check', [SeoPreflightController::class, 'preflight'])->name('sites.seo.preflight');
-    Route::post('/sites/{site}/bans/{blockedIp}/unban', [SitesController::class, 'unbanIp'])->name('sites.bans.unban');
-    Route::post('/sites/{site}/bans/unban-all', [SitesController::class, 'unbanAll'])->name('sites.bans.unban-all');
+    Route::post('/sites/{site}/bans/{blockedIp}/unban', [SitesController::class, 'unbanIp'])->middleware('admin')->name('sites.bans.unban');
+    Route::post('/sites/{site}/bans/unban-all', [SitesController::class, 'unbanAll'])->middleware('admin')->name('sites.bans.unban-all');
     // Cleaner alias for the Companion installer — same controller method as the
     // contact-form-named route below, but reachable from any page that needs it
     // (e.g. the WordPress plugins fleet inventory).
-    Route::post('/sites/{site}/install-companion', [SitesController::class, 'installCompanion'])->name('sites.companion.install');
+    Route::post('/sites/{site}/install-companion', [SitesController::class, 'installCompanion'])->middleware('admin')->name('sites.companion.install');
     // Polled by the frontend after a 202 'queued' response (Pressable installs
     // run off-request — see SitesController::installCompanion).
     Route::get('/sites/{site}/install-companion/status', [SitesController::class, 'installCompanionStatus'])->name('sites.companion.install-status');
@@ -338,39 +352,39 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/sites/{site}/pressable/flush-object-cache', [SitesController::class, 'flushPressableObjectCache'])->name('sites.pressable.flush-object-cache');
     Route::get('/sites/{site}/pressable/resource-metrics', [SitesController::class, 'pressableResourceMetrics'])->name('sites.pressable.resource-metrics');
     Route::get('/sites/{site}/backups-history', [SitesController::class, 'backupsHistory'])->name('sites.backups.history');
-    Route::patch('/sites/{site}/backup-relay', [SitesController::class, 'updateBackupRelay'])->name('sites.backup-relay.update');
+    Route::patch('/sites/{site}/backup-relay', [SitesController::class, 'updateBackupRelay'])->middleware('admin')->name('sites.backup-relay.update');
     Route::post('/sites/{site}/backup-relay/run-now', [SitesController::class, 'runBackupNow'])->name('sites.backup-relay.run-now');
     Route::post('/sites/{site}/backup-relay/restore/stage', [SitesController::class, 'backupRelayRestoreStage'])->middleware('admin')->name('sites.backup-relay.restore.stage');
     Route::post('/sites/{site}/backup-relay/restore/apply', [SitesController::class, 'backupRelayRestoreApply'])->middleware('admin')->name('sites.backup-relay.restore.apply');
     Route::get('/sites/{site}/backup-relay/restore/status', [SitesController::class, 'backupRelayRestoreStatus'])->middleware('admin')->name('sites.backup-relay.restore.status');
     Route::get('/sites/{site}/backup-relay/restore/precheck', [SitesController::class, 'backupRelayRestorePrecheck'])->middleware('admin')->name('sites.backup-relay.restore.precheck');
     Route::post('/sites/{site}/backup-relay/restore/discard', [SitesController::class, 'backupRelayRestoreDiscard'])->middleware('admin')->name('sites.backup-relay.restore.discard');
-    Route::post('/sites/{site}/care-plan', [SitesController::class, 'toggleCarePlan'])->name('sites.care-plan');
-    Route::post('/sites/{site}/care-plan/clear-override', [SitesController::class, 'clearCarePlanOverride'])->name('sites.care-plan.clear-override');
+    Route::post('/sites/{site}/care-plan', [SitesController::class, 'toggleCarePlan'])->middleware('admin')->name('sites.care-plan');
+    Route::post('/sites/{site}/care-plan/clear-override', [SitesController::class, 'clearCarePlanOverride'])->middleware('admin')->name('sites.care-plan.clear-override');
     Route::post('/sites/{site}/auto-updates/toggle', [SitesController::class, 'togglePauseAutoUpdates'])->name('sites.auto-updates.toggle');
-    Route::post('/sites/{site}/uptime-monitoring', [SitesController::class, 'toggleUptimeMonitoring'])->name('sites.uptime-monitoring.toggle');
-    Route::post('/sites/{site}/uptime-ignore', [SitesController::class, 'toggleUptimeIgnore'])->name('sites.uptime-ignore.toggle');
-    Route::post('/sites/{site}/notifications/subscribers', [SitesController::class, 'syncNotificationRecipients'])->name('sites.notifications.sync');
-    Route::post('/sites/{site}/notifications/subscribers/create', [SitesController::class, 'storeNotificationRecipient'])->name('sites.notifications.store');
-    Route::post('/sites/{site}/inactive', [SitesController::class, 'toggleInactive'])->name('sites.inactive.toggle');
+    Route::post('/sites/{site}/uptime-monitoring', [SitesController::class, 'toggleUptimeMonitoring'])->middleware('admin')->name('sites.uptime-monitoring.toggle');
+    Route::post('/sites/{site}/uptime-ignore', [SitesController::class, 'toggleUptimeIgnore'])->middleware('admin')->name('sites.uptime-ignore.toggle');
+    Route::post('/sites/{site}/notifications/subscribers', [SitesController::class, 'syncNotificationRecipients'])->middleware('admin')->name('sites.notifications.sync');
+    Route::post('/sites/{site}/notifications/subscribers/create', [SitesController::class, 'storeNotificationRecipient'])->middleware('admin')->name('sites.notifications.store');
+    Route::post('/sites/{site}/inactive', [SitesController::class, 'toggleInactive'])->middleware('admin')->name('sites.inactive.toggle');
     Route::post('/sites/{site}/refresh-wp-plugins', [SitesController::class, 'refreshWpPlugins'])->name('sites.wp-plugins.refresh');
-    Route::post('/sites/{site}/fetch-db-creds', [SitesController::class, 'fetchDbCreds'])->name('sites.fetch-db-creds');
+    Route::post('/sites/{site}/fetch-db-creds', [SitesController::class, 'fetchDbCreds'])->middleware('admin')->name('sites.fetch-db-creds');
     Route::post('/sites/{site}/email-vuln-report', [SitesController::class, 'emailVulnerabilityReport'])->name('sites.email-vuln-report');
-    Route::patch('/sites/{site}/gatekeeper', [SitesController::class, 'updateGatekeeperSettings'])->name('sites.gatekeeper.update');
-    Route::post('/sites/{site}/gatekeeper/push', [SitesController::class, 'pushGatekeeperSettings'])->name('sites.gatekeeper.push');
+    Route::patch('/sites/{site}/gatekeeper', [SitesController::class, 'updateGatekeeperSettings'])->middleware('admin')->name('sites.gatekeeper.update');
+    Route::post('/sites/{site}/gatekeeper/push', [SitesController::class, 'pushGatekeeperSettings'])->middleware('admin')->name('sites.gatekeeper.push');
 
     // Contact form testing Companion install & secret rotation (delegated to SitesController).
     // The form-test CRUD routes (/forms, /sites/{site}/form-tests) are provided by Modules\ContactForms.
-    Route::post('/sites/{site}/contact-form/install-companion', [SitesController::class, 'installCompanion'])->name('sites.contact-form.install-companion');
-    Route::post('/sites/{site}/contact-form/rotate-secret', [SitesController::class, 'rotateCompanionSecret'])->name('sites.contact-form.rotate-secret');
+    Route::post('/sites/{site}/contact-form/install-companion', [SitesController::class, 'installCompanion'])->middleware('admin')->name('sites.contact-form.install-companion');
+    Route::post('/sites/{site}/contact-form/rotate-secret', [SitesController::class, 'rotateCompanionSecret'])->middleware('admin')->name('sites.contact-form.rotate-secret');
 
     // Soft-remove a site from monitoring. Requires the operator to type the
     // domain to confirm. The Site model's global archived-at scope hides the
     // row from every listing automatically — historical data is retained.
-    Route::post('/sites/{site}/archive', [SitesController::class, 'archive'])->name('sites.archive');
+    Route::post('/sites/{site}/archive', [SitesController::class, 'archive'])->middleware('admin')->name('sites.archive');
     // Unarchive uses a string id + withoutGlobalScopes() inside the controller
     // because the route-model binder would 404 on archived sites.
-    Route::post('/sites/{siteId}/unarchive', [SitesController::class, 'unarchive'])->name('sites.unarchive');
+    Route::post('/sites/{siteId}/unarchive', [SitesController::class, 'unarchive'])->middleware('admin')->name('sites.unarchive');
 
     // Settings Hub — centralized overview across configuration, integrations, operations, and system
     Route::get('/settings', [SettingsController::class, 'index'])->name('settings.index');
@@ -474,26 +488,27 @@ Route::middleware(['auth', 'active'])->group(function () {
 
     // SMS notifications — recipient + off-window CRUD; site-down/up alerts via Twilio
     Route::get('/settings/notifications', [NotificationSettingsController::class, 'index'])->name('settings.notifications.index');
-    Route::post('/settings/notifications/recipients', [NotificationSettingsController::class, 'storeRecipient'])->name('settings.notifications.recipients.store');
-    Route::patch('/settings/notifications/recipients/{recipient}', [NotificationSettingsController::class, 'updateRecipient'])->name('settings.notifications.recipients.update');
-    Route::delete('/settings/notifications/recipients/{recipient}', [NotificationSettingsController::class, 'destroyRecipient'])->name('settings.notifications.recipients.destroy');
-    Route::post('/settings/notifications/recipients/{recipient}/test', [NotificationSettingsController::class, 'testRecipient'])->name('settings.notifications.recipients.test');
-    Route::post('/settings/notifications/recipients/{recipient}/windows', [NotificationSettingsController::class, 'storeOffWindow'])->name('settings.notifications.windows.store');
-    Route::patch('/settings/notifications/windows/{window}', [NotificationSettingsController::class, 'updateOffWindow'])->name('settings.notifications.windows.update');
-    Route::delete('/settings/notifications/windows/{window}', [NotificationSettingsController::class, 'destroyOffWindow'])->name('settings.notifications.windows.destroy');
+    Route::post('/settings/notifications/recipients', [NotificationSettingsController::class, 'storeRecipient'])->middleware('admin')->name('settings.notifications.recipients.store');
+    Route::patch('/settings/notifications/recipients/{recipient}', [NotificationSettingsController::class, 'updateRecipient'])->middleware('admin')->name('settings.notifications.recipients.update');
+    Route::delete('/settings/notifications/recipients/{recipient}', [NotificationSettingsController::class, 'destroyRecipient'])->middleware('admin')->name('settings.notifications.recipients.destroy');
+    Route::post('/settings/notifications/recipients/{recipient}/test', [NotificationSettingsController::class, 'testRecipient'])->middleware(['admin', 'throttle:6,1'])->name('settings.notifications.recipients.test');
+    Route::post('/settings/notifications/recipients/{recipient}/windows', [NotificationSettingsController::class, 'storeOffWindow'])->middleware('admin')->name('settings.notifications.windows.store');
+    Route::patch('/settings/notifications/windows/{window}', [NotificationSettingsController::class, 'updateOffWindow'])->middleware('admin')->name('settings.notifications.windows.update');
+    Route::delete('/settings/notifications/windows/{window}', [NotificationSettingsController::class, 'destroyOffWindow'])->middleware('admin')->name('settings.notifications.windows.destroy');
 
     // Settings — server tags
     Route::get('/settings/tags', [TagsController::class, 'index'])->name('settings.tags.index');
     Route::post('/settings/tags', [TagsController::class, 'store'])->name('settings.tags.store');
-    Route::patch('/settings/tags/{tag}', [TagsController::class, 'update'])->name('settings.tags.update');
-    Route::delete('/settings/tags/{tag}', [TagsController::class, 'destroy'])->name('settings.tags.destroy');
+    Route::patch('/settings/tags/{tag}', [TagsController::class, 'update'])->middleware('admin')->name('settings.tags.update');
+    Route::delete('/settings/tags/{tag}', [TagsController::class, 'destroy'])->middleware('admin')->name('settings.tags.destroy');
 
     // Per-server tag assignment
-    Route::patch('/servers/{server}/tags', [TagsController::class, 'syncServer'])->name('servers.tags.sync');
+    Route::patch('/servers/{server}/tags', [TagsController::class, 'syncServer'])->middleware('admin')->name('servers.tags.sync');
 
     // blocked-ips.index GET is now a 301 redirect declared next to the /bans routes above.
     // Mutation endpoints stay where they are — forms in dashboard.bans._tab-active post here.
     Route::post('/blocked-ips/{blockedIp}/unban', [BlockedIpsController::class, 'unban'])
+        ->middleware('admin')
         ->name('blocked-ips.unban');
 
 }); // end auth-gated group

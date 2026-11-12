@@ -21,14 +21,18 @@
             <div id="ssh-test-result" class="mt-3 hidden text-sm"></div>
         </div>
         <div class="flex items-center gap-2">
+            @if (auth()->user()?->isAdmin())
             <button type="button" id="ssh-test-btn"
                     data-test-url="{{ route('servers.test', $server) }}"
                     class="btn-pill-nav">
                 <i class="fa-solid fa-plug"></i> Test SSH
             </button>
+            @endif
+            @if (auth()->user()?->isAdmin())
             <a href="{{ route('servers.credentials.edit', $server) }}" class="btn-primary">
                 <i class="fa-solid fa-pencil"></i> Edit credentials
             </a>
+            @endif
         </div>
     </div>
 
@@ -54,12 +58,14 @@
                         @endif
                     </div>
                 </div>
+                @if (auth()->user()?->isAdmin())
                 <button type="button" id="provision-btn"
                         data-url="{{ route('servers.provision.fail2ban', $server) }}"
                         class="btn-primary">
                     <i class="fa-solid fa-shield-halved"></i>
                     {{ $server->clockwork_jail_provisioned_at ? 'Re-verify' : 'Provision fail2ban' }}
                 </button>
+                @endif
             </div>
 
             <div id="provision-result" class="mt-4 hidden">
@@ -106,6 +112,7 @@
                         </div>
                     @endif
                 </div>
+                @if (auth()->user()?->isAdmin())
                 <form method="POST" action="{{ route('servers.toggleAutoBanLlar', $server) }}"
                       data-confirm="{{ $server->auto_ban_llar ? 'Switch back to manual review for login lockouts?' : 'Auto-ban login lockouts on ' . $server->name . '?' }}"
                       @if(! $server->auto_ban_llar) data-confirm-details="IPs locked out by Gatekeeper or WordPress login protection will be banned via fail2ban as soon as they are seen." @endif
@@ -117,6 +124,7 @@
                         {{ $server->auto_ban_llar ? 'Disable auto-ban' : 'Enable auto-ban' }}
                     </button>
                 </form>
+                @endif
             </div>
         </div>
 
@@ -148,6 +156,7 @@
                         </div>
                     @endif
                 </div>
+                @if (auth()->user()?->isAdmin())
                 <form method="POST" action="{{ route('servers.toggleAutoBanWordfence', $server) }}"
                       data-confirm="{{ $server->auto_ban_wordfence ? 'Switch back to manual review for Wordfence blocks?' : 'Auto-ban Wordfence blocks on ' . $server->name . '?' }}"
                       @if(! $server->auto_ban_wordfence) data-confirm-details="IPs blocked by Wordfence will be banned via fail2ban as soon as they are seen." @endif
@@ -159,6 +168,7 @@
                         {{ $server->auto_ban_wordfence ? 'Disable auto-ban' : 'Enable auto-ban' }}
                     </button>
                 </form>
+                @endif
             </div>
         </div>
 
@@ -171,6 +181,7 @@
                         Stop polling this server, hide it from health stats, and exclude it from the issues count.
                     </div>
                 </div>
+                @if (auth()->user()?->isAdmin())
                 <form method="POST" action="{{ route('servers.toggleIgnore', $server) }}"
                       data-confirm="Ignore {{ $server->name }}?"
                       data-confirm-details="Polling stops; existing data is kept."
@@ -181,6 +192,7 @@
                         <i class="fa-solid fa-eye-slash"></i> Ignore this server
                     </button>
                 </form>
+                @endif
             </div>
         </div>
     @endunless
@@ -203,6 +215,7 @@
                     For temporary 'don't poll' status, use the Ignore button above instead.
                 </div>
             </div>
+            @if (auth()->user()?->isAdmin())
             <form method="POST" action="{{ route('servers.destroy', $server) }}"
                   data-confirm="Permanently remove {{ $server->display_name }} from Clockwork?"
                   data-confirm-details="This cascade-deletes {{ $server->sites()->count() }} site(s) and all related data. This cannot be undone."
@@ -216,6 +229,7 @@
                     <i class="fa-solid fa-trash"></i> Remove from Clockwork
                 </button>
             </form>
+            @endif
         </div>
     </div>
 </div>

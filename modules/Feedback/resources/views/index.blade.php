@@ -69,7 +69,8 @@
                     <span class="hidden sm:inline">Download .md</span>
                 </a>
 
-                {{-- Batch Transitions Dropdown --}}
+                {{-- Batch Transitions Dropdown (status changes are admin-only) --}}
+                @if (auth()->user()?->isAdmin())
                 <div x-data="{ open: false }" class="relative inline-block text-left">
                     <button type="button"
                             @click="open = !open"
@@ -83,14 +84,14 @@
                          x-transition
                          x-cloak
                          class="absolute right-0 mt-1.5 w-48 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] shadow-xl z-20 py-1 text-xs">
-                        <form method="POST" action="{{ route('feedback.prompt.mark-in-progress') }}" onsubmit="return confirm('Mark all {{ $stats['approved'] }} approved items as In Progress?');">
+                        <form method="POST" action="{{ route('feedback.prompt.mark-in-progress') }}" onsubmit="return confirm(@js('Mark all ' . $stats['approved'] . ' approved items as In Progress?'));">
                             @csrf
                             <button type="submit" class="w-full text-left px-3 py-2 text-[var(--color-ink)] hover:bg-[var(--color-surface-alt)] flex items-center gap-2 cursor-pointer">
                                 <i class="fa-solid fa-arrow-right text-blue-500 w-4"></i>
                                 <span>Mark In Progress</span>
                             </button>
                         </form>
-                        <form method="POST" action="{{ route('feedback.prompt.mark-resolved') }}" onsubmit="return confirm('Mark all {{ $stats['approved'] }} approved items as Resolved?');">
+                        <form method="POST" action="{{ route('feedback.prompt.mark-resolved') }}" onsubmit="return confirm(@js('Mark all ' . $stats['approved'] . ' approved items as Resolved?'));">
                             @csrf
                             <button type="submit" class="w-full text-left px-3 py-2 text-[var(--color-ink)] hover:bg-[var(--color-surface-alt)] flex items-center gap-2 cursor-pointer">
                                 <i class="fa-solid fa-check-double text-emerald-500 w-4"></i>
@@ -99,6 +100,7 @@
                         </form>
                     </div>
                 </div>
+                @endif
             @endif
 
             <a href="{{ route('feedback.index', ['status' => request('status', 'active')]) }}"
@@ -399,7 +401,7 @@
                             </button>
 
                             {{-- Jump to live pin --}}
-                            <a href="{{ $item->url }}{{ str_contains($item->url, '?') ? '&' : '?' }}feedback_pin={{ $item->id }}"
+                            <a href="{{ $safeItemUrl }}{{ str_contains($safeItemUrl, '?') ? '&' : '?' }}feedback_pin={{ $item->id }}"
                                target="_blank"
                                class="btn-pill-nav text-xs py-1 px-2.5 flex items-center gap-1 cursor-pointer text-[var(--color-ink-muted)] hover:text-[var(--color-ink-strong)]"
                                title="Open target screen and drop pin">
@@ -409,6 +411,8 @@
 
                         {{-- Quick Status Changer & Actions --}}
                         <div class="flex items-center gap-2">
+                            {{-- Reviewing an item (approve / change status) is admin-only. --}}
+                            @if (auth()->user()?->isAdmin())
                             {{-- 1-Click Approve (only when open) --}}
                             <template x-if="itemStatus === 'open'">
                                 <button type="button"
@@ -430,6 +434,7 @@
                                 <option value="resolved">Resolved</option>
                                 <option value="dismissed">Dismissed</option>
                             </select>
+                            @endif
 
                             {{-- Copy Prompt Button --}}
                             <button type="button"
@@ -445,6 +450,7 @@
                                 <span x-text="promptCopied ? 'Copied!' : 'Copy Prompt'">Copy Prompt</span>
                             </button>
 
+                            @if (auth()->user()?->isAdmin() || ($item->status === \Modules\Feedback\Models\FeedbackItem::STATUS_OPEN && $item->user_id === auth()->id()))
                             <form method="POST" action="{{ route('feedback.destroy', $item) }}" class="inline" onsubmit="return confirm('Delete this feedback item?');">
                                 @csrf
                                 @method('DELETE')
@@ -452,6 +458,7 @@
                                     <i class="fa-solid fa-trash-can text-xs"></i>
                                 </button>
                             </form>
+                            @endif
                         </div>
                     </div>
 
@@ -482,7 +489,9 @@
                             </div>
                         @endif
 
-                        {{-- Add Reply Form --}}
+                        {{-- Add Reply Form. A reviewed item's thread is part of the
+                             approved prompt, so only admins can add to it. --}}
+                        @if (auth()->user()?->isAdmin() || $item->status === \Modules\Feedback\Models\FeedbackItem::STATUS_OPEN)
                         <form method="POST" action="{{ route('feedback.comments.store', $item) }}" class="space-y-2 pt-2">
                             @csrf
                             <textarea
@@ -498,6 +507,9 @@
                                 </button>
                             </div>
                         </form>
+                        @else
+                            <p class="text-[11px] text-[var(--color-ink-muted)] pt-2">This item has been reviewed. Only administrators can add to its discussion.</p>
+                        @endif
                     </div>
                 </div>
             @endforeach

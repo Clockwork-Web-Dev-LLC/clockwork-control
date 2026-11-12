@@ -36,6 +36,7 @@
                         <div class="text-[11px] text-[var(--color-ink-muted)]">Exploit Shield is active fleet-wide, but turned off for this specific server. Malicious probes targeting sites here will not be blocked.</div>
                     </div>
                 </div>
+                @if (auth()->user()?->isAdmin())
                 <form method="POST" action="{{ route('settings.exploit-shield.servers.toggle', $server) }}">
                     @csrf
                     <input type="hidden" name="enabled" value="1">
@@ -43,6 +44,7 @@
                         <i class="fa-solid fa-shield-check mr-1"></i> Enable on this Server
                     </button>
                 </form>
+                @endif
             </div>
         @else
             <div class="card p-4 mb-5 border-l-4 border-l-[var(--color-status-green)] bg-[var(--color-surface-alt)]/40 flex items-center justify-between">
@@ -55,13 +57,15 @@
                         <div class="text-[11px] text-[var(--color-ink-muted)]">Honeypot probe defense is live. Attackers scanning for sensitive files (.env, web shells) are automatically blocked.</div>
                     </div>
                 </div>
-                <form method="POST" action="{{ route('settings.exploit-shield.servers.toggle', $server) }}" onsubmit="return confirm('Turn off Exploit Shield on {{ $server->name }}?');">
+                @if (auth()->user()?->isAdmin())
+                <form method="POST" action="{{ route('settings.exploit-shield.servers.toggle', $server) }}" onsubmit="return confirm(@js('Turn off Exploit Shield on ' . ($server->name) . '?'));">
                     @csrf
                     <input type="hidden" name="enabled" value="0">
                     <button type="submit" class="btn-pill-nav text-xs text-[var(--color-ink-soft)] hover:text-[var(--color-status-red)]">
                         <i class="fa-solid fa-power-off mr-1"></i> Turn Off for this Server
                     </button>
                 </form>
+                @endif
             </div>
         @endif
     @endif
@@ -83,6 +87,7 @@
             </div>
         @endif
 
+        @if (auth()->user()?->isAdmin())
         <form method="POST" action="{{ route('servers.ban', $server) }}" class="flex flex-wrap items-end gap-3">
             @csrf
             <label class="flex-1 min-w-[12rem]">
@@ -100,6 +105,7 @@
                 <i class="fa-solid fa-ban"></i> Ban
             </button>
         </form>
+        @endif
 
         @if ($bannedIps->isNotEmpty())
             <div class="mt-5 border-t border-[var(--color-border-light)] -mx-5 -mb-5 overflow-x-auto cw-sticky-actions">
@@ -165,12 +171,14 @@
                                                 <i class="fa-solid fa-location-dot text-[10px]"></i> Geo
                                             </button>
                                         @endif
+                                        @if (auth()->user()?->isAdmin())
                                         <form method="POST" action="{{ route('blocked-ips.unban', $ban) }}" class="inline">
                                             @csrf
                                             <button type="submit" class="text-xs text-[var(--color-ink-soft)] hover:text-[var(--color-status-green)]">
                                                 <i class="fa-solid fa-rotate-left"></i> Unban
                                             </button>
                                         </form>
+                                        @endif
                                     </div>
                                 </td>
                             </tr>

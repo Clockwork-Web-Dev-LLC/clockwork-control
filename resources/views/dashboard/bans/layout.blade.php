@@ -35,6 +35,7 @@
                 </div>
             </div>
             @isset($autoApproveEnabled)
+                @if (auth()->user()?->isAdmin())
                 <form method="POST" action="{{ route('review-queue.toggleAutoApprove') }}">
                     @csrf
                     <button type="submit" class="btn-pill-nav text-xs"
@@ -46,6 +47,7 @@
                         {{ $autoApproveEnabled ? 'Disable' : 'Enable' }}
                     </button>
                 </form>
+                @endif
             @endisset
         </div>
         <div class="card px-4 py-3 flex items-center justify-between gap-3">
@@ -55,10 +57,12 @@
                     {{ ($retentionMonths ?? 12) > 0 ? ($retentionMonths ?? 12) . ' Mo' : 'Forever' }}
                 </div>
             </div>
+            @if (auth()->user()?->isAdmin())
             <button type="button" class="btn-pill-nav text-xs" @click="$dispatch('open-ban-retention-modal')">
                 <i class="fa-solid fa-clock-rotate-left"></i>
                 Policy
             </button>
+            @endif
         </div>
     </div>
 
@@ -78,5 +82,7 @@
 
     @include($tabPartial)
 
-    @include('dashboard.bans._modal-retention')
+    @if (auth()->user()?->isAdmin())
+        @include('dashboard.bans._modal-retention')
+    @endif
 @endsection

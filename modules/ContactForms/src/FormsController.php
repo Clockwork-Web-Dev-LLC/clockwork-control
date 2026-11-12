@@ -112,6 +112,16 @@ class FormsController extends Controller
             'enabled' => ['nullable', 'boolean'],
         ]);
 
+        // Same dedupe as store(): UNIQUE (site_id, form_id) would otherwise
+        // turn a rename onto another test's form ID into a 500.
+        $newFormId = $validated['form_id'] ?? null;
+        if (
+            $newFormId !== null && $newFormId !== '' && $newFormId !== $cft->form_id
+            && $site->contactFormTests()->where('form_id', $newFormId)->whereKeyNot($cft->getKey())->exists()
+        ) {
+            return back()->withInput()->with('status_error', 'A form-test with form ID "'.$newFormId.'" already exists on this site.');
+        }
+
         $cft->fill(array_filter($validated, fn ($v) => $v !== null && $v !== ''));
         if (array_key_exists('enabled', $validated)) {
             $cft->enabled = (bool) $validated['enabled'];

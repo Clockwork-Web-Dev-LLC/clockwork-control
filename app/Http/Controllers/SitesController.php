@@ -56,6 +56,7 @@ use Illuminate\View\View;
 use Modules\BackupRelay\Services\BackupArchiveEnumerator;
 use Modules\BackupRelay\Services\CompanionBackupRelayAdapter;
 use Modules\ClientReports\Services\ReportRecipientsSyncService;
+use Modules\Core\Contracts\CompanionInstaller as CompanionInstallerContract;
 use Modules\Core\Contracts\HostingProvider;
 use Modules\Core\ModuleStateResolver;
 use Modules\Pressable\PressableClient;
@@ -995,10 +996,9 @@ class SitesController extends Controller
                 ));
             }
             if (! empty($validated['ignore_cidrs'])) {
-                $overrides['ignore_cidrs'] = array_values(array_filter(
-                    array_map('trim', preg_split('/[\r\n,]+/', (string) $validated['ignore_cidrs']) ?: []),
-                    fn ($cidr) => str_contains($cidr, '/')
-                ));
+                // Same rules as the fleet policy: 0.0.0.0/0 or garbage here
+                // would be pushed to the site and switch lockouts off.
+                $overrides['ignore_cidrs'] = GatekeeperSettingsController::parseIgnoreCidrs((string) $validated['ignore_cidrs']);
             }
         }
 
@@ -1362,35 +1362,9 @@ class SitesController extends Controller
         Site $site,
         ActionLogger $logger,
     ): JsonResponse {
-        // Policy denylist (companion.excluded_domain_suffixes). Every CLI
-        // deploy path checks this; the web button must too, or the UI is a
-        // silent bypass — which is exactly how two policy-excluded domains
-        // got Companion installed on 2026-09-11. No --force equivalent here:
-        // deliberate exceptions go through install-companion --site=X --force.
-        if (app(CompanionExclusion::class)->isExcluded($site->domain)) {
-            return response()->json([
-                'ok' => false,
-                'result' => CompanionInstaller::RESULT_FAILED,
-                'message' => "{$site->domain} is excluded by policy (companion.excluded_domain_suffixes). Use the CLI with --force for a deliberate exception.",
-            ], 422);
-        }
-
-        // Same result shape from both installers by design — only the
-        // transport differs (SSH vs. Pressable's async command API). Which
-        // one is which is the hosting provider's business, not this
-        // controller's — see HostingProvider::companionInstaller().
-        $installer = $site->host()->companionInstaller();
-        if ($installer === null) {
-            // Nullable by contract — a hosting provider's client in
-            // View-Only mode (GridPane/Cloudways/Kinsta/WPEngine default to
-            // this until an operator confirms live write access) returns no
-            // installer at all, since installing Companion is a write
-            // operation. No ActionLog entry — nothing was attempted.
-            return response()->json([
-                'ok' => false,
-                'result' => CompanionInstaller::RESULT_FAILED,
-                'message' => "{$site->host()->label()} is in View-Only mode, so Companion can't be installed. Confirm live write access on this provider in /settings/integrations first.",
-            ], 422);
+        $installer = $this->companionInstallerOrRefusal($site);
+        if ($installer instanceof JsonResponse) {
+            return $installer;
         }
 
         // Pressable's async command API polls in 5s increments with a 120s
@@ -1450,7 +1424,11 @@ class SitesController extends Controller
      */
     public function installCompanionStatus(Site $site, Request $request): JsonResponse
     {
-        $since = CarbonImmutable::parse((string) $request->query('since'));
+        try {
+            $since = CarbonImmutable::parse((string) $request->query('since'));
+        } catch (Throwable) {
+            return response()->json(['done' => false, 'error' => 'Invalid or missing "since" timestamp.'], 422);
+        }
 
         $log = ActionLog::query()
             ->where('site_id', $site->id)
@@ -2055,8 +2033,20 @@ class SitesController extends Controller
             : "TLS certificate verification is off for {$site->domain}. SSO and secret rotation over HTTP are unavailable until it is back on.");
     }
 
-    public function rotateCompanionSecret(Site $site, CompanionInstaller $installer): JsonResponse
+    /**
+     * Reinstall Companion with a freshly generated shared secret. Goes
+     * through the same policy and provider checks as installCompanion() —
+     * a rotation rewrites the plugin on the site just like an install.
+     */
+    public function rotateCompanionSecret(Site $site, ActionLogger $logger): JsonResponse
     {
+        $installer = $this->companionInstallerOrRefusal($site);
+        if ($installer instanceof JsonResponse) {
+            return $installer;
+        }
+
+        set_time_limit(300);
+
         $result = $installer->installOrUpdate($site, rotateSecret: true);
         $ok = in_array($result['result'], [
             CompanionInstaller::RESULT_INSTALLED,
@@ -2064,10 +2054,64 @@ class SitesController extends Controller
             CompanionInstaller::RESULT_ALREADY_CURRENT,
         ], true);
 
+        $logger->record(
+            actionType: ActionLog::TYPE_COMPANION_SECRET_ROTATED,
+            summary: $ok
+                ? "Rotated Companion secret on {$site->domain}"
+                : "Companion secret rotation failed on {$site->domain}",
+            site: $site,
+            details: ['result' => $result['result'], 'message' => $result['message'] ?? null],
+            ok: $ok,
+            error: $ok ? null : ($result['message'] ?? null),
+            actor: (string) (Auth::user()->email ?? 'manual'),
+        );
+
         return response()->json([
             'ok' => $ok,
             'message' => $result['message'],
         ], $ok ? 200 : 422);
+    }
+
+    /**
+     * The installer to use for writing Companion to this site, or the 422
+     * response explaining why nothing may be written. Shared by install and
+     * secret rotation so neither can bypass the policy denylist or a
+     * provider's View-Only mode.
+     */
+    private function companionInstallerOrRefusal(Site $site): CompanionInstallerContract|JsonResponse
+    {
+        // Policy denylist (companion.excluded_domain_suffixes). Every CLI
+        // deploy path checks this; the web buttons must too, or the UI is a
+        // silent bypass — which is exactly how two policy-excluded domains
+        // got Companion installed on 2026-09-11. No --force equivalent here:
+        // deliberate exceptions go through install-companion --site=X --force.
+        if (app(CompanionExclusion::class)->isExcluded($site->domain)) {
+            return response()->json([
+                'ok' => false,
+                'result' => CompanionInstaller::RESULT_FAILED,
+                'message' => "{$site->domain} is excluded by policy (companion.excluded_domain_suffixes). Use the CLI with --force for a deliberate exception.",
+            ], 422);
+        }
+
+        // Same result shape from every installer by design — only the
+        // transport differs (SSH vs. Pressable's async command API). Which
+        // one is which is the hosting provider's business, not this
+        // controller's — see HostingProvider::companionInstaller().
+        $installer = $site->host()->companionInstaller();
+        if ($installer === null) {
+            // Nullable by contract — a hosting provider's client in
+            // View-Only mode (GridPane/Cloudways/Kinsta/WPEngine default to
+            // this until an operator confirms live write access) returns no
+            // installer at all, since writing Companion is a write
+            // operation. No ActionLog entry — nothing was attempted.
+            return response()->json([
+                'ok' => false,
+                'result' => CompanionInstaller::RESULT_FAILED,
+                'message' => "{$site->host()->label()} is in View-Only mode, so Companion can't be installed. Confirm live write access on this provider in /settings/integrations first.",
+            ], 422);
+        }
+
+        return $installer;
     }
 
     /**
@@ -2299,6 +2343,11 @@ class SitesController extends Controller
      */
     public function store(Request $request): RedirectResponse
     {
+        $request->validate([
+            'connection_key' => ['nullable', 'string'],
+            'domain' => ['nullable', 'string'],
+            'companion_secret' => ['nullable', 'string'],
+        ]);
         $connectionKey = trim((string) $request->input('connection_key', ''));
         $domain = trim((string) $request->input('domain', ''));
         $secret = trim((string) $request->input('companion_secret', ''));
@@ -2322,9 +2371,12 @@ class SitesController extends Controller
             }
 
             if (is_array($decoded)) {
-                $domain = $decoded['url'] ?? $decoded['domain'] ?? $domain;
-                $secret = $decoded['secret'] ?? $secret;
-                $suggestedVariant = $decoded['variant'] ?? null;
+                // A pasted key is untrusted JSON: only accept string fields,
+                // so an array or number cannot reach the string handling below.
+                $keyDomain = $decoded['url'] ?? $decoded['domain'] ?? null;
+                $domain = is_string($keyDomain) ? $keyDomain : $domain;
+                $secret = is_string($decoded['secret'] ?? null) ? $decoded['secret'] : $secret;
+                $suggestedVariant = is_string($decoded['variant'] ?? null) ? $decoded['variant'] : null;
             } elseif (strlen($connectionKey) === 64 && ctype_xdigit($connectionKey) && empty($secret)) {
                 $secret = $connectionKey;
             }
@@ -2336,11 +2388,9 @@ class SitesController extends Controller
         $domain = explode(':', $domain)[0];
         $domain = strtolower(trim($domain));
 
-        if (
-            $domain === ''
-            || strlen($domain) > 253
-            || ! preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/', $domain)
-        ) {
+        // Same hostnames the rest of Clockwork accepts (single-label names
+        // and punycode TLDs included); see ServersController::isValidHostname().
+        if ($domain === '' || ! ServersController::isValidHostname($domain)) {
             return back()->withInput($this->enrollSafeInput($request))->withErrors([
                 'domain' => 'Please enter a valid domain name (e.g. example.com).',
             ]);

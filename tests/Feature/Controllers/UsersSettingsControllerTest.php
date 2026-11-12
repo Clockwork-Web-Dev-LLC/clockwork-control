@@ -128,45 +128,36 @@ describe('UsersSettingsController', function () {
             ]);
 
             $response->assertRedirect(route('settings.users.index'));
-            $response->assertSessionHas('status', 'already@example.com is already on the allowlist.');
+            $response->assertSessionHas('status', 'already@example.com is already on the allowlist. Nothing was changed.');
 
             expect(User::query()->where('email', 'already@example.com')->count())->toBe(1);
             expect(ActionLog::query()->count())->toBe(0);
         });
 
-        it('blocks an administrator from demoting their own account', function () {
-            $admin = User::factory()->create(['email' => 'admin@example.com', 'role' => User::ROLE_ADMIN]);
-            User::factory()->create(['role' => User::ROLE_ADMIN]);
-
-            $response = $this->actingAs($admin)->post(route('settings.users.store'), [
-                'email' => 'admin@example.com',
-                'role' => User::ROLE_OPERATOR,
+        it('never changes an active account when Add User is re-submitted for it', function () {
+            $actingAdmin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+            $target = User::factory()->create([
+                'email' => 'target@example.com',
+                'name' => 'Jane Doe',
+                'role' => User::ROLE_ADMIN,
+                'password' => 'original-password',
             ]);
+            $originalHash = $target->fresh()->password;
 
-            $response->assertRedirect(route('settings.users.index'));
-            $response->assertSessionHas('error', "You can't demote your own account.");
-            expect($admin->fresh()->role)->toBe(User::ROLE_ADMIN);
-        });
-
-        it('blocks demoting the last active administrator', function () {
-            $actingAdmin = User::factory()->create(['email' => 'acting@example.com', 'role' => User::ROLE_ADMIN]);
-            $targetAdmin = User::factory()->create(['email' => 'target@example.com', 'role' => User::ROLE_ADMIN]);
-
-            // Demoting when 2 active admins exist succeeds
+            // No role given: the form's default (operator) must not demote.
             $response = $this->actingAs($actingAdmin)->post(route('settings.users.store'), [
                 'email' => 'target@example.com',
-                'role' => User::ROLE_OPERATOR,
+                'name' => 'Someone Else',
+                'password' => 'replacement-password',
             ]);
-            $response->assertRedirect(route('settings.users.index'));
-            expect($targetAdmin->fresh()->role)->toBe(User::ROLE_OPERATOR);
 
-            // Now actingAdmin is the only admin left — trying to demote actingAdmin is blocked
-            $response = $this->actingAs($actingAdmin)->post(route('settings.users.store'), [
-                'email' => 'acting@example.com',
-                'role' => User::ROLE_OPERATOR,
-            ]);
-            $response->assertSessionHas('error', "You can't demote your own account.");
-            expect($actingAdmin->fresh()->role)->toBe(User::ROLE_ADMIN);
+            $response->assertRedirect(route('settings.users.index'));
+            $response->assertSessionHas('status', 'target@example.com is already on the allowlist. Nothing was changed.');
+
+            $fresh = $target->fresh();
+            expect($fresh->role)->toBe(User::ROLE_ADMIN)
+                ->and($fresh->name)->toBe('Jane Doe')
+                ->and($fresh->password)->toBe($originalHash);
         });
 
         it('rejects an invalid email via validation before touching the database', function () {

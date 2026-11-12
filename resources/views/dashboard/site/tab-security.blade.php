@@ -212,11 +212,14 @@
                                             <i class="fa-solid fa-eye"></i> View
                                         </a>
                                     @else
+                                        @if (auth()->user()?->isAdmin())
                                         <a href="{{ route('security.scans.allowlist.add', $site) }}"
                                            class="text-[10px] text-[var(--color-ink-soft)] cursor-default" title="Missing files have no contents to view">
                                             <i class="fa-solid fa-eye-slash"></i>
                                         </a>
+                                        @endif
                                     @endif
+                                    @if (auth()->user()?->isAdmin())
                                     <form method="POST" action="{{ route('security.scans.allowlist.add', $site) }}" class="inline">
                                         @csrf
                                         <input type="hidden" name="path" value="{{ $f }}">
@@ -227,6 +230,7 @@
                                             <i class="fa-solid fa-check"></i> Allow
                                         </button>
                                     </form>
+                                    @endif
                                 </li>
                             @endforeach
                         </ul>
@@ -257,6 +261,7 @@
                                         </a>
                                     @endif
                                     @if ($entry)
+                                        @if (auth()->user()?->isAdmin())
                                         <form method="POST" action="{{ route('security.scans.allowlist.remove', [$site, $entry]) }}" class="inline">
                                             @csrf
                                             @method('DELETE')
@@ -266,6 +271,7 @@
                                                 <i class="fa-solid fa-trash"></i>
                                             </button>
                                         </form>
+                                        @endif
                                     @endif
                                 </li>
                             @endforeach

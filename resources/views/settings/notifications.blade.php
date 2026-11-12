@@ -117,17 +117,20 @@
                             </div>
                             <div class="flex items-center gap-2 flex-wrap">
                                 @if ($twilioConfigured && $recipient->enabled)
+                                    @if (auth()->user()?->isAdmin())
                                     <form method="POST" action="{{ route('settings.notifications.recipients.test', $recipient) }}" class="inline">
                                         @csrf
                                         <button type="submit" class="btn-pill-nav text-xs">
                                             <i class="fa-solid fa-paper-plane"></i> Test SMS
                                         </button>
                                     </form>
+                                    @endif
                                 @endif
                                 <details class="inline-block">
                                     <summary class="btn-pill-nav text-xs cursor-pointer">
                                         <i class="fa-solid fa-pen-to-square"></i> Edit
                                     </summary>
+                                    @if (auth()->user()?->isAdmin())
                                     <form method="POST" action="{{ route('settings.notifications.recipients.update', $recipient) }}"
                                           class="mt-2 p-3 border border-[var(--color-border-light)] rounded space-y-2 bg-[var(--color-surface)]">
                                         @csrf
@@ -156,7 +159,9 @@
                                         </div>
                                         <button type="submit" class="btn-pill-nav text-xs">Save Changes</button>
                                     </form>
+                                    @endif
                                 </details>
+                                @if (auth()->user()?->isAdmin())
                                 <form method="POST" action="{{ route('settings.notifications.recipients.destroy', $recipient) }}" class="inline"
                                       data-confirm="Remove {{ $recipient->name }} and all their off-windows?"
                                       data-confirm-btn="Remove Recipient"
@@ -167,6 +172,7 @@
                                         <i class="fa-solid fa-trash"></i>
                                     </button>
                                 </form>
+                                @endif
                             </div>
                         </div>
 
@@ -189,6 +195,7 @@
                                             @if (! $win->enabled)
                                                 <span class="status-pill status-unknown text-[10px]">disabled</span>
                                             @endif
+                                            @if (auth()->user()?->isAdmin())
                                             <form method="POST" action="{{ route('settings.notifications.windows.destroy', $win) }}" class="inline ml-auto"
                                                   data-confirm="Remove off-window {{ $win->label }}?"
                                                   data-confirm-btn="Remove Off-Window"
@@ -199,6 +206,7 @@
                                                     <i class="fa-solid fa-xmark"></i>
                                                 </button>
                                             </form>
+                                            @endif
                                         </li>
                                     @endforeach
                                 </ul>
@@ -206,6 +214,7 @@
 
                             <details>
                                 <summary class="text-xs text-[var(--color-primary-600)] hover:underline cursor-pointer">+ Add off-window</summary>
+                                @if (auth()->user()?->isAdmin())
                                 <form method="POST" action="{{ route('settings.notifications.windows.store', $recipient) }}"
                                       class="mt-2 p-3 border border-[var(--color-border-light)] rounded space-y-2 bg-[var(--color-surface)]">
                                     @csrf
@@ -264,6 +273,7 @@
                                     </div>
                                     <button type="submit" class="btn-pill-nav text-xs">Add window</button>
                                 </form>
+                                @endif
                             </details>
                         </div>
                     </div>
@@ -277,6 +287,7 @@
                 <summary class="text-sm font-medium text-[var(--color-primary-600)] hover:underline cursor-pointer flex items-center gap-1.5">
                     <i class="fa-solid fa-plus text-xs"></i> Add team engineer
                 </summary>
+                @if (auth()->user()?->isAdmin())
                 <form method="POST" action="{{ route('settings.notifications.recipients.store') }}" class="mt-3 space-y-2 max-w-xl">
                     @csrf
                     <input type="hidden" name="type" value="team">
@@ -303,6 +314,7 @@
                     </div>
                     <button type="submit" class="btn-pill-nav text-xs mt-1">Add Team Engineer</button>
                 </form>
+                @endif
             </details>
         </div>
     </div>
@@ -372,17 +384,20 @@
                             </div>
                             <div class="flex items-center gap-2 flex-wrap">
                                 @if ($twilioConfigured && $client->enabled && $client->phone)
+                                    @if (auth()->user()?->isAdmin())
                                     <form method="POST" action="{{ route('settings.notifications.recipients.test', $client) }}" class="inline">
                                         @csrf
                                         <button type="submit" class="btn-pill-nav text-xs">
                                             <i class="fa-solid fa-paper-plane"></i> Test SMS
                                         </button>
                                     </form>
+                                    @endif
                                 @endif
                                 <details class="inline-block">
                                     <summary class="btn-pill-nav text-xs cursor-pointer">
                                         <i class="fa-solid fa-pen-to-square"></i> Edit
                                     </summary>
+                                    @if (auth()->user()?->isAdmin())
                                     <form method="POST" action="{{ route('settings.notifications.recipients.update', $client) }}"
                                           class="mt-2 p-3 border border-[var(--color-border-light)] rounded space-y-3 bg-[var(--color-surface)] w-80 sm:w-96 text-xs">
                                         @csrf
@@ -437,7 +452,9 @@
                                         </div>
                                         <button type="submit" class="btn-pill-nav text-xs">Save Changes</button>
                                     </form>
+                                    @endif
                                 </details>
+                                @if (auth()->user()?->isAdmin())
                                 <form method="POST" action="{{ route('settings.notifications.recipients.destroy', $client) }}" class="inline"
                                       data-confirm="Remove client contact {{ $client->name }}?"
                                       data-confirm-btn="Remove Contact"
@@ -448,6 +465,7 @@
                                         <i class="fa-solid fa-trash"></i>
                                     </button>
                                 </form>
+                                @endif
                             </div>
                         </div>
 
@@ -481,6 +499,7 @@
                 <summary class="text-sm font-medium text-[var(--color-primary-600)] hover:underline cursor-pointer flex items-center gap-1.5">
                     <i class="fa-solid fa-plus text-xs"></i> Add client contact
                 </summary>
+                @if (auth()->user()?->isAdmin())
                 <form method="POST" action="{{ route('settings.notifications.recipients.store') }}" class="mt-3 space-y-3 max-w-xl text-sm">
                     @csrf
                     <input type="hidden" name="type" value="client">
@@ -532,6 +551,7 @@
                     </div>
                     <button type="submit" class="btn-pill-nav text-xs">Add Client Contact</button>
                 </form>
+                @endif
             </details>
         </div>
     </div>

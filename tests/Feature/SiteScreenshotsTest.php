@@ -15,6 +15,7 @@ beforeEach(function () {
     $this->mockIssueCounterZero();
     $this->user = User::factory()->create();
     Storage::fake('public');
+    Storage::fake('local');
 });
 
 it('renders list view and visual grid view with switcher buttons on sites index', function () {
@@ -46,17 +47,45 @@ it('returns Automattic mShots url when local screenshot is not cached', function
         ->and($url)->toContain(rawurlencode('https://example-uncached.com'));
 });
 
-it('returns public storage url when local screenshot is cached', function () {
+it('returns the authenticated screenshot route when a screenshot is cached', function () {
     $site = Site::factory()->spinupwp()->create([
         'domain' => 'example-cached.com',
         'screenshot_path' => 'screenshots/123.jpg',
     ]);
 
-    Storage::disk('public')->put('screenshots/123.jpg', 'fake-image-bytes');
+    Storage::disk('local')->put('screenshots/123.jpg', 'fake-image-bytes');
 
     $url = $site->screenshotUrl();
 
-    expect($url)->toContain('screenshots/123.jpg');
+    expect($url)->toStartWith(route('sites.screenshot', $site))
+        ->not->toContain('/storage/');
+});
+
+it('serves a cached screenshot to signed-in users only', function () {
+    $site = Site::factory()->spinupwp()->create(['screenshot_path' => 'screenshots/77.jpg']);
+    Storage::disk('local')->put('screenshots/77.jpg', 'jpeg-bytes');
+
+    $this->get(route('sites.screenshot', $site))->assertRedirect(route('login'));
+
+    $response = $this->actingAs($this->user)->get(route('sites.screenshot', $site))->assertOk();
+    expect($response->headers->get('Content-Type'))->toBe('image/jpeg');
+    expect($response->headers->get('Cache-Control'))->toContain('private');
+});
+
+it('moves a screenshot left on the public disk to the private disk on first access', function () {
+    $site = Site::factory()->spinupwp()->create(['screenshot_path' => 'screenshots/88.jpg']);
+    Storage::disk('public')->put('screenshots/88.jpg', 'legacy-bytes');
+
+    $this->actingAs($this->user)->get(route('sites.screenshot', $site))->assertOk();
+
+    Storage::disk('public')->assertMissing('screenshots/88.jpg');
+    expect(Storage::disk('local')->get('screenshots/88.jpg'))->toBe('legacy-bytes');
+});
+
+it('404s when there is no cached screenshot', function () {
+    $site = Site::factory()->spinupwp()->create(['screenshot_path' => null]);
+
+    $this->actingAs($this->user)->get(route('sites.screenshot', $site))->assertNotFound();
 });
 
 it('correctly calculates healthColor for visual cards', function () {
@@ -115,7 +144,8 @@ it('captures and caches site screenshot via service and artisan command with --s
     expect($site->screenshot_path)->toBe("screenshots/{$site->id}.jpg")
         ->and($site->screenshot_captured_at)->not->toBeNull();
 
-    Storage::disk('public')->assertExists("screenshots/{$site->id}.jpg");
+    Storage::disk('local')->assertExists("screenshots/{$site->id}.jpg");
+    Storage::disk('public')->assertMissing("screenshots/{$site->id}.jpg");
 });
 
 it('rejects and does not cache mShots placeholder image', function () {

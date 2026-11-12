@@ -2,6 +2,7 @@
 
 use App\Mail\SiteVulnerabilityReportMail;
 use App\Models\ActionLog;
+use App\Models\AppSetting;
 use App\Models\BlockedIp;
 use App\Models\NotificationRecipient;
 use App\Models\PluginUpdateIgnore;
@@ -755,6 +756,50 @@ describe('installCompanion', function () {
             ->assertJsonPath('ok', false)
             ->assertJsonPath('message', fn ($m) => str_contains($m, 'View-Only mode'));
         expect(ActionLog::query()->where('site_id', $site->id)->where('action_type', ActionLog::TYPE_COMPANION_INSTALL)->exists())->toBeFalse();
+    });
+});
+
+describe('rotateCompanionSecret', function () {
+    it('rotates through the provider installer and records it in the action log', function () {
+        [, $site] = spinupSite();
+
+        $this->mock(CompanionInstaller::class)
+            ->shouldReceive('installOrUpdate')
+            ->once()
+            ->withArgs(fn (Site $s, bool $rotate) => $s->is($site) && $rotate === true)
+            ->andReturn(['result' => CompanionInstaller::RESULT_UPDATED, 'message' => 'Secret rotated.']);
+
+        $this->actingAs(User::factory()->create())
+            ->post(route('sites.contact-form.rotate-secret', $site))
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        $log = ActionLog::query()->where('site_id', $site->id)->where('action_type', ActionLog::TYPE_COMPANION_SECRET_ROTATED)->first();
+        expect($log)->not->toBeNull();
+        expect($log->ok)->toBeTrue();
+    });
+
+    it('refuses a policy-excluded domain without touching the site', function () {
+        AppSetting::query()->create(['key' => 'companion.excluded_domain_suffixes', 'value' => ['excluded.test']]);
+        [, $site] = spinupSite(['domain' => 'www.excluded.test']);
+
+        $this->mock(CompanionInstaller::class)->shouldNotReceive('installOrUpdate');
+
+        $this->actingAs(User::factory()->create())
+            ->post(route('sites.contact-form.rotate-secret', $site))
+            ->assertStatus(422)
+            ->assertJsonPath('message', fn ($m) => str_contains($m, 'excluded by policy'));
+    });
+
+    it('refuses a provider in View-Only mode instead of rotating over SSH', function () {
+        $site = Site::factory()->gridpane()->create();
+
+        $this->mock(CompanionInstaller::class)->shouldNotReceive('installOrUpdate');
+
+        $this->actingAs(User::factory()->create())
+            ->post(route('sites.contact-form.rotate-secret', $site))
+            ->assertStatus(422)
+            ->assertJsonPath('message', fn ($m) => str_contains($m, 'View-Only mode'));
     });
 });
 

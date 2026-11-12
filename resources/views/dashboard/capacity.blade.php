@@ -454,6 +454,7 @@
                                 {{ $siteLeaderboard->count() }} site{{ $siteLeaderboard->count() === 1 ? '' : 's' }}
                             </div>
                         @endif
+                        @if (auth()->user()?->isAdmin())
                         <form method="POST" action="{{ route('capacity.site-metrics.toggle') }}">
                             @csrf
                             @if ($siteMetricsEnabled ?? true)
@@ -474,6 +475,7 @@
                                 </button>
                             @endif
                         </form>
+                        @endif
                     </div>
                 </div>
 

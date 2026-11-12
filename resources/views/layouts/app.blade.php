@@ -259,12 +259,14 @@
                         <span x-show="sidebarOpen" x-transition.opacity class="truncate flex-1">Maintenance History</span>
                     </a>
 
+                    @if (auth()->user()?->isAdmin())
                     <a href="{{ route('servers.credentials.bulk') }}"
                        class="cmd-nav-item {{ request()->routeIs('servers.credentials.*') ? 'is-active' : '' }}"
                        :title="!sidebarOpen ? 'SSH Credentials' : ''">
                         <i class="fa-solid fa-key w-4 text-center shrink-0"></i>
                         <span x-show="sidebarOpen" x-transition.opacity class="truncate flex-1">SSH Credentials</span>
                     </a>
+                    @endif
 
                     @if (app(\Modules\Core\ModuleStateResolver::class)->isEnabled('ai-remedy'))
                         <a href="{{ route('ai-remedy.index') }}"
@@ -418,9 +420,11 @@
                             <p class="text-[10px] text-[var(--color-ink-soft)] truncate">{{ auth()->user()?->email ?? 'admin@lan' }}</p>
                         </div>
                     </div>
+                    @if (auth()->user()?->isAdmin())
                     <a href="{{ route('settings.users.index') }}" class="flex items-center gap-2 px-3 py-2 text-[var(--color-ink-strong)] hover:bg-[var(--color-surface-alt)]">
                         <i class="fa-solid fa-user-gear text-[var(--color-ink-muted)]"></i> Account &amp; Team
                     </a>
+                    @endif
                     <a href="{{ route('settings.index') }}" class="flex items-center gap-2 px-3 py-2 text-[var(--color-ink-strong)] hover:bg-[var(--color-surface-alt)]">
                         <i class="fa-solid fa-sliders text-[var(--color-ink-muted)]"></i> Settings Hub
                     </a>
@@ -571,9 +575,11 @@
                                         <p class="text-[10px] text-[var(--color-ink-soft)] truncate">{{ auth()->user()?->email ?? 'admin@lan' }}</p>
                                     </div>
                                 </div>
+                                @if (auth()->user()?->isAdmin())
                                 <a href="{{ route('settings.users.index') }}" class="flex items-center gap-2 px-3 py-2 text-[var(--color-ink-strong)] hover:bg-[var(--color-surface-alt)]">
                                     <i class="fa-solid fa-user-gear text-[var(--color-ink-muted)]"></i> Account &amp; Team
                                 </a>
+                                @endif
                                 <a href="{{ route('settings.index') }}" class="flex items-center gap-2 px-3 py-2 text-[var(--color-ink-strong)] hover:bg-[var(--color-surface-alt)]">
                                     <i class="fa-solid fa-sliders text-[var(--color-ink-muted)]"></i> Settings Hub
                                 </a>
@@ -709,10 +715,12 @@
                                            class="flex items-center gap-2 px-3 py-2 text-[var(--color-ink-strong)] hover:bg-[var(--color-surface-alt)] {{ request()->routeIs('maintenance-history.*') ? 'font-semibold bg-[var(--color-surface-alt)]' : '' }}">
                                             <i class="fa-solid fa-clock-rotate-left w-4 text-center text-[var(--color-brand)]"></i> Maintenance History
                                         </a>
+                                        @if (auth()->user()?->isAdmin())
                                         <a href="{{ route('servers.credentials.bulk') }}" role="menuitem"
                                            class="flex items-center gap-2 px-3 py-2 text-[var(--color-ink-strong)] hover:bg-[var(--color-surface-alt)] {{ request()->routeIs('servers.credentials.*') ? 'font-semibold bg-[var(--color-surface-alt)]' : '' }}">
                                             <i class="fa-solid fa-key w-4 text-center text-[var(--color-brand)]"></i> SSH Credentials
                                         </a>
+                                        @endif
                                         @if (app(\Modules\Core\ModuleStateResolver::class)->isEnabled('ai-remedy'))
                                             <a href="{{ route('ai-remedy.index') }}" role="menuitem"
                                                class="flex items-center gap-2 px-3 py-2 text-[var(--color-ink-strong)] hover:bg-[var(--color-surface-alt)] {{ request()->routeIs('ai-remedy.*') ? 'font-semibold bg-[var(--color-surface-alt)]' : '' }}">
@@ -839,10 +847,12 @@
                                class="cw-mobile-nav-link {{ request()->routeIs('maintenance-history.*') ? 'is-active' : '' }}">
                                 <span><i class="fa-solid fa-clock-rotate-left mr-2 text-[var(--color-brand)]"></i> Maintenance History</span>
                             </a>
+                            @if (auth()->user()?->isAdmin())
                             <a href="{{ route('servers.credentials.bulk') }}"
                                class="cw-mobile-nav-link {{ request()->routeIs('servers.credentials.*') ? 'is-active' : '' }}">
                                 <span><i class="fa-solid fa-key mr-2 text-[var(--color-brand)]"></i> SSH Credentials</span>
                             </a>
+                            @endif
                             @if (app(\Modules\Core\ModuleStateResolver::class)->isEnabled('ai-remedy'))
                                 <a href="{{ route('ai-remedy.index') }}"
                                    class="cw-mobile-nav-link {{ request()->routeIs('ai-remedy.*') ? 'is-active' : '' }}">
@@ -982,7 +992,9 @@
             { id: 'security', section: 'Quick Jump', label: 'Security Scans', code: 'GX', kbd: 'G X', icon: 'fa-solid fa-shield-halved text-[var(--color-brand)]', url: '{{ route('security.scans') }}', keywords: ['security', 'scans', 'malware', 'checksums', 'blacklist', 'sucuri'] },
             @if (app(\Modules\Core\ModuleStateResolver::class)->isEnabled('ai-remedy'))
                 { id: 'ai-remedy', section: 'Operations', label: 'AiRemedy Triage & Forensics', code: 'GA', kbd: 'G A', icon: 'fa-solid fa-wand-magic-sparkles text-indigo-500', url: '{{ route('ai-remedy.index') }}', keywords: ['airemedy', 'ai remedy', 'ai', 'remedy', 'triage', 'incidents', 'forensics', 'shadow mode', 'spike', 'auto-heal', 'healing'] },
+                @if (auth()->user()?->isAdmin())
                 { id: 'ai-remedy-settings', section: 'Configuration', label: 'AiRemedy Settings (OpenRouter)', code: null, kbd: null, icon: 'fa-solid fa-brain text-indigo-400', url: '{{ route('ai-remedy.settings') }}', keywords: ['airemedy settings', 'openrouter', 'ai config', 'api key', 'claude', 'gpt'] },
+                @endif
             @endif
             @if (app(\Modules\Core\ModuleStateResolver::class)->isEnabled('gatekeeper'))
                 { id: 'gatekeeper', section: 'Security', label: 'Gatekeeper Login Protection', code: 'GG', kbd: 'G G', icon: 'fa-solid fa-user-shield text-emerald-500', url: '{{ route('settings.gatekeeper.index') }}', keywords: ['gatekeeper', 'llar', 'lockouts', 'login protection', 'brute force', 'ip bans'] },
@@ -1005,15 +1017,21 @@
             { id: 'capacity', section: 'Operations', label: 'Capacity Dashboard', code: null, kbd: null, icon: 'fa-solid fa-gauge-high text-[var(--color-ink-muted)]', url: '{{ route('capacity.index') }}', keywords: ['capacity', 'ram', 'cpu', 'disk', 'resources', 'sizing'] },
             { id: 'server-updates', section: 'Operations', label: 'Fleet OS Updates', code: null, kbd: null, icon: 'fa-solid fa-cube text-[var(--color-ink-muted)]', url: '{{ route('operations.server-updates.index') }}', keywords: ['server updates', 'os updates', 'apt', 'ubuntu', 'packages', 'reboot'] },
             { id: 'maintenance-history', section: 'Operations', label: 'Maintenance History', code: null, kbd: null, icon: 'fa-solid fa-clock-rotate-left text-[var(--color-ink-muted)]', url: '{{ route('maintenance-history.index') }}', keywords: ['maintenance history', 'logs', 'audit', 'completed updates'] },
+            @if (auth()->user()?->isAdmin())
             { id: 'credentials', section: 'Operations', label: 'Bulk SSH Passwords', code: null, kbd: null, icon: 'fa-solid fa-key text-[var(--color-ink-muted)]', url: '{{ route('servers.credentials.bulk') }}', keywords: ['credentials', 'ssh', 'passwords', 'keys'] },
+            @endif
             { id: 'scheduled-jobs', section: 'Operations', label: 'Scheduled Jobs & Heartbeat', code: 'GJ', kbd: 'G J', icon: 'fa-solid fa-clock text-amber-500', url: '{{ route('settings.scheduled-jobs.index') }}', keywords: ['scheduled jobs', 'cron', 'heartbeat', 'scheduler', 'background tasks'] },
             { id: 'review-queue', section: 'Security', label: 'Security Review Queue', code: 'GQ', kbd: 'G Q', icon: 'fa-solid fa-shield-virus text-rose-500', url: '{{ route('review-queue.index') }}', keywords: ['review queue', 'threats', 'security', 'blocked ips', 'bans', 'fail2ban'] },
             { id: 'settings', section: 'Configuration', label: 'Global Settings Hub', code: null, kbd: null, icon: 'fa-solid fa-sliders text-[var(--color-ink-muted)]', url: '{{ route('settings.index') }}', keywords: ['settings', 'preferences', 'configuration', 'config'] },
+            @if (auth()->user()?->isAdmin())
             { id: 'users', section: 'Configuration', label: 'Users & Access Control', code: null, kbd: null, icon: 'fa-solid fa-users text-[var(--color-ink-muted)]', url: '{{ route('settings.users.index') }}', keywords: ['users', 'team', 'roles', 'admin', 'operator', 'accounts', 'allowlist'] },
+            @endif
             { id: 'modules', section: 'Configuration', label: 'Module Directory', code: null, kbd: null, icon: 'fa-solid fa-cubes text-[var(--color-ink-muted)]', url: '{{ route('settings.modules.index') }}', keywords: ['modules', 'plugins', 'directory', 'catalog', 'extensions', 'features'] },
             { id: 'updates-platform', section: 'Configuration', label: 'Platform Version & Updates', code: null, kbd: null, icon: 'fa-solid fa-cloud-arrow-up text-[var(--color-ink-muted)]', url: '{{ route('settings.updates.index') }}', keywords: ['platform updates', 'version', 'release', 'upgrade', 'git pull'] },
             { id: 'notifications', section: 'Configuration', label: 'Notification Channels', code: null, kbd: null, icon: 'fa-solid fa-bell text-[var(--color-ink-muted)]', url: '{{ route('settings.notifications.index') }}', keywords: ['notifications', 'alerts', 'slack', 'mattermost', 'twilio', 'channels'] },
+            @if (auth()->user()?->isAdmin())
             { id: 'integrations', section: 'Configuration', label: 'Integration Credentials', code: null, kbd: null, icon: 'fa-solid fa-plug text-[var(--color-ink-muted)]', url: '{{ route('settings.integrations.index') }}', keywords: ['integrations', 'credentials', 'api keys', 'tokens', 'cloud', 'digitalocean', 'vultr', 'hetzner'] },
+            @endif
             { id: 'docs', section: 'Configuration', label: 'Documentation & Runbooks', code: 'GD', kbd: 'G D', icon: 'fa-solid fa-book-bookmark text-[var(--color-brand)]', url: '{{ route('docs.index') }}', keywords: ['documentation', 'docs', 'runbooks', 'api', 'help', 'guides'] }
         ];
     </script>

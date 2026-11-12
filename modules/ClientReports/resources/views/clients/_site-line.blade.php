@@ -23,9 +23,17 @@
         </div>
         <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--color-ink-muted)]">
             @if ($siteRow['schedule_state'] === 'scheduled')
+                @if (auth()->user()?->isAdmin())
                 <a href="{{ route('client-reports.schedules.edit', $schedule) }}" class="cr-pill status-green hover:opacity-80" title="Edit schedule"><i class="fa-solid fa-clock"></i>Scheduled · {{ $schedule->delivery_mode === \Modules\ClientReports\Models\ClientReportSchedule::MODE_DRAFT ? 'draft' : 'auto' }}</a>
+                @else
+                <span class="cr-pill status-green"><i class="fa-solid fa-clock"></i>Scheduled · {{ $schedule->delivery_mode === \Modules\ClientReports\Models\ClientReportSchedule::MODE_DRAFT ? 'draft' : 'auto' }}</span>
+                @endif
             @elseif ($siteRow['schedule_state'] === 'disabled')
+                @if (auth()->user()?->isAdmin())
                 <a href="{{ route('client-reports.schedules.edit', $schedule) }}" class="cr-pill status-red hover:opacity-80" title="Edit schedule"><i class="fa-solid fa-pause"></i>Schedule disabled</a>
+                @else
+                <span class="cr-pill status-red"><i class="fa-solid fa-pause"></i>Schedule disabled</span>
+                @endif
             @elseif ($siteRow['missing'])
                 <span class="cr-pill status-red"><i class="fa-solid fa-triangle-exclamation"></i>No schedule</span>
                 <form method="POST" action="{{ route('client-reports.schedules.quick', $site) }}" class="inline">

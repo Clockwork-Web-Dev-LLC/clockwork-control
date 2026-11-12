@@ -16,7 +16,7 @@ describe('Installer Prefill and Unlock', function () {
         @unlink(storage_path('installer_reopened'));
     });
 
-    it('prefills google oauth step from configuration when session is empty', function () {
+    it('prefills google oauth step from configuration when session is empty, except the secret', function () {
         config([
             'services.google.client_id' => 'test-prefilled-client-id',
             'services.google.client_secret' => 'test-prefilled-secret',
@@ -27,7 +27,7 @@ describe('Installer Prefill and Unlock', function () {
 
         $response->assertOk()
             ->assertSee('value="test-prefilled-client-id"', false)
-            ->assertSee('value="test-prefilled-secret"', false)
+            ->assertDontSee('test-prefilled-secret', false)
             ->assertSee('value="test-agency.com"', false);
     });
 

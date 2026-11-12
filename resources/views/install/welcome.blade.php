@@ -27,7 +27,7 @@
             <div class="p-4 rounded-xl border border-[var(--color-border-light)] bg-[var(--color-surface-alt)]/50 flex items-center justify-between">
                 <div>
                     <div class="text-sm font-medium text-[var(--color-ink-strong)]">PHP Version</div>
-                    <div class="text-xs text-[var(--color-ink-muted)]">Requires 8.2 or newer (Detected: {{ $phpVersion }})</div>
+                    <div class="text-xs text-[var(--color-ink-muted)]">Requires {{ \App\Http\Controllers\InstallerController::MIN_PHP_VERSION }} or newer (Detected: {{ $phpVersion }})</div>
                 </div>
                 <div>
                     @if ($phpOk)

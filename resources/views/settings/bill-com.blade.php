@@ -74,6 +74,7 @@
                 <strong>{{ $linkedSiteCount }}</strong> of {{ $totalSiteCount }} sites are linked to a Bill.com customer.<br>
                 <strong>{{ $cachedCustomerCount }}</strong> Bill.com customers cached locally.
             </p>
+            @if (auth()->user()?->isAdmin())
             <form method="POST" action="{{ route('settings.bill-com.run-customer-sync') }}">
                 @csrf
                 <button type="submit"
@@ -86,6 +87,7 @@
                     <i class="fa-solid fa-rotate"></i> Run customer sync now
                 </button>
             </form>
+            @endif
         </div>
 
         <div class="card p-5">
@@ -104,6 +106,7 @@
                     @endforeach
                 </ul>
             @endif
+            @if (auth()->user()?->isAdmin())
             <form method="POST" action="{{ route('settings.bill-com.run-care-plan-sync') }}">
                 @csrf
                 <button type="submit"
@@ -116,6 +119,7 @@
                     <i class="fa-solid fa-rotate"></i> Run care plan sync now
                 </button>
             </form>
+            @endif
         </div>
     </div>
 

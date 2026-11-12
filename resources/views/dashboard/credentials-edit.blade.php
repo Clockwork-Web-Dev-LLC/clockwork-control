@@ -67,9 +67,11 @@
                     <input :type="show ? 'text' : 'password'"
                            x-ref="pwdInput"
                            name="ssh_password"
-                           value="{{ old('ssh_password', $server->ssh_password ?? '') }}"
+                           {{-- Never pre-filled: the stored password must not be
+                                echoed into the page. Blank keeps it. --}}
+                           value=""
                            autocomplete="new-password"
-                           placeholder="{{ $server->ssh_password ? 'Currently set — leave as-is to keep, or type a new value' : 'Enter password' }}"
+                           placeholder="{{ $server->ssh_password ? 'Currently set — leave empty to keep, or type a new value' : 'Enter password' }}"
                            class="w-full font-data border border-[var(--color-border)] rounded-md pl-3 pr-28 py-2 bg-[var(--color-surface)] text-[var(--color-ink-strong)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary-200)] focus:border-[var(--color-primary-500)]">
 
                     <div class="absolute right-1.5 flex items-center bg-[var(--color-surface)] rounded border border-[var(--color-border)] shadow-xs divide-x divide-[var(--color-border)]">

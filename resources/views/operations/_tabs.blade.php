@@ -18,13 +18,16 @@
             'route' => 'maintenance-history.index',
             'active' => request()->routeIs('maintenance-history.*'),
         ],
-        [
+    ];
+
+    if (auth()->user()?->isAdmin()) {
+        $tools[] = [
             'label' => 'SSH Credentials',
             'icon' => 'fa-solid fa-key',
             'route' => 'servers.credentials.bulk',
             'active' => request()->routeIs('servers.credentials.*'),
-        ],
-    ];
+        ];
+    }
 
     if (app(\Modules\Core\ModuleStateResolver::class)->isEnabled('ai-remedy')) {
         $tools[] = [

@@ -139,6 +139,7 @@
                 <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold font-data" :class="activePin?.type_class" x-text="activePin?.type_label"></span>
             </div>
             <div class="flex items-center gap-1.5">
+                @if (auth()->user()?->isAdmin())
                 <template x-if="activePin?.status !== 'approved' && activePin?.status !== 'resolved'">
                     <button type="button"
                             @click="updateStatus('approved')"
@@ -147,18 +148,21 @@
                         <i class="fa-solid fa-check text-[10px]"></i> Approve
                     </button>
                 </template>
+                @endif
                 <template x-if="activePin?.status === 'approved'">
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
                         <i class="fa-solid fa-circle-check text-[9px]"></i> Approved
                     </span>
                 </template>
 
+                @if (auth()->user()?->isAdmin())
                 <button type="button"
                         @click="updateStatus('resolved')"
                         class="btn-pill-nav text-[11px] py-0.5 px-2 text-[var(--color-status-green)] hover:bg-[var(--color-status-green)]/10 border-[var(--color-status-green)]/30 flex items-center gap-1 cursor-pointer font-medium"
                         title="Mark as Resolved and remove pin from page">
                     <i class="fa-solid fa-check-double text-[10px]"></i> Resolve
                 </button>
+                @endif
 
                 <button type="button"
                         @click="copyClaudePrompt()"
@@ -209,6 +213,7 @@
             {{-- Status Switcher --}}
             <div class="flex items-center justify-between pt-2 border-t border-[var(--color-border-light)]">
                 <span class="text-[11px] text-[var(--color-ink-muted)] font-medium">Status:</span>
+                @if (auth()->user()?->isAdmin())
                 <select :value="activePin?.status"
                         @change="updateStatus($event.target.value)"
                         class="text-xs rounded border border-[var(--color-border)] bg-[var(--color-surface)] py-1 px-2 text-[var(--color-ink-strong)] font-data cursor-pointer focus:outline-none focus:border-[var(--color-brand)]">
@@ -218,6 +223,10 @@
                     <option value="resolved">Resolved</option>
                     <option value="dismissed">Dismissed</option>
                 </select>
+                @else
+                    {{-- Changing an item's status is the review decision; admin-only. --}}
+                    <span class="text-xs font-data font-medium text-[var(--color-ink-strong)]" x-text="(activePin?.status || '').replace('_', ' ')"></span>
+                @endif
             </div>
 
             {{-- Discussion Replies --}}

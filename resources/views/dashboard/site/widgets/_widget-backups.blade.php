@@ -62,6 +62,18 @@
          shaAvailable: null,
          precheckLoading: false,
          siteDomain: @js($site->domain),
+         // Restores and the backup schedule are admin-only. Their endpoints are
+         // only handed to the page for admins, so an operator's widget never
+         // calls (or polls) a route that would answer 403.
+         canAdmin: @js((bool) auth()->user()?->isAdmin()),
+         adminUrls: @js(auth()->user()?->isAdmin() ? [
+             'restorePrecheck' => route('sites.backup-relay.restore.precheck', $site),
+             'restoreStatus' => route('sites.backup-relay.restore.status', $site),
+             'restoreStage' => route('sites.backup-relay.restore.stage', $site),
+             'restoreApply' => route('sites.backup-relay.restore.apply', $site),
+             'restoreDiscard' => route('sites.backup-relay.restore.discard', $site),
+             'schedule' => route('sites.backup-relay.update', $site),
+         ] : (object) []),
          hasRestoreCapability: {{ in_array('backup-restore', $site->companion_capabilities ?? [], true) ? 'true' : 'false' }},
          openRestore(archive) {
              this.restoreArchive = archive;
@@ -76,9 +88,10 @@
              this.precheckRestore(archive);
          },
          async precheckRestore(archive) {
+             if (!this.canAdmin) return;
              this.precheckLoading = true;
              try {
-                 const res = await fetch('{{ route('sites.backup-relay.restore.precheck', $site) }}?key=' + encodeURIComponent(archive.key), {
+                 const res = await fetch(this.adminUrls.restorePrecheck + '?key=' + encodeURIComponent(archive.key), {
                      headers: { 'Accept': 'application/json' }
                  });
                  if (res.ok) {
@@ -95,8 +108,9 @@
              }
          },
          async checkRestoreStatus() {
+             if (!this.canAdmin) return;
              try {
-                 const res = await fetch('{{ route('sites.backup-relay.restore.status', $site) }}', {
+                 const res = await fetch(this.adminUrls.restoreStatus, {
                      headers: { 'Accept': 'application/json' }
                  });
                  if (res.ok) {
@@ -114,7 +128,7 @@
              this.restoreError = null;
              this.restoreMessage = 'Submitting stage request…';
              try {
-                 const res = await fetch('{{ route('sites.backup-relay.restore.stage', $site) }}', {
+                 const res = await fetch(this.adminUrls.restoreStage, {
                      method: 'POST',
                      headers: {
                          'X-CSRF-TOKEN': this.csrf,
@@ -147,7 +161,7 @@
              this.restoreError = null;
              this.restoreMessage = 'Applying restore…';
              try {
-                 const res = await fetch('{{ route('sites.backup-relay.restore.apply', $site) }}', {
+                 const res = await fetch(this.adminUrls.restoreApply, {
                      method: 'POST',
                      headers: {
                          'X-CSRF-TOKEN': this.csrf,
@@ -191,7 +205,7 @@
          async discardRestore() {
              if (this.restoring) return;
              try {
-                 await fetch('{{ route('sites.backup-relay.restore.discard', $site) }}', {
+                 await fetch(this.adminUrls.restoreDiscard, {
                      method: 'POST',
                      headers: {
                          'X-CSRF-TOKEN': this.csrf,
@@ -262,10 +276,10 @@
                  .finally(() => { this.loading = false; });
          },
          async saveSchedule() {
-             if (this.saving) return;
+             if (this.saving || !this.canAdmin) return;
              this.saving = true;
              try {
-                 const res = await fetch('{{ route('sites.backup-relay.update', $site) }}', {
+                 const res = await fetch(this.adminUrls.schedule, {
                      method: 'PATCH',
                      headers: {
                          'X-CSRF-TOKEN': this.csrf,
@@ -332,7 +346,7 @@
          get spacesProtected() { return this.spacesRunCount > 0; },
          get showProtected() { return this.hasRelayOrPressable || this.spacesProtected || (this.isCustom && this.enabled); }
      }"
-     x-init="prefetch(); if (isCustom) checkRestoreStatus()">
+     x-init="prefetch(); if (isCustom && canAdmin) checkRestoreStatus()">
     <div>
         <div class="flex items-center justify-between mb-4 pr-6">
             <h3 class="font-display font-semibold text-sm text-[var(--color-ink-strong)] flex items-center gap-2">
@@ -434,7 +448,7 @@
                                     :aria-checked="enabled ? 'true' : 'false'"
                                     aria-label="Toggle Glacier backups for {{ $site->domain }}"
                                     @click="enabled = !enabled; saveSchedule()"
-                                    :disabled="saving || (!enabled && blockedReason)"
+                                    :disabled="saving || !canAdmin || (!enabled && blockedReason)"
                                     :title="!enabled && blockedReason ? blockedReason : null"
                                     class="cw-switch"
                                     :class="{ 'cw-switch--on': enabled, 'cw-switch--busy': saving }">
@@ -452,7 +466,7 @@
                         <span class="text-[var(--color-ink-muted)]">Cadence:</span>
                         <select x-model="frequency"
                                 @change="saveSchedule()"
-                                :disabled="saving || !enabled"
+                                :disabled="saving || !canAdmin || !enabled"
                                 class="text-[11px] rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-0.5 text-[var(--color-ink-strong)] cursor-pointer disabled:opacity-50">
                             <option value="daily">Daily</option>
                             <option value="twice_weekly">Twice weekly</option>
@@ -490,6 +504,7 @@
                                title="Download archive from S3">
                                 <i class="fa-solid fa-download text-[10px]"></i> Download
                             </a>
+                            @if (auth()->user()?->isAdmin())
                             <button type="button"
                                     @click="openRestore(latestArchive)"
                                     :disabled="!hasRestoreCapability || restoring || runningNow"
@@ -497,6 +512,7 @@
                                     :title="!hasRestoreCapability ? 'Companion backup-restore capability required' : 'Restore this archive to the site'">
                                 <i class="fa-solid fa-clock-rotate-left text-[10px]"></i> Restore…
                             </button>
+                            @endif
                         </div>
                     </div>
                 </div>
@@ -735,6 +751,7 @@
                                                            title="Download archive from S3">
                                                             Download
                                                         </a>
+                                                        @if (auth()->user()?->isAdmin())
                                                         <button type="button"
                                                                 @click="modalOpen = false; openRestore(archive)"
                                                                 :disabled="!hasRestoreCapability || restoring || runningNow"
@@ -742,6 +759,7 @@
                                                                 :title="!hasRestoreCapability ? 'Companion backup-restore capability required' : 'Restore this archive to the site'">
                                                             Restore…
                                                         </button>
+                                                        @endif
                                                     @endif
                                                 </div>
                                             </div>

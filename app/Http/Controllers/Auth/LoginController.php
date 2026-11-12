@@ -10,7 +10,9 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Modules\Core\ModuleRegistry;
 
 /**
@@ -58,40 +60,33 @@ class LoginController extends Controller
 
         $email = strtolower(trim($credentials['email']));
         $user = User::where('email', $email)->first();
+        $hasPassword = $user instanceof User && $user->password !== null && $user->password !== '';
 
-        if (! $user) {
-            return back()
-                ->withInput($request->only('email', 'remember'))
-                ->with('login_denial', 'Invalid email or password.');
-        }
+        // Always run exactly one bcrypt check, against a throwaway hash when
+        // there is no usable one, so response time does not reveal whether
+        // the address has an account.
+        $passwordOk = Hash::check(
+            $credentials['password'],
+            $hasPassword ? (string) $user->password : $this->dummyHash(),
+        );
 
-        if (! $user->isActive()) {
-            $logger->record(
-                actionType: ActionLog::TYPE_LOGIN,
-                summary: "Blocked password login for revoked operator {$email}.",
-                ok: false,
-                actor: $email,
-            );
+        if (! $user instanceof User || ! $hasPassword || ! $passwordOk || ! $user->isActive()) {
+            if ($user instanceof User) {
+                $logger->record(
+                    actionType: ActionLog::TYPE_LOGIN,
+                    summary: match (true) {
+                        ! $user->isActive() => "Blocked password login for revoked operator {$email}.",
+                        ! $hasPassword => "Blocked password login for SSO-only operator {$email}.",
+                        default => "Failed password login attempt for {$email}.",
+                    },
+                    ok: false,
+                    actor: $email,
+                );
+            }
 
-            return back()
-                ->withInput($request->only('email', 'remember'))
-                ->with('login_denial', 'Your account has been revoked. Please contact an administrator.');
-        }
-
-        if ($user->password === null || $user->password === '') {
-            return back()
-                ->withInput($request->only('email', 'remember'))
-                ->with('login_denial', 'This account is configured for Single Sign-On. Please sign in with your configured OAuth provider, or ask an administrator to set a local password.');
-        }
-
-        if (! Hash::check($credentials['password'], $user->password)) {
-            $logger->record(
-                actionType: ActionLog::TYPE_LOGIN,
-                summary: "Failed password login attempt for {$email}.",
-                ok: false,
-                actor: $email,
-            );
-
+            // One message for every failure: unknown address, wrong
+            // password, revoked account, SSO-only account. Anything more
+            // specific tells an attacker which addresses are on the allowlist.
             return back()
                 ->withInput($request->only('email', 'remember'))
                 ->with('login_denial', 'Invalid email or password.');
@@ -109,6 +104,15 @@ class LoginController extends Controller
         );
 
         return redirect()->intended(route('dashboard'));
+    }
+
+    /**
+     * A bcrypt hash of a random string at the configured cost, cached so it
+     * is computed once rather than on every failed login.
+     */
+    private function dummyHash(): string
+    {
+        return (string) Cache::rememberForever('auth.login.timing_hash', fn () => Hash::make(Str::random(40)));
     }
 
     public function logout(Request $request): RedirectResponse

@@ -11,12 +11,15 @@ use Illuminate\Support\Facades\Auth;
 /**
  * Local-only passwordless login for development. Never auto-creates users,
  * and never answers on a non-loopback host even if APP_ENV=local by mistake.
+ * Also needs CLOCKWORK_DEV_LOGIN_ENABLED=true: the environment name alone is
+ * not enough, since a real install can run with APP_ENV=local.
  */
 class DevLoginController extends Controller
 {
     public function __invoke(Request $request): RedirectResponse
     {
         abort_unless(app()->environment('local'), 404);
+        abort_unless((bool) config('clockwork.dev_login_enabled', false), 404);
         abort_unless(self::isLoopbackRequest($request), 404);
 
         $user = User::query()->whereNull('revoked_at')->first();

@@ -42,14 +42,18 @@
                         <span>Check for updates</span>
                     </button>
                 </form>
+                @if (auth()->user()?->isAdmin())
                 <a href="{{ route('settings.integrations.index') }}" class="btn-pill-nav text-sm">
                     <i class="fa-solid fa-key text-[var(--color-ink-muted)]"></i>
                     <span>API credentials</span>
                 </a>
+                @endif
+                @if (auth()->user()?->isAdmin())
                 <a href="{{ route('setup.modules.edit') }}" class="btn-pill-nav text-sm">
                     <i class="fa-solid fa-sliders text-[var(--color-ink-muted)]"></i>
                     <span>Toggle enabled</span>
                 </a>
+                @endif
             </x-slot:actions>
         </x-page-header>
 
@@ -120,12 +124,14 @@
                      x-data="{
                          isEnabled: {{ !empty($mod['is_enabled']) ? 'true' : 'false' }},
                          isBusy: false,
+                         {{-- Turning a module on or off is admin-only. --}}
+                         canToggle: {{ auth()->user()?->isAdmin() ? 'true' : 'false' }},
                          async toggle() {
-                             if (this.isBusy) return;
+                             if (this.isBusy || !this.canToggle) return;
                              this.isBusy = true;
                              const target = !this.isEnabled;
                              try {
-                                 const res = await fetch('{{ route('settings.modules.toggle') }}', {
+                                 const res = await fetch(@js(auth()->user()?->isAdmin() ? route('settings.modules.toggle') : ''), {
                                      method: 'POST',
                                      headers: {
                                          'Content-Type': 'application/json',
@@ -205,7 +211,7 @@
                                         :aria-checked="isEnabled ? 'true' : 'false'"
                                         aria-label="Toggle {{ $mod['name'] }}"
                                         @click="toggle()"
-                                        :disabled="isBusy"
+                                        :disabled="isBusy || !canToggle"
                                         class="cw-switch flex-shrink-0 cursor-pointer"
                                         :class="{ 'cw-switch--on': isEnabled, 'cw-switch--busy': isBusy }"
                                         title="Click to toggle module on/off">
@@ -231,9 +237,11 @@
                                     <span>Working List</span>
                                 </a>
                             @elseif (!empty($mod['is_bundled']))
+                                @if (auth()->user()?->isAdmin())
                                 <a href="{{ route('settings.integrations.index') }}#integration-{{ $mod['id'] }}" class="btn-pill-nav text-xs py-1 px-2.5">
                                     Configure
                                 </a>
+                                @endif
                             @endif
 
                             @if (!empty($mod['repository']))

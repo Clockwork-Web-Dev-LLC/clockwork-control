@@ -3,6 +3,7 @@
 namespace Modules\Slack;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
 use App\Services\Chat\ChatNotifier;
 use App\Support\Settings;
 use Illuminate\Http\JsonResponse;
@@ -21,7 +22,12 @@ class SlackSettingsController extends Controller
     public function index(Settings $settings): View|RedirectResponse
     {
         if (! config('clockwork.slack.enabled')) {
-            return redirect()->route('settings.integrations.index')->with(
+            // Integration credentials are admin-only; send everyone else
+            // somewhere they can open instead of into a 403.
+            $user = request()->user();
+            $target = $user instanceof User && $user->isAdmin() ? 'settings.integrations.index' : 'settings.modules.index';
+
+            return redirect()->route($target)->with(
                 'status_error',
                 'Slack notifications are not enabled — set CLOCKWORK_SLACK_ENABLED and a webhook URL in .env before configuring preferences.'
             );
