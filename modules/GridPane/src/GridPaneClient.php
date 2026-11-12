@@ -7,6 +7,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Modules\Core\Support\IdempotentRetry;
 use RuntimeException;
 
 class GridPaneClient
@@ -310,7 +311,7 @@ class GridPaneClient
                 }
 
                 return 500;
-            }, throw: false);
+            }, IdempotentRetry::when(), throw: false);
         }
 
         return $request;

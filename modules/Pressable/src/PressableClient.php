@@ -7,6 +7,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Modules\Core\Support\IdempotentRetry;
 use RuntimeException;
 
 /**
@@ -441,7 +442,8 @@ class PressableClient
             ->timeout($this->timeout);
 
         if ($this->retryAttempts > 0) {
-            $request->retry($this->retryAttempts, 500, throw: false);
+            // Writes are not retried on 5xx/connection errors: see IdempotentRetry.
+            $request->retry($this->retryAttempts, 500, IdempotentRetry::when(), throw: false);
         }
 
         return $request;
