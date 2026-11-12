@@ -362,4 +362,30 @@ describe('clockwork:import-pressable', function () {
 
         expect(Site::whereNull('pressable_site_id')->count())->toBe(0);
     });
+
+    it('does not repurpose an active site that another host or an operator tracks', function (array $state) {
+        pressableConfig();
+
+        $site = Site::factory()->create(array_merge(['domain' => 'tracked-elsewhere.example.com'], $state));
+        $serverId = $site->server_id;
+
+        Http::fake(array_merge(fakePressableAuth(), [
+            'my.pressable.com/v1/sites*' => Http::response(PressableFixtures::listResponse([
+                PressableFixtures::site(['id' => '720001', 'url' => 'tracked-elsewhere.example.com', 'state' => 'live']),
+            ]), 200),
+        ]));
+
+        $this->artisan('clockwork:import-pressable')
+            ->assertSuccessful()
+            ->expectsOutputToContain('"skipped_other_host":1');
+
+        $fresh = $site->fresh();
+        expect($fresh->hosting_provider)->toBe($state['hosting_provider'])
+            ->and($fresh->pressable_site_id)->toBeNull()
+            ->and($fresh->server_id)->toBe($serverId);
+    })->with([
+        'wp engine' => [['hosting_provider' => Site::HOSTING_PROVIDER_WPENGINE, 'spinupwp_id' => null, 'wpengine_install_name' => 'acmeinstall']],
+        'gridpane' => [['hosting_provider' => Site::HOSTING_PROVIDER_GRIDPANE, 'spinupwp_id' => null, 'gridpane_site_id' => '5555']],
+        'custom' => [['hosting_provider' => Site::HOSTING_PROVIDER_CUSTOM, 'spinupwp_id' => null]],
+    ]);
 });
