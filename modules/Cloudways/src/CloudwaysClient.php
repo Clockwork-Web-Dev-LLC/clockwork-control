@@ -5,6 +5,8 @@ namespace Modules\Cloudways;
 use App\Support\Settings;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use Modules\Core\Support\IdempotentRetry;
 use RuntimeException;
@@ -98,6 +100,23 @@ class CloudwaysClient
             return $this->cachedToken;
         }
 
+        // Clients are rebuilt on every container resolve (one per server per
+        // poll), so an in-memory cache alone meant one token request per
+        // server. Share the token through the app cache, encrypted, keyed by
+        // the credentials so a credential change never reuses an old token.
+        $cacheKey = 'cloudways:token:'.hash('sha256', $this->baseUrl.'|'.$this->email.'|'.$this->apiKey);
+        try {
+            $shared = Cache::get($cacheKey);
+            if (is_array($shared) && ($shared['expires_at'] ?? 0) > time() + 60) {
+                $this->cachedToken = Crypt::decryptString((string) $shared['token']);
+                $this->tokenExpiresAt = (int) $shared['expires_at'];
+
+                return $this->cachedToken;
+            }
+        } catch (\Throwable) {
+            // Unreadable cache entry (APP_KEY rotated, store down): fetch a new token.
+        }
+
         $response = Http::asForm()
             ->timeout($this->timeout)
             ->baseUrl($this->baseUrl)
@@ -118,6 +137,15 @@ class CloudwaysClient
         // back to 1 hour if absent so a missing field fails safe toward re-authing often
         // rather than caching a possibly-stale token for a full day.
         $this->tokenExpiresAt = time() + (int) ($data['expires_in'] ?? 3600);
+
+        try {
+            Cache::put($cacheKey, [
+                'token' => Crypt::encryptString($this->cachedToken),
+                'expires_at' => $this->tokenExpiresAt,
+            ], max(60, $this->tokenExpiresAt - time() - 60));
+        } catch (\Throwable) {
+            // Sharing is an optimisation; the in-memory copy still works.
+        }
 
         return $this->cachedToken;
     }
