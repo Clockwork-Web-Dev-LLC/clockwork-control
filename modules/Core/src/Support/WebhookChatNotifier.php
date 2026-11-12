@@ -108,7 +108,7 @@ abstract class WebhookChatNotifier implements ChatNotifier
         try {
             $response = Http::timeout(10)->post($webhook, $payload);
         } catch (\Throwable $e) {
-            Log::error("{$this->channelLabel()} POST failed", ['exception' => $e->getMessage()]);
+            Log::error("{$this->channelLabel()} POST failed", ['exception' => SecretUrlRedactor::redact($e->getMessage(), (string) $webhook)]);
 
             return false;
         }

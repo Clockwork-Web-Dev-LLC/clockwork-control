@@ -13,6 +13,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Modules\AiRemedy\Models\AiRemedyRun;
+use Modules\Core\Support\SecretUrlRedactor;
 
 /**
  * Sends plain-English alerts to a per-site Slack webhook configured by the
@@ -267,7 +268,7 @@ class ClientSlackNotifier implements ChatNotifier
                     'attachments' => $attachments,
                 ]);
         } catch (\Throwable $e) {
-            Log::error('ClientSlackNotifier POST failed', ['exception' => $e->getMessage()]);
+            Log::error('ClientSlackNotifier POST failed', ['exception' => SecretUrlRedactor::redact($e->getMessage(), $webhook)]);
 
             return false;
         }

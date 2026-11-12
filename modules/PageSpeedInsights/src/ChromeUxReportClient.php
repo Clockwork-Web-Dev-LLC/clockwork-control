@@ -3,6 +3,7 @@
 namespace Modules\PageSpeedInsights;
 
 use App\Models\SiteFieldMetric;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Throwable;
@@ -59,7 +60,8 @@ class ChromeUxReportClient
         }
 
         try {
-            $url = 'https://chromeuxreport.googleapis.com/v1/records:queryRecord?key='.$this->apiKey;
+            // Key in a header, not the URL: see PageSpeedInsightsClient.
+            $url = 'https://chromeuxreport.googleapis.com/v1/records:queryRecord';
 
             $payload = [
                 'formFactor' => $formFactorUpper,
@@ -72,8 +74,20 @@ class ChromeUxReportClient
             }
 
             $response = Http::timeout($this->timeout)
-                ->retry(2, 1000, throw: false)
+                // 404 is CrUX's normal "no data for this origin" answer and
+                // won't change on a retry; only throttling, server errors and
+                // dropped connections are worth another attempt.
+                ->retry(2, 1000, function (Throwable $e): bool {
+                    if ($e instanceof RequestException) {
+                        $status = $e->response->status();
+
+                        return $status === 429 || $status >= 500;
+                    }
+
+                    return true;
+                }, throw: false)
                 ->acceptJson()
+                ->withHeaders(['X-goog-api-key' => (string) $this->apiKey])
                 ->post($url, $payload);
 
             if ($response->status() === 404) {
@@ -92,7 +106,7 @@ class ChromeUxReportClient
                     'status' => SiteFieldMetric::STATUS_FAILED,
                     'form_factor' => $normFormFactor,
                     'scope' => $scope,
-                    'error' => substr("CrUX HTTP {$response->status()}: {$errMsg}", 0, 480),
+                    'error' => substr(PageSpeedInsightsClient::redact("CrUX HTTP {$response->status()}: {$errMsg}"), 0, 480),
                 ];
             }
 
@@ -112,7 +126,7 @@ class ChromeUxReportClient
                 'status' => SiteFieldMetric::STATUS_FAILED,
                 'form_factor' => $normFormFactor,
                 'scope' => $scope,
-                'error' => substr('CrUX exception: '.$e->getMessage(), 0, 480),
+                'error' => substr(PageSpeedInsightsClient::redact('CrUX exception: '.$e->getMessage()), 0, 480),
             ];
         }
     }
