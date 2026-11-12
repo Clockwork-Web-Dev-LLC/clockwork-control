@@ -43,7 +43,15 @@ function nightlySite(array $overrides = []): Site
         'wp_plugin_updates' => false,
         'wp_theme_updates' => false,
         'auto_updates_last_run_at' => null,
+        // Refreshed by tonight's snapshot run (see splitNotReady()).
+        'companion_snapshot_at' => now(),
     ], $overrides));
+}
+
+/** A later night's snapshot refresh reached every site (see splitNotReady()). */
+function freshenNightlySnapshots(): void
+{
+    Site::query()->update(['companion_snapshot_at' => now()]);
 }
 
 function pluginSnapshot(array $plugins): array
@@ -517,6 +525,7 @@ describe('auto-failure pauses', function () {
             }
             failAllNightlyJobs();
             $this->travel(1)->days();
+            freshenNightlySnapshots();
         }
 
         // Night 0 is the first try of 1.1.0; the next is a week later.
@@ -615,6 +624,7 @@ describe('auto-failure pauses', function () {
         expect($row->fresh()->status)->toBe(PluginUpdateJob::STATUS_FAILED);
 
         $this->travel(1)->days();
+        freshenNightlySnapshots();
         $this->artisan('clockwork:run-nightly-plugin-updates')->assertSuccessful();
 
         expect(PluginUpdateJob::query()->where('site_id', $site->id)->count())->toBe(1);
@@ -680,6 +690,7 @@ describe('once per local night', function () {
 
         // 01:45 EDT, before the clocks go back.
         $this->travelTo(Carbon::parse('2026-11-01 05:45:00', 'UTC'));
+        freshenNightlySnapshots();
         $this->artisan('clockwork:run-nightly-plugin-updates')->assertSuccessful();
         $firstBatch = PluginUpdateJob::query()->where('site_id', $site->id)->sole()->batch_id;
         expect($firstBatch)->toStartWith('nightly-2026-11-01-');
@@ -687,6 +698,7 @@ describe('once per local night', function () {
 
         // 01:45 EST, an hour later: the scheduler fires the chain again.
         $this->travelTo(Carbon::parse('2026-11-01 06:45:00', 'UTC'));
+        freshenNightlySnapshots();
         $this->artisan('clockwork:run-nightly-plugin-updates')
             ->expectsOutputToContain("Nightly batch {$firstBatch} already ran for 2026-11-01")
             ->assertSuccessful();
@@ -694,6 +706,7 @@ describe('once per local night', function () {
 
         // The next night runs normally.
         $this->travelTo(Carbon::parse('2026-11-02 06:45:00', 'UTC'));
+        freshenNightlySnapshots();
         $this->artisan('clockwork:run-nightly-plugin-updates')->assertSuccessful();
         expect(PluginUpdateJob::query()->where('site_id', $site->id)->count())->toBe(2)
             ->and(PluginUpdateJob::query()->latest('id')->first()->batch_id)->toStartWith('nightly-2026-11-02-');
@@ -706,12 +719,14 @@ describe('once per local night', function () {
 
         // 21:30 EST on Nov 2 is already Nov 3 in UTC.
         $this->travelTo(Carbon::parse('2026-11-03 02:30:00', 'UTC'));
+        freshenNightlySnapshots();
         $this->artisan('clockwork:run-nightly-plugin-updates')->assertSuccessful();
         expect(PluginUpdateJob::query()->where('site_id', $site->id)->sole()->batch_id)->toStartWith('nightly-2026-11-02-');
         failAllNightlyJobs();
 
         // 01:40 EST on Nov 3 is a new local night, so it runs.
         $this->travelTo(Carbon::parse('2026-11-03 06:40:00', 'UTC'));
+        freshenNightlySnapshots();
         $this->artisan('clockwork:run-nightly-plugin-updates')->assertSuccessful();
         expect(PluginUpdateJob::query()->where('site_id', $site->id)->count())->toBe(2)
             ->and(PluginUpdateJob::query()->latest('id')->first()->batch_id)->toStartWith('nightly-2026-11-03-');
@@ -722,10 +737,12 @@ describe('once per local night', function () {
         $site = pendingUpdateSite();
 
         $this->travelTo(Carbon::parse('2026-11-04 06:40:00', 'UTC'));
+        freshenNightlySnapshots();
         $this->artisan('clockwork:run-nightly-plugin-updates')->assertSuccessful();
         failAllNightlyJobs();
 
         $this->travelTo(Carbon::parse('2026-11-04 15:00:00', 'UTC'));
+        freshenNightlySnapshots();
         $this->artisan('clockwork:run-nightly-plugin-updates', ['--dry-run' => true])
             ->expectsOutputToContain('a real run would be skipped')
             ->assertSuccessful();
@@ -741,6 +758,7 @@ describe('once per local night', function () {
 
         // Operator runs one site just after local midnight.
         $this->travelTo(Carbon::parse('2026-11-04 05:10:00', 'UTC'));
+        freshenNightlySnapshots();
         $this->artisan('clockwork:run-nightly-plugin-updates', ['--site' => (string) $site->id])->assertSuccessful();
         $siteBatch = PluginUpdateJob::query()->where('site_id', $site->id)->sole()->batch_id;
         expect($siteBatch)->toStartWith('nightly-2026-11-04-site-');
@@ -748,6 +766,7 @@ describe('once per local night', function () {
 
         // The scheduled fleet run that night still goes ahead.
         $this->travelTo(Carbon::parse('2026-11-04 06:40:00', 'UTC'));
+        freshenNightlySnapshots();
         $this->artisan('clockwork:run-nightly-plugin-updates')->assertSuccessful();
         $fleetBatch = PluginUpdateJob::query()->latest('id')->first()->batch_id;
         expect($fleetBatch)->toStartWith('nightly-2026-11-04-')
@@ -870,6 +889,7 @@ describe('theme slug collisions', function () {
 
         $this->artisan('clockwork:run-nightly-plugin-updates')->assertSuccessful();
         $this->travel(1)->days();
+        freshenNightlySnapshots();
         $this->artisan('clockwork:run-nightly-plugin-updates')->assertSuccessful();
 
         Queue::assertNothingPushed();
@@ -990,6 +1010,7 @@ describe('theme slug collisions', function () {
         $this->themeDirectoryDown = false;
         $this->themeDirectory['example-theme'] = ['name' => 'Example Theme', 'slug' => 'example-theme', 'version' => '1.1'];
         $this->travel(1)->days();
+        freshenNightlySnapshots();
         $this->artisan('clockwork:run-nightly-plugin-updates')->assertSuccessful();
 
         Queue::assertPushed(RunThemeUpdate::class);
@@ -1126,4 +1147,55 @@ describe('plugin slug collisions', function () {
 
         Queue::assertPushed(RunPluginUpdate::class);
     });
+});
+
+describe('sites not ready for updates', function () {
+    it('skips a site whose Companion snapshot was not refreshed tonight, and lists it once in the batch', function () {
+        Queue::fake();
+
+        $stale = nightlySite([
+            'domain' => 'stale.example.test',
+            'wp_plugin_updates' => true,
+            'companion_snapshot_at' => now()->subDays(12),
+            'companion_snapshot' => pluginSnapshot([
+                ['slug' => 'contact-form-7/wp-contact-form-7.php', 'name' => 'Contact Form 7', 'version' => '5.9', 'new_version' => '6.0', 'update_available' => true],
+            ]),
+        ]);
+        $fresh = nightlySite([
+            'wp_plugin_updates' => true,
+            'companion_snapshot_at' => now()->subMinutes(20),
+            'companion_snapshot' => pluginSnapshot([
+                ['slug' => 'contact-form-7/wp-contact-form-7.php', 'name' => 'Contact Form 7', 'version' => '5.9', 'new_version' => '6.0', 'update_available' => true],
+            ]),
+        ]);
+
+        $this->artisan('clockwork:run-nightly-plugin-updates')
+            ->expectsOutputToContain('SKIP stale.example.test')
+            ->assertSuccessful();
+
+        Queue::assertPushed(RunPluginUpdate::class, 1);
+        $row = PluginUpdateJob::query()->where('site_id', $stale->id)->sole();
+        expect($row->status)->toBe(PluginUpdateJob::STATUS_SKIPPED)
+            ->and($row->reason_code)->toBe(RunNightlyPluginUpdates::REASON_SITE_NOT_READY)
+            ->and($row->batch_id)->toStartWith('nightly-')
+            ->and(PluginUpdateJob::query()->where('site_id', $fresh->id)->sole()->status)->toBe(PluginUpdateJob::STATUS_PENDING);
+    });
+
+    it('skips a site the uptime monitor has down or in maintenance', function (string $state) {
+        Queue::fake();
+
+        $site = nightlySite([
+            'wp_plugin_updates' => true,
+            'uptime_state' => $state,
+            'companion_snapshot_at' => now()->subMinutes(20),
+            'companion_snapshot' => pluginSnapshot([
+                ['slug' => 'contact-form-7/wp-contact-form-7.php', 'name' => 'Contact Form 7', 'version' => '5.9', 'new_version' => '6.0', 'update_available' => true],
+            ]),
+        ]);
+
+        $this->artisan('clockwork:run-nightly-plugin-updates')->assertSuccessful();
+
+        Queue::assertNothingPushed();
+        expect(PluginUpdateJob::query()->where('site_id', $site->id)->sole()->error)->toContain($state === 'down' ? 'down' : 'maintenance');
+    })->with(['down', 'maintenance']);
 });

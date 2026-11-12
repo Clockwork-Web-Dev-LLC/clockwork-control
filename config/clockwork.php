@@ -567,6 +567,10 @@ return [
         // update queue has made no progress for this many minutes (or, on
         // the database queue driver, when no queued job exists for it).
         'stalled_queue_minutes' => (int) env('CLOCKWORK_UPDATES_STALLED_QUEUE_MINUTES', 30),
+        // The nightly loop skips a site whose Companion snapshot is older than
+        // this (the refresh just before the loop did not reach it), and any
+        // site the uptime monitor has down or in maintenance.
+        'max_snapshot_age_hours' => (int) env('CLOCKWORK_UPDATES_MAX_SNAPSHOT_AGE_HOURS', 6),
     ],
 
     // RDAP Domain Expiration & Registrar tracking settings.
