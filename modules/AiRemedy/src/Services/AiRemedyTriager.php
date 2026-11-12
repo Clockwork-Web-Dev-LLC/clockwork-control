@@ -2,11 +2,13 @@
 
 namespace Modules\AiRemedy\Services;
 
+use App\Models\AppSetting;
 use App\Models\Server;
 use App\Models\Site;
 use App\Services\Chat\ChatNotifier;
 use App\Services\Uptime\UptimeProbeResult;
 use App\Support\Settings;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Modules\AiRemedy\Models\AiRemedyRun;
 use Throwable;
@@ -34,6 +36,48 @@ class AiRemedyTriager
     public function getMode(): string
     {
         return (string) $this->settings->get('clockwork.ai_remedy.mode', self::MODE_WATCH);
+    }
+
+    /**
+     * The mode as stored right now. Settings caches values for the life of
+     * the process, and a watchdog sweep can run for many minutes, so an
+     * operator switching Auto-Heal off mid-sweep must still stop the next
+     * execution: read the row directly before acting.
+     */
+    public function currentMode(): string
+    {
+        try {
+            $stored = AppSetting::query()->where('key', 'clockwork.ai_remedy.mode')->value('value');
+        } catch (Throwable) {
+            return self::MODE_WATCH;
+        }
+
+        return is_string($stored) && $stored !== '' ? $stored : self::MODE_WATCH;
+    }
+
+    /**
+     * Run $triage while holding a per-target claim, so two overlapping sweeps
+     * (or a sweep and a poll) cannot both pass the cooldown check and triage
+     * the same server or site twice. The cooldown is re-checked inside the
+     * claim; a second caller either fails to claim or sees the first run.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $triage
+     * @return T|null null when another triage holds the claim
+     */
+    protected function withTriageClaim(string $key, callable $triage): mixed
+    {
+        $lock = Cache::lock("ai-remedy:triage:{$key}", 900);
+        if (! $lock->get()) {
+            return null;
+        }
+
+        try {
+            return $triage();
+        } finally {
+            $lock->release();
+        }
     }
 
     /**
@@ -79,6 +123,14 @@ class AiRemedyTriager
             return null;
         }
 
+        return $this->withTriageClaim("site:{$site->id}", fn () => $this->runSiteDowntimeTriage($site, $probe, $sshDiagnosis));
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $sshDiagnosis
+     */
+    protected function runSiteDowntimeTriage(Site $site, UptimeProbeResult $probe, ?array $sshDiagnosis): ?AiRemedyRun
+    {
         if ($this->isSiteInCooldown($site)) {
             return null;
         }
@@ -148,7 +200,7 @@ class AiRemedyTriager
             // In Auto-Heal mode ONLY: if Tier 1 safe verified by backend guard and every
             // command passes the review panel's checks (real site paths), auto-execute;
             // otherwise it falls through to the triaged notification for a human.
-            if ($mode === self::MODE_AUTO_HEAL && $analysis['is_fixable'] && $effectiveTier === CommandSafetyGuard::TIER_1_SAFE && $safety['allowed'] && $this->policy->autoExecuteBlockedReason($run) === null) {
+            if ($mode === self::MODE_AUTO_HEAL && $analysis['is_fixable'] && $effectiveTier === CommandSafetyGuard::TIER_1_SAFE && $safety['allowed'] && $this->policy->autoExecuteBlockedReason($run) === null && $this->currentMode() === self::MODE_AUTO_HEAL) {
                 $this->executor->execute($run);
             } else {
                 try {
@@ -256,6 +308,25 @@ class AiRemedyTriager
      */
     public function triageServerSpike(Server $server, string $reason, string $actor = 'watch_mode', bool $isSimulation = false): array
     {
+        if ($isSimulation) {
+            return $this->runServerSpikeTriage($server, $reason, $actor, true);
+        }
+
+        return $this->withTriageClaim("server:{$server->id}", fn () => $this->runServerSpikeTriage($server, $reason, $actor, false))
+            ?? [
+                'ok' => false,
+                'run' => null,
+                'analysis' => [],
+                'telemetry' => [],
+                'error' => "Server {$server->name} is already being triaged.",
+            ];
+    }
+
+    /**
+     * @return array{ok: bool, run: ?AiRemedyRun, analysis: array<string, mixed>, telemetry: array<string, mixed>, error?: string}
+     */
+    protected function runServerSpikeTriage(Server $server, string $reason, string $actor, bool $isSimulation): array
+    {
         if (! $isSimulation && $this->isServerInCooldown($server)) {
             return [
                 'ok' => false,
@@ -347,7 +418,7 @@ class AiRemedyTriager
         ]);
 
         // Auto-heal only if explicitly set, not simulation, and verified Tier 1 Safe by backend guard
-        if (! $isSimulation && $mode === self::MODE_AUTO_HEAL && $actor === 'autonomous' && $analysis['is_fixable'] && $effectiveTier === CommandSafetyGuard::TIER_1_SAFE && $safety['allowed'] && $this->policy->autoExecuteBlockedReason($run) === null) {
+        if (! $isSimulation && $mode === self::MODE_AUTO_HEAL && $actor === 'autonomous' && $analysis['is_fixable'] && $effectiveTier === CommandSafetyGuard::TIER_1_SAFE && $safety['allowed'] && $this->policy->autoExecuteBlockedReason($run) === null && $this->currentMode() === self::MODE_AUTO_HEAL) {
             $this->executor->execute($run);
         } else {
             $autoMuteMaintenance = (bool) $this->settings->get('clockwork.ai_remedy.auto_mute_maintenance_alerts', true);
