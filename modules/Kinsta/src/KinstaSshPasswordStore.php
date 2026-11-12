@@ -5,6 +5,7 @@ namespace Modules\Kinsta;
 use App\Models\AppSetting;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
+use Modules\Core\Support\SshAuthenticationFailed;
 use Modules\Core\Support\SshConnector;
 use phpseclib3\Net\SSH2;
 use Throwable;
@@ -30,6 +31,11 @@ class KinstaSshPasswordStore
      * Connect to the environment, regenerating a kept password once if the
      * environment no longer accepts it (someone reset it in MyKinsta).
      *
+     * Only a login the server actually rejected triggers that. A timeout,
+     * dropped connection or host-key problem says nothing about the password,
+     * and regenerating on those would replace the password every developer
+     * on the environment uses because of a network blip.
+     *
      * @param  array{host: string, port: int, username: string}  $info
      */
     public function connect(SshConnector $connector, string $environmentId, array $info, int $execTimeout): SSH2
@@ -45,13 +51,12 @@ class KinstaSshPasswordStore
                 password: $password,
                 execTimeout: $execTimeout,
             );
-        } catch (Throwable $e) {
+        } catch (SshAuthenticationFailed $e) {
             if ($fresh || $this->usesConfiguredPassword()) {
                 throw $e;
             }
 
-            $this->forget($environmentId);
-            $password = $this->password($environmentId, $fresh);
+            $password = $this->obtain($environmentId, $password, $fresh);
 
             return $connector->connect(
                 host: $info['host'],
@@ -79,11 +84,26 @@ class KinstaSshPasswordStore
             return $kept;
         }
 
-        // Two jobs reaching a new environment at once must not each generate
-        // a password, the second one silently invalidating the first.
-        return Cache::lock("kinsta-ssh-password:{$environmentId}", 60)->block(30, function () use ($environmentId, &$generated) {
+        return $this->obtain($environmentId, null, $generated);
+    }
+
+    /**
+     * Under the per-environment lock: return the kept password unless it is
+     * missing or is the one the caller just saw rejected, otherwise generate
+     * and keep a new one.
+     *
+     * Two jobs reaching a new environment at once, or both seeing the old
+     * password rejected, must not each generate a password — the second
+     * would silently invalidate the first. The re-read inside the lock lets
+     * the later job pick up the password the earlier one just generated.
+     */
+    private function obtain(string $environmentId, ?string $rejected, bool &$generated): string
+    {
+        $generated = false;
+
+        return Cache::lock("kinsta-ssh-password:{$environmentId}", 60)->block(30, function () use ($environmentId, $rejected, &$generated) {
             $kept = $this->kept($environmentId);
-            if ($kept !== null) {
+            if ($kept !== null && $kept !== $rejected) {
                 return $kept;
             }
 

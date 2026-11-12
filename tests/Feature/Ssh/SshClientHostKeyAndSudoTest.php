@@ -4,6 +4,7 @@ use App\Models\ActionLog;
 use App\Models\Server;
 use App\Services\Ssh\SshClient;
 use App\Services\Ssh\SshCommandTimedOut;
+use Modules\Core\Support\SshAuthenticationFailed;
 use Modules\Core\Support\SshConnector;
 use Modules\Core\Support\SshHostKey;
 use Modules\Core\Support\SshHostKeyMismatch;
@@ -166,6 +167,30 @@ describe('host key pinning', function () {
         expect(fn () => $connector->connect('127.0.0.1', $port, 'user', password: 'secret', pinnedHostKeyFingerprint: 'SHA256:not-this-one'))
             ->toThrow(SshHostKeyMismatch::class);
         expect($fake->logins)->toBe(0);
+
+        fclose($listener);
+    });
+
+    it('SshConnector reports a rejected login as SshAuthenticationFailed, distinct from other failures', function () {
+        $fake = new FakeSsh2(loginSucceeds: false);
+        $connector = new class($fake) extends SshConnector
+        {
+            public function __construct(private FakeSsh2 $fake) {}
+
+            protected function newSession(string $host, int $port, int $connectTimeout): SSH2
+            {
+                return $this->fake;
+            }
+        };
+
+        $listener = stream_socket_server('tcp://127.0.0.1:0');
+        $port = (int) substr(strrchr(stream_socket_get_name($listener, false), ':'), 1);
+
+        expect(fn () => $connector->connect('127.0.0.1', $port, 'user', password: 'wrong'))
+            ->toThrow(SshAuthenticationFailed::class, 'password rejected');
+        // No credentials at all is a caller problem, not a rejection.
+        expect(fn () => $connector->connect('127.0.0.1', $port, 'user'))
+            ->toThrow(fn (RuntimeException $e) => expect($e)->not->toBeInstanceOf(SshAuthenticationFailed::class));
 
         fclose($listener);
     });

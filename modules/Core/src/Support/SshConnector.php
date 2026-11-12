@@ -38,7 +38,8 @@ class SshConnector
      * session this returns.
      *
      * @throws SshHostKeyMismatch when the presented host key is not the pinned one
-     * @throws RuntimeException on connect or auth failure
+     * @throws SshAuthenticationFailed when the server rejected the credentials
+     * @throws RuntimeException on any other connect failure
      */
     public function connect(
         string $host,
@@ -76,6 +77,11 @@ class SshConnector
         $this->verifyHostKey($ssh, $host, $port, $pinnedHostKeyFingerprint);
 
         $errors = [];
+        // phpseclib's login() returns false only when the server answered
+        // with an authentication failure; timeouts and dropped connections
+        // throw instead. So "a login() returned false" is what tells a
+        // rejected credential apart from a network problem.
+        $rejected = false;
 
         if ($privateKey !== null && $privateKey !== '') {
             try {
@@ -84,6 +90,7 @@ class SshConnector
                     : PublicKeyLoader::load($privateKey);
                 $loggedIn = $ssh->login($username, $key);
                 if (! $loggedIn) {
+                    $rejected = true;
                     $errors[] = 'private key rejected by server';
                 }
             } catch (\Throwable $e) {
@@ -103,6 +110,7 @@ class SshConnector
 
                 return $ssh;
             }
+            $rejected = true;
             $errors[] = 'password rejected by server';
         }
 
@@ -110,9 +118,9 @@ class SshConnector
             $errors[] = 'no credentials supplied (neither private key nor password)';
         }
 
-        throw new RuntimeException(
-            "SSH login failed for {$username}@{$host}:{$port}. Details: ".implode(' | ', $errors)
-        );
+        $message = "SSH login failed for {$username}@{$host}:{$port}. Details: ".implode(' | ', $errors);
+
+        throw $rejected ? new SshAuthenticationFailed($message) : new RuntimeException($message);
     }
 
     protected function newSession(string $host, int $port, int $connectTimeout): SSH2
