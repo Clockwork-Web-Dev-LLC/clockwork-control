@@ -439,6 +439,58 @@ abstract class WebhookChatNotifier implements ChatNotifier
     }
 
     /**
+     * Gatekeeper is meant to protect this site's login but the plugin no
+     * longer offers it and no other login limiter is active. Fired once on
+     * the transition by DetectLoginProtectionLoss.
+     */
+    public function loginProtectionLost(Site $site, string $reason): bool
+    {
+        if (! $this->isEventEnabled('login_protection_lost')) {
+            return false;
+        }
+        $title = sprintf(':unlock: Login protection lost on %s', $site->domain);
+
+        $attachment = [
+            'fallback' => $title,
+            'color' => '#cc3333',
+            'title' => $title,
+            'text' => "Nothing is limiting failed logins on {$site->domain}: Gatekeeper is enabled for it in Clockwork, but the site does not run it and no other login limiter is active.\n\n".self::untrusted($reason, 500),
+            'fields' => [
+                ['title' => 'Site', 'value' => $site->domain, 'short' => true],
+                ['title' => 'Server', 'value' => $site->server !== null ? $site->server->name : 'n/a', 'short' => true],
+                ['title' => 'Companion', 'value' => $site->companion_installed ? ($site->companion_version ?: 'installed') : 'not installed', 'short' => true],
+            ],
+        ];
+
+        return $this->send($title, [$attachment]);
+    }
+
+    /**
+     * Recovery counterpart to loginProtectionLost.
+     */
+    public function loginProtectionRestored(Site $site, string $reason, ?int $lostForSeconds = null): bool
+    {
+        if (! $this->isEventEnabled('login_protection_restored')) {
+            return false;
+        }
+        $title = sprintf(':white_check_mark: Login protection back on %s', $site->domain);
+
+        $attachment = [
+            'fallback' => $title,
+            'color' => '#33aa33',
+            'title' => $title,
+            'text' => self::untrusted($reason, 500),
+            'fields' => [
+                ['title' => 'Site', 'value' => $site->domain, 'short' => true],
+                ['title' => 'Server', 'value' => $site->server !== null ? $site->server->name : 'n/a', 'short' => true],
+                ['title' => 'Unprotected for', 'value' => $lostForSeconds !== null ? $this->formatDowntime($lostForSeconds) : 'unknown duration', 'short' => true],
+            ],
+        ];
+
+        return $this->send($title, [$attachment]);
+    }
+
+    /**
      * Notify on a site going down (state transition up→down or unknown→down).
      * Fires once per outage; no repeat alerts while still down.
      *

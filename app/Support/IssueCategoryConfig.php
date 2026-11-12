@@ -46,6 +46,7 @@ class IssueCategoryConfig
             'no_db' => self::LEVEL_PRESSING,
             'no_companion' => self::LEVEL_PRESSING,
             'plugins_closed' => self::LEVEL_PRESSING,
+            'login_protection_lost' => self::LEVEL_PRESSING,
 
             // Routine upkeep & audits (default: not_pressing)
             'patches' => self::LEVEL_NOT_PRESSING,

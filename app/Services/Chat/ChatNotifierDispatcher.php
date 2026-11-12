@@ -76,6 +76,20 @@ class ChatNotifierDispatcher implements ChatNotifier
         return $this->dispatchForSite($site, fn (ChatNotifier $n) => $n->companionReachable($site, $stuckForSeconds));
     }
 
+    /**
+     * Not gated on is_inactive: an inactive site is still live and still
+     * reachable by password guessing, like the malware alerts below.
+     */
+    public function loginProtectionLost(Site $site, string $reason): bool
+    {
+        return $this->dispatch(fn (ChatNotifier $n) => $n->loginProtectionLost($site, $reason));
+    }
+
+    public function loginProtectionRestored(Site $site, string $reason, ?int $lostForSeconds = null): bool
+    {
+        return $this->dispatch(fn (ChatNotifier $n) => $n->loginProtectionRestored($site, $reason, $lostForSeconds));
+    }
+
     public function backupRelayStale(int $daysSinceLastRun, ?Carbon $lastRunAt = null): bool
     {
         return $this->dispatch(fn (ChatNotifier $n) => $n->backupRelayStale($daysSinceLastRun, $lastRunAt));

@@ -136,6 +136,20 @@ function fakeChatNotifier(bool $returns): ChatNotifier
             return $this->returns;
         }
 
+        public function loginProtectionLost(Site $site, string $reason): bool
+        {
+            $this->calls[] = __FUNCTION__;
+
+            return $this->returns;
+        }
+
+        public function loginProtectionRestored(Site $site, string $reason, ?int $lostForSeconds = null): bool
+        {
+            $this->calls[] = __FUNCTION__;
+
+            return $this->returns;
+        }
+
         public function siteWentDown(Site $site, ?int $statusCode, ?string $error, bool $likelyWafBlock = false, ?array $diagnosis = null): bool
         {
             $this->calls[] = __FUNCTION__;

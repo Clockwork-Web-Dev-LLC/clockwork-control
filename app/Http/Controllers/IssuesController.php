@@ -356,6 +356,10 @@ class IssuesController extends Controller
             ->latest()
             ->get();
 
+        // Sites meant to run Gatekeeper with no login limiter at all.
+        // KEEP IN SYNC with App\Support\IssueCounter::total().
+        $loginProtectionLostSites = Site::withLostLoginProtection();
+
         $totals = [
             'ssl' => $sslIssues->count(),
             'domain_expiration' => $domainExpirationIssues->count(),
@@ -380,6 +384,7 @@ class IssuesController extends Controller
             'stuck_maintenance' => $stuckMaintenanceSites->count(),
             'scheduler_stale' => $schedulerHeartbeat->isStale() ? 1 : 0,
             'wp_admins' => $flaggedAdminSites->count(),
+            'login_protection_lost' => $loginProtectionLostSites->count(),
         ];
         $totals['all'] = array_sum($totals);
         $totals['domain-expiration'] = $totals['domain_expiration'];
@@ -420,6 +425,7 @@ class IssuesController extends Controller
             'flaggedAdminSites',
             'ignoredAdminIssues',
             'autoIgnoredUpdates',
+            'loginProtectionLostSites',
             'totals',
             'categoryLevels',
         ));

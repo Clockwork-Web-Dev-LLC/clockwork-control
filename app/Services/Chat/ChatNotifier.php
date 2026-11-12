@@ -86,6 +86,16 @@ interface ChatNotifier
             'description' => 'A site previously flagged as stuck (failed install, or a long-silent Companion) is healthy again.',
             'default' => true,
         ],
+        'login_protection_lost' => [
+            'label' => 'Login protection lost',
+            'description' => 'A site meant to run Gatekeeper no longer advertises it (for example after a Companion release without Gatekeeper) and no other login limiter is active, so nothing stops password guessing. Sent once when it starts.',
+            'default' => true,
+        ],
+        'login_protection_restored' => [
+            'label' => 'Login protection restored',
+            'description' => 'A site previously reported without login protection is protected again, or Gatekeeper is no longer expected there.',
+            'default' => true,
+        ],
         'malware_finding_detected' => [
             'label' => 'Malware finding detected',
             'description' => 'A security scan (Sucuri SiteCheck or the Companion in-WP probe) found malware on a site that was clean on its last scan.',
@@ -187,6 +197,10 @@ interface ChatNotifier
     public function companionUnreachable(Site $site, string $reason): bool;
 
     public function companionReachable(Site $site, ?int $stuckForSeconds = null): bool;
+
+    public function loginProtectionLost(Site $site, string $reason): bool;
+
+    public function loginProtectionRestored(Site $site, string $reason, ?int $lostForSeconds = null): bool;
 
     public function siteWentDown(Site $site, ?int $statusCode, ?string $error, bool $likelyWafBlock = false, ?array $diagnosis = null): bool;
 

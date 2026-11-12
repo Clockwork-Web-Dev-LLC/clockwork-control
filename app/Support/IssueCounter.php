@@ -268,6 +268,15 @@ class IssueCounter
             Log::warning('issue_counter.closed_plugins_failed', ['error' => $e->getMessage()]);
         }
 
+        // Sites meant to run Gatekeeper with no login limiter at all.
+        // KEEP IN SYNC with App\Http\Controllers\IssuesController::index().
+        $loginProtectionLost = 0;
+        try {
+            $loginProtectionLost = Site::withLostLoginProtection()->count();
+        } catch (Throwable $e) {
+            Log::warning('issue_counter.login_protection_lost_failed', ['error' => $e->getMessage()]);
+        }
+
         $counts = [
             'health' => $unhealthy,
             'no_ssh' => $missingSsh,
@@ -292,6 +301,7 @@ class IssueCounter
             'scheduler_stale' => $schedulerStale,
             'wp_admins' => $flaggedAdmins,
             'plugins_closed' => $closedPlugins,
+            'login_protection_lost' => $loginProtectionLost,
         ];
 
         $categoryConfig = app(IssueCategoryConfig::class);

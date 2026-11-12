@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Site;
 use App\Services\Gatekeeper\GatekeeperSettingsPusher;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Log;
 use Modules\Core\ModuleStateResolver;
 
 class PushGatekeeperSettings extends Command
@@ -52,13 +53,17 @@ class PushGatekeeperSettings extends Command
         $this->info("Pushing Gatekeeper settings to {$sites->count()} site(s)...");
 
         $ok = 0;
-        $skipped = 0;
+        $skipped = [];
         $failed = 0;
 
         foreach ($sites as $site) {
             $capabilities = is_array($site->companion_capabilities) ? $site->companion_capabilities : [];
             if (! in_array('gatekeeper', $capabilities, true)) {
-                $skipped++;
+                // Named, not just counted: a Companion release without
+                // Gatekeeper turns every migrated site into one of these,
+                // and a bare count hid that once already.
+                $skipped[] = $site;
+                $this->warn("  - {$site->domain} skipped: Companion ".($site->companion_version ?: '(unknown version)').' does not advertise the gatekeeper capability.');
 
                 continue;
             }
@@ -72,7 +77,14 @@ class PushGatekeeperSettings extends Command
             }
         }
 
-        $this->info("Completed: {$ok} synced, {$skipped} skipped (capability missing), {$failed} failed.");
+        if ($skipped !== []) {
+            Log::warning('gatekeeper.push_skipped_missing_capability', [
+                'count' => count($skipped),
+                'sites' => array_map(fn (Site $s) => $s->domain, $skipped),
+            ]);
+        }
+
+        $this->info('Completed: '.$ok.' synced, '.count($skipped).' skipped (capability missing), '.$failed.' failed.');
 
         return $failed > 0 ? self::FAILURE : self::SUCCESS;
     }
