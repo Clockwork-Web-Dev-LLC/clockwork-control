@@ -98,6 +98,9 @@ class RemoveWpConfigBackups extends Command
         $list = implode(' ', array_map('escapeshellarg', $dirs));
         $action = $delete ? '-print -delete' : '-print';
 
+        // sudo -S prints a bare newline after reading the password; with
+        // stderr folded into the output that empty line must not count as
+        // an error.
         return <<<SH
 if sudo -n true 2>/dev/null; then
     do_sudo() { sudo "\$@"; }
@@ -108,7 +111,7 @@ for d in {$list}; do
     [ -d "\$d" ] || continue
     do_sudo find "\$d" -maxdepth 1 -type f \\( -name 'wp-config.php.clockwork-bak' -o -name '.wp-config.php.clockwork-bak.*' \\) {$action} 2>&1 \\
         | while IFS= read -r line; do
-            case "\$line" in /*) echo "FOUND \$line" ;; *) echo "ERROR \$line" ;; esac
+            case "\$line" in /*) echo "FOUND \$line" ;; '') ;; *) echo "ERROR \$line" ;; esac
         done
 done
 SH;
