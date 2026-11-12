@@ -2,7 +2,7 @@
 title: Scheduled jobs dashboard
 section: Features
 order: 150
-updated: 2026-09-28
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [scheduler, cron, operations, diagnostics]
 tracks: [app/Http/Controllers/ScheduledJobsController.php, app/Models/ScheduledJobRun.php, app/Listeners/Scheduling/**, app/Support/ScheduledCommandName.php, app/Console/Commands/PruneScheduledJobRuns.php, resources/views/settings/scheduled-jobs.blade.php]
@@ -20,7 +20,7 @@ Each run writes a row to `scheduled_job_runs` (command, status, duration, exit c
 
 ## Known limitation: backgrounded jobs
 
-A job registered with `->runInBackground()` (e.g. `clockwork:check-site-uptime`) launches asynchronously — Laravel dispatches `ScheduledTaskFinished` immediately after the *launch*, not after the backgrounded process actually finishes, so its exit code at that point reflects the launcher, not the real outcome. The dashboard flags these rows with a "Runs in background" note; treat their status as "did it start," not "did it succeed."
+A job registered with `->runInBackground()` (e.g. `clockwork:check-site-uptime`, and since November 2026 the 01:30 ET `clockwork:refresh-companion-snapshot` and 06:30 ET `clockwork:push-update-exceptions`) launches asynchronously — Laravel dispatches `ScheduledTaskFinished` immediately after the *launch*, not after the backgrounded process actually finishes, so its exit code at that point reflects the launcher, not the real outcome. The dashboard flags these rows with a "Runs in background" note; treat their status as "did it start," not "did it succeed."
 
 ## Currently-skipped detection
 
@@ -28,4 +28,4 @@ Some jobs no-op via a `->when()`/`->skip()` gate tied to a platform setting — 
 
 ## Run now
 
-Dispatches the exact command string via the same `BackgroundArtisan` service the Security Scans and Backup Relay "run now" buttons use — a detached `nohup` process, not a queued job (queue workers would just run it in-process before the request returns, defeating the point). The submitted command is validated against the *live* set of `Schedule::events()` signatures before dispatch — an unrecognized string is rejected outright, so this can never become an arbitrary-command-execution surface. Manual triggers are logged to `action_logs` (`ActionLog::TYPE_SCHEDULED_JOB_RUN_NOW`) with the operator's email as actor, distinct from the schedule's own `actor: scheduled` entries.
+**Admin-only.** Operators see the dashboard and every row's history, but the **Run now** button only renders for admins, and `POST /settings/scheduled-jobs/run` is behind the `admin` middleware (an operator gets a 403). Dispatches the exact command string via the same `BackgroundArtisan` service the Security Scans and Backup Relay "run now" buttons use — a detached `nohup` process, not a queued job (queue workers would just run it in-process before the request returns, defeating the point). The submitted command is validated against the *live* set of `Schedule::events()` signatures before dispatch — an unrecognized string is rejected outright, so this can never become an arbitrary-command-execution surface. Manual triggers are logged to `action_logs` (`ActionLog::TYPE_SCHEDULED_JOB_RUN_NOW`) with the operator's email as actor, distinct from the schedule's own `actor: scheduled` entries.

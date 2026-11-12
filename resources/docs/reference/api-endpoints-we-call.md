@@ -2,13 +2,15 @@
 title: APIs we call
 section: Reference
 order: 10
-updated: 2026-11-06
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [reference, api, integrations]
 tracks: [app/Services/*/*Client.php, modules/*/src/*Client.php, app/Services/Companion/ClockworkCompanionClient.php]
 ---
 
 Every outbound HTTP call this app makes, grouped by service. If something feels mysterious ("where does this number come from?"), the source is almost certainly in this list. Endpoints are the exact paths the corresponding `*Client.php` actually hits — kept synchronized across core services and modules by the `tracks:` glob above.
+
+**Two rules apply to every hosting/cloud client** (Pressable, SpinupWP, Kinsta, Cloudways, WP Engine, GridPane, TurnkeyWP): a 429 is retried for any method, but a 5xx or a dropped connection is retried only for `GET`/`HEAD` — a `POST` that may already have run (create, reboot, rotate) is never sent twice; other 4xx never retry. And every outbound request to a site or a configurable base URL goes through `SsrfGuard`: A and AAAA are resolved separately, the checked addresses are pinned for the connection (no DNS-rebinding swap), private/loopback targets are refused unless `CLOCKWORK_ALLOW_PRIVATE_HOSTS=true`, and API keys and webhook URLs are kept out of logs and stored error messages.
 
 
 ## DigitalOcean — `https://api.digitalocean.com/v2`
@@ -42,12 +44,12 @@ Driven by `clockwork:poll-servers` every 5 minutes for servers whose `provider='
 
 ## Azure — `https://management.azure.com` (ARM) + Azure Monitor Metrics
 
-`modules/Azure/src/AzureClient.php` · OAuth 2.0 client-credentials (Service Principal) against `https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token`, Bearer token cached in-memory for its lifetime.
+`modules/Azure/src/AzureClient.php` · OAuth 2.0 client-credentials (Service Principal) against `https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token`, Bearer token cached for its lifetime and shared across client instances.
 
 | Method | Path | What it does |
 |---|---|---|
 | GET | `/subscriptions/{id}` (`api-version=2022-12-01`) | Auth probe (`clockwork:azure-test`). |
-| GET | `/subscriptions/{id}/providers/Microsoft.Compute/virtualMachines` (`api-version=2024-03-01`) | List every VM in the subscription, paginated via `nextLink`. Used for IP↔server matching during import/reconcile. |
+| GET | `/subscriptions/{id}/providers/Microsoft.Compute/virtualMachines` (`api-version=2024-03-01`) | List every VM in the subscription, paginated via `nextLink` (its query string is kept). Used for IP↔server matching during import/reconcile; VMs with the same name are told apart by resource group. |
 | GET | `/subscriptions/{id}/providers/Microsoft.Network/publicIPAddresses` (`api-version=2024-03-01`) | Public IPs — Azure doesn't expose them directly on the VM object, so `ReconcileProvider` cross-references NIC linkage to match by `Server::hostname`. |
 | GET | `{resourceId}/providers/microsoft.insights/metrics` (`api-version=2018-01-01`) | Per-VM metrics (`Percentage CPU`, `Available Memory Bytes`), 1-minute average interval over a caller-supplied timespan. |
 
@@ -80,7 +82,7 @@ Driven by `clockwork:poll-servers` (CPU only — memory/disk/load stay null, sam
 
 `app/Services/DigitalOcean/SpacesClient.php` · HMAC `CLOCKWORK_DO_SPACES_KEY` + `_SECRET` (NOT the DO PAT)
 
-S3 `ListObjectsV2` against `<bucket>/<domain>/`. SpinupWP writes backups as `<domain>/<YYYY-MM-DD-HH-MM-SS>-<suffix>.{sql.gz|tar.gz}`; we group by timestamp into one row per backup run. Used because SpinupWP's REST API exposes backup *config* but not *history*.
+S3 `ListObjectsV2` against `<bucket>/<domain>/`, using the resolved credentials (Settings first, then `.env`) for every read; a listing failure is reported, not swallowed into "no backups". SpinupWP writes backups as `<domain>/<YYYY-MM-DD-HH-MM-SS>-<suffix>.{sql.gz|tar.gz}`; we group by timestamp into one row per backup run. Used because SpinupWP's REST API exposes backup *config* but not *history*.
 
 ## SpinupWP — `https://api.spinupwp.app/v1`
 
@@ -91,13 +93,12 @@ S3 `ListObjectsV2` against `<bucket>/<domain>/`. SpinupWP writes backups as `<do
 | GET | `/servers`, `/servers/{id}` | Inventory bootstrap + per-server refresh. |
 | GET | `/sites`, `/sites/{id}` | Same for sites. Includes `backups` sub-object (config only). |
 | GET | `/sites/{id}/events` | Recent events; falls back gracefully on older accounts. |
-| POST | `/sites`, `/sites/{id}/domains` | Used by the migration runner to create destination sites and add domains. |
 
-Daily import at 03:30 (`clockwork:import-spinupwp`).
+Hourly import at :30 (`clockwork:import-spinupwp`). The client has generic `post`/`put`/`delete` helpers, but nothing in Control calls SpinupWP write endpoints today — the "migration runner" older docs mention was never built.
 
 ## Pressable — `https://my.pressable.com/v1`
 
-`modules/Pressable/src/PressableClient.php` · OAuth 2.0 client-credentials against `https://my.pressable.com/auth/token`, Bearer token cached ~55 of its 60-minute life. No server concept — every call is addressed by `site_id` alone.
+`modules/Pressable/src/PressableClient.php` · OAuth 2.0 client-credentials against `https://my.pressable.com/auth/token`, Bearer token cached ~55 of its 60-minute life. No server concept — every call is addressed by `site_id` alone. The account-wide bearer token is only ever sent to the Pressable API host.
 
 | Method | Path | What it does |
 |---|---|---|
@@ -116,10 +117,8 @@ Daily import at 03:30 (`clockwork:import-spinupwp`).
 
 `app/Services/Cloudflare/CloudflareClient.php`
 
-Two scoped tokens — separated so a leak of the read token can't mutate DNS:
-
-- `CLOCKWORK_CLOUDFLARE_API_TOKEN` — read (Zone:Read + Zone WAF:Read + the per-phase scopes documented in `integrations/cloudflare`).
-- `CLOCKWORK_CLOUDFLARE_WRITE_TOKEN` — Zone.DNS:Edit, used only by the migration runner's cutover phase.
+- `CLOCKWORK_CLOUDFLARE_API_TOKEN` — every read, plus the custom-WAF and redirect-rule writes (scopes in [Integrations → Cloudflare](/docs/integrations/cloudflare)).
+- `CLOCKWORK_CLOUDFLARE_WRITE_TOKEN` — optional; the client uses it for rate-limiting rule writes, cache purges and DNS record edits. Without it those calls fail with a clear error.
 
 | Method | Path | What it does |
 |---|---|---|
@@ -127,19 +126,29 @@ Two scoped tokens — separated so a leak of the read token can't mutate DNS:
 | GET | `/zones/{id}/rulesets/phases/{phase}/entrypoint` | Redirect / Transform / WAF / Config rules. |
 | GET | `/zones/{id}/pagerules` | Legacy Page Rules. |
 | GET | `/zones/{id}/dns_records` | DNS table for the diagnostic dump. |
-| PATCH/POST | `/zones/{id}/dns_records[/...]` | Migration cutover only. Write token required. |
+| PUT | `/zones/{id}/rulesets/phases/http_request_firewall_custom/entrypoint`, `…/http_request_dynamic_redirect/entrypoint` | Custom WAF / redirect rules (`putCustomFirewallRules`, `putRedirectRules`). |
+| GET/PUT/DELETE | `/zones/{id}/rulesets/phases/http_ratelimit/entrypoint[/rules/{id}]` | Rate-limiting rules — `clockwork:cf-rate-limit`. Write token. |
+| POST | `/zones/{id}/purge_cache` | URL purge after updates / the site cache-flush button. Write token. |
+| PATCH | `/zones/{id}/dns_records/{id}` | `updateDnsRecord()` exists (write token) but nothing in Control calls it. |
 
 ## Bill.com — `https://api.bill.com/api/v2`
 
-`app/Services/BillCom/BillComClient.php` · Session-based: POST `/Login.json` with username/password/orgId/devKey, cache `sessionId` for 25 min. The advertised v3 hostname has no DNS — v2 is what works.
+`modules/BillCom/src/BillComClient.php` · Session-based: POST `/Login.json` with username/password/orgId/devKey, cache `sessionId` for 25 min. The advertised v3 hostname has no DNS — v2 is what works.
 
 `POST /List/{Customer,Item,Invoice}.json` (paginated 100 at a time, date-filtered for invoices).
 
-Daily at 01:00 + 01:30, gated on `CLOCKWORK_BILL_COM_ENABLED`.
+Daily at 01:00 + 01:30, gated on the Bill.com enabled switch (Settings first, then `CLOCKWORK_BILL_COM_ENABLED`).
 
-## Companion mu-plugin — `https://{domain}/wp-json/clockwork/v1/*` (or `clockwork-renegade/v1/*`)
+## Companion plugin — `https://{domain}/wp-json/clockwork/v1/*` (or `clockwork-renegade/v1/*`)
 
 `app/Services/Companion/ClockworkCompanionClient.php` · HMAC-SHA256 with per-site secret (`X-Clockwork-Signature` + `X-Clockwork-Timestamp`, 5-min replay window), or 256-bit cryptographic connection key for Clockwork Renegade. Dynamically selects route namespace (`clockwork/v1` vs `clockwork-renegade/v1`).
+
+Transport rules (November 2026):
+
+- **TLS is verified** on every call (`CLOCKWORK_COMPANION_VERIFY_TLS`, default on). A site with a broken chain can be exempted with its per-site switch; SSO links and HTTP secret rotation are refused while it is.
+- **Mutating requests are sent once.** A 2xx that isn't labelled JSON is parsed for JSON before anything else; the `?rest_route=` fallback only fires for an HTML page and never for `/secret/rotate`. Only `GET`s are retried after an HTTP error or timeout (other methods only when the name didn't resolve or the connection was refused), and a retry is re-signed with fresh headers.
+- **SSO links** returned by the site are validated and rebuilt — backslashes, userinfo and unknown hosts are refused, never followed as returned.
+- **Secret rotation** is two-phase: the new secret must be 64 hex characters and is confirmed with the site before Control switches to it.
 
 Routes:
 - Diagnostics & Discovery: `/health`, `/detect`, `/snapshot`, `/environment` (PHP, MySQL, and WP runtime telemetry), `/debug-log` (inspector, `lines` param) + `POST /debug-log/clear`.
@@ -151,6 +160,74 @@ Routes:
 - Contact Forms & SSO: `/form-subscriptions`, `POST /test-contact-form`, `POST /sso/link`.
 
 Full details on the `architecture/companion-plugin` page. Control only mints restore/download URLs for keys that `BackupArchiveEnumerator::belongsToSite()` accepts.
+
+## Kinsta — `https://api.kinsta.com/v2`
+
+`modules/Kinsta/src/KinstaClient.php` · Bearer `CLOCKWORK_KINSTA_API_KEY`.
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/sites`, `/sites/{id}/environments`, `/sites/environments/{id}[/domains\|/backups]` | Inventory, domains and backup history. |
+| GET | `/company/{id}/user` | Connection test. Only a 2xx (or the 400/422 a valid key gets) passes — 403/429/5xx no longer read as "working". |
+| POST | `/sites/environments/{id}/restore/{backupId}` | Restore a Kinsta backup. |
+| POST | `/sites/environments/{id}/ssh/set-status`, `…/ssh/generate-password`, `…/ssh/set-allowed-ips` | SSH access for command execution and Companion installs. A generated password is kept per environment and regenerated only when it stops working. |
+
+## WP Engine — `https://api.wpengine.com/v1`
+
+`modules/WPEngine/src/WPEngineClient.php` · Basic Auth (`CLOCKWORK_WPENGINE_API_USER_ID` / `_API_PASSWORD`).
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/installs`, `/installs/{name}[/domains\|/backups\|/ssl_certificates]` | Inventory, domains, backups, certificates. |
+| POST | `/installs/{name}/ssl_certificates`, `/ssh_keys` | Certificate request; register Control's SSH key for the SSH gateway. |
+
+## Cloudways — `https://api.cloudways.com/api/v2`
+
+`modules/Cloudways/src/CloudwaysClient.php` · `POST /oauth/access_token` with email + API key; the bearer token is shared across client instances.
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/server`, `/server/{id}`, `/app/{id}` | Inventory. |
+| GET | `/server/monitorSummary`, `/server/diskUsage` | Metrics (Cloudways is also a `CloudProvider`). |
+| POST | `/app/manage/takeBackup`, `/app/manage/restoreBackup` | Backups. |
+| GET/POST | `/ssl_certificate/{appId}`, `/ssl_certificate/install/letsEncrypt` | Certificates. |
+
+## GridPane — `https://my.gridpane.com/oauth/api/v1`
+
+`modules/GridPane/src/GridPaneClient.php` · Bearer `GRIDPANE_API_KEY`. The base URL must be `https://` and pass the SSRF guard, so a mistyped or hostile value can't send the key in clear text or to an internal address.
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/user` | Connection test (`clockwork:test-gridpane`). |
+| GET | `/server`, `/server/{id}`, `/site`, `/site/{id}` | Inventory for `clockwork:import-gridpane` (paginated). |
+| GET | `/backups/schedules/site/{id}` | Backup schedule. |
+| PUT | `/site/run-wp-cli/{id}` | Remote wp-cli (blocked in view-only mode). |
+
+## TurnkeyWP — `https://app.turnkeywp.com/api/v1`
+
+`modules/TurnkeyWp/src/TurnkeyWpClient.php` · Bearer `TURNKEYWP_TOKEN`. Full reference: [TurnkeyWP API](/docs/integrations/turnkeywp-api).
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/user`, `/servers[/{id}]`, `/sites[/{id}]` | Connection test + inventory (paginated). |
+| GET | `/sites/{id}/events`, `/events/{id}`, `/sites/{id}/traffic`, `/servers/{id}/traffic` | Events and traffic. |
+| POST | `/sites/{id}/purge-cache`, `/servers/{id}/reboot`, `/servers/{id}/services/{service}/restart`, `/servers/{id}/ssh-keys` | Actions (blocked in view-only mode). |
+
+## Chrome UX Report — `https://chromeuxreport.googleapis.com/v1/records:queryRecord`
+
+`modules/PageSpeedInsights/src/ChromeUxReportClient.php` · Same Google API key as PSI. 28-day real-user Core Web Vitals per origin — `clockwork:collect-field-metrics` (weekly).
+
+## Pressable Lighthouse
+
+`modules/Pressable/src/PressableLighthouseClient.php` wraps Pressable's own `/sites/{id}/reports/performance/latest` (listed under Pressable above) as a performance-scan result. No separate host.
+
+## Module directory — `https://clockworkcontrol.com/api/modules.json`
+
+`modules/Core/src/ModuleDirectoryClient.php` · Plain GET of the module catalog (`CLOCKWORK_MODULES_API_URL`), cached `CLOCKWORK_MODULES_CACHE_TTL` seconds. Shown at `/settings/modules`.
+
+## Sucuri SiteCheck client location
+
+Both `app/Services/Security/SucuriSiteCheckClient.php` and `modules/Sucuri/src/SucuriSiteCheckClient.php` exist. `IntegrationServiceProvider` aliases the app class name to the module's client, so `clockwork:scan-sitecheck` actually runs `Modules\Sucuri\SucuriSiteCheckClient`. Disabling the Sucuri module (or GTmetrix / PSI) now really stops its scans.
 
 ## wpvulnerability.net — `https://www.wpvulnerability.net/plugin/{slug}`
 
@@ -178,7 +255,7 @@ No auth, ~30 req/min ceiling — `clockwork:scan-sitecheck` sleeps 250 ms betwee
 
 ## GTmetrix REST v2 — `https://gtmetrix.com/api/2.0`
 
-`modules/GTmetrix/src/GtmetrixClient.php` · HTTP Basic, API key as username, blank password. **Primary performance engine.** `POST /tests` (JSON:API — `Content-Type: application/vnd.api+json` is mandatory; `location` is an integer ID, not a slug) then poll `GET /tests/{id}` at 5s intervals, 180s ceiling. Completion = `data.type` flips to `report` (the `state` attribute disappears). Nightly 03:30 cron.
+`modules/GTmetrix/src/GtmetrixClient.php` · HTTP Basic, API key as username, blank password. **Primary performance engine.** `POST /tests` (JSON:API — `Content-Type: application/vnd.api+json` is mandatory; `location` is an integer ID, not a slug) then poll `GET /tests/{id}` at 5s intervals, 180s ceiling. Completion = `data.type` flips to `report` (the `state` attribute disappears). A permanent HTTP error (e.g. 4xx other than 429) stops polling at once instead of burning the whole ceiling. Nightly 04:45 weekly-rotation run.
 
 ## Google PageSpeed Insights v5 — `https://www.googleapis.com/pagespeedonline/v5/runPagespeed`
 
@@ -203,6 +280,14 @@ No auth, ~30 req/min ceiling — `clockwork:scan-sitecheck` sleeps 250 ms betwee
 ## Twilio — SMS, via the official PHP SDK (`twilio/sdk`)
 
 `modules/Twilio/src/TwilioClient.php` · Auth is Account SID + Auth Token (`TWILIO_ACCOUNT_SID`/`TWILIO_AUTH_TOKEN`), no raw `Http::` calls — the SDK's `Client::messages->create()` handles the actual `api.twilio.com` request. Sends one SMS per on-call recipient for care-plan site-down/site-up alerts (`App\Services\Twilio\SmsNotifier`), mirroring `MattermostNotifier`'s public surface so `UptimeStateUpdater` can fire both channels with parallel signatures. Gated on `TWILIO_ENABLED` — kept `false` pre-A2P-10DLC-approval to preserve Mattermost-only behavior even with credentials present. Zero on-call recipients falls back to email + a Mattermost `@channel` warning so an alert is never silently dropped. See [Integrations → Twilio](/docs/integrations/twilio).
+
+## OpenRouter — `https://openrouter.ai/api/v1/chat/completions`
+
+`modules/AiRemedy/src/Services/OpenRouterClient.php` · Bearer `OPENROUTER_API_KEY`. AiRemedy triage: server telemetry (load, top processes, recent log lines) goes out after redaction of credential-looking strings, wrapped in a random per-request delimiter so text from the server can't pose as instructions. See [Features → AiRemedy](/docs/features/ai-remedy).
+
+## Slack — webhook `CLOCKWORK_SLACK_WEBHOOK_URL`
+
+`modules/Slack/src/SlackNotifier.php` · `POST` JSON to an incoming-webhook URL, or a Slack workflow/trigger webhook URL. Site-supplied text has mentions, links and code fences neutralised before it's posted. One failing chat channel doesn't stop the others.
 
 ## Mattermost — webhook `CLOCKWORK_MATTERMOST_WEBHOOK_URL`
 
@@ -230,10 +315,10 @@ Plain GET, no auth. Refreshed daily at 03:00 into `allowed_bots`.
 
 Driven by `clockwork:check-domain-expirations` daily at 06:05 UTC. Rate-limited to 10 requests per 10 seconds, with automated 2-hour backoff upon HTTP 429/503 responses from specific TLD endpoints. See [Features → Domain expiration tracking](/docs/features/domain-expiration).
 
-## LM Studio — `http://localhost:1234/v1` (loopback only)
+## LM Studio — not called
 
-OpenAI-compatible local LLM. No data leaves the box. Used by the experimental nginx-log threat analyzer.
+`config/clockwork.php` still has an `lm_studio` block, but no code makes requests to it: the nginx-log threat analyzer it was meant for was never built.
 
 ## Out-of-process: SSH
 
-Not HTTP, but worth listing here because it is by far the highest-volume external dependency. Every server we manage is reached via `phpseclib3` against the user in `CLOCKWORK_DEFAULT_SSH_USER` (default `clockwork-deploy`). See `integrations/ssh-and-fail2ban` for the auth precedence and the commands we run.
+Not HTTP, but worth listing here because it is by far the highest-volume external dependency. Every server we manage is reached via `phpseclib3` (`app/Services/Ssh/SshClient.php`) as each server's own `ssh_user` (pre-filled from `CLOCKWORK_DEFAULT_SSH_USER`, empty by default). Host keys are pinned on first connection and a changed key is refused until `clockwork:ssh-accept-host-key`. The sudo password goes to `sudo -S` on stdin, never on the remote command line; site MySQL credentials (`SiteMySqlClient`), the Companion secret and Control's own DB password stay off command lines too, and wp-config.php is read and written only as the site user. fail2ban commands go through `Fail2banClient`. See [Integrations → SSH and fail2ban](/docs/integrations/ssh-and-fail2ban).
