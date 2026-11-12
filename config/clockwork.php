@@ -18,6 +18,11 @@ return [
     // and prevents export-anonymized-snapshot from running on already-mocked data.
     'demo_mode' => (bool) env('CLOCKWORK_DEMO_MODE', false),
 
+    // Passwordless /dev-login for local development. Off unless explicitly
+    // enabled: APP_ENV=local alone must never open it, because a real
+    // install can run with APP_ENV=local behind a tunnel.
+    'dev_login_enabled' => (bool) env('CLOCKWORK_DEV_LOGIN_ENABLED', false),
+
     'arcjet' => [
         'bots_url' => env(
             'CLOCKWORK_ARCJET_BOTS_URL',
