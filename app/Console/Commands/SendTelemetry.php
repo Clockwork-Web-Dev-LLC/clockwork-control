@@ -12,7 +12,7 @@ class SendTelemetry extends Command
 {
     protected $signature = 'clockwork:send-telemetry';
 
-    protected $description = 'Send the anonymous usage report (site count and enabled modules — nothing else) to the project maintainer. On by default; disable anytime via settings or CLOCKWORK_TELEMETRY_ENABLED=false.';
+    protected $description = 'Send the anonymous usage report (a random install ID, site and server counts as ranges, and enabled module IDs with a count range each — nothing else) to the project maintainer. On by default; disable anytime via settings or CLOCKWORK_TELEMETRY_ENABLED=false.';
 
     public function handle(TelemetryPayloadBuilder $builder): int
     {

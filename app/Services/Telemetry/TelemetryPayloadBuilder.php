@@ -10,13 +10,21 @@ use Illuminate\Support\Str;
 use Modules\Core\InstalledModule;
 
 /**
- * Builds the anonymous telemetry payload — deliberately narrow scope:
- * exact site & server counts, active modules, and per-module breakdowns.
+ * Builds the anonymous telemetry payload. What it sends is exactly what the
+ * disclosure (config/clockwork.php `telemetry`, the install review page,
+ * Settings → Maintenance, clockwork:send-telemetry) promises:
+ *
+ *   - a random install ID, so repeat reports from one install count once;
+ *   - the number of sites and of servers, as ranges (BUCKETS);
+ *   - the enabled module IDs, each with its site / server count as a range.
+ *
+ * Nothing exact leaves the install. The exact per-module numbers are only
+ * for the local Settings page (moduleBreakdown()).
  */
 class TelemetryPayloadBuilder
 {
     /**
-     * Bucket boundaries applied to numeric values in the payload for backwards compatibility.
+     * The ranges every count in the payload is reported as.
      *
      * @var array<int, string>
      */
@@ -33,16 +41,15 @@ class TelemetryPayloadBuilder
         $serverCount = Server::query()->count();
 
         return [
-            'schema_version' => 1,
+            // 2: exact counts removed; per-module counts sent as ranges.
+            'schema_version' => 2,
             'install_id' => $this->installId(),
             'sent_at' => Carbon::now()->startOfHour()->toIso8601String(),
-            'sites_count' => $siteCount,
-            'servers_count' => $serverCount,
             'sites_count_bucket' => $this->bucket($siteCount),
             'servers_count_bucket' => $this->bucket($serverCount),
             'modules_enabled' => $this->enabledModuleIds(),
-            'module_site_counts' => $this->moduleSiteCounts(),
-            'module_server_counts' => $this->moduleServerCounts(),
+            'module_site_count_buckets' => array_map(fn (int $n): string => $this->bucket($n), $this->moduleSiteCounts()),
+            'module_server_count_buckets' => array_map(fn (int $n): string => $this->bucket($n), $this->moduleServerCounts()),
         ];
     }
 

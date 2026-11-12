@@ -574,8 +574,11 @@ return [
     ],
 
     // Anonymous usage telemetry — enabled by default, easily disabled anytime.
-    // Sends only a bucketed site count and list of enabled module IDs.
-    // Never domains, IPs, emails, database contents, or any identifying data.
+    // Sends only a random install ID (generated once, derived from nothing on
+    // this install), the site and server counts as ranges (e.g. "6-25"), and
+    // the enabled module IDs with a site/server count range for each — see
+    // TelemetryPayloadBuilder. Never exact counts, domains, IPs, emails,
+    // database contents, or any other identifying data.
     // See resources/docs/reference/env-vars.md for the full disclosure.
     'telemetry' => [
         'enabled' => (bool) env('CLOCKWORK_TELEMETRY_ENABLED', true),

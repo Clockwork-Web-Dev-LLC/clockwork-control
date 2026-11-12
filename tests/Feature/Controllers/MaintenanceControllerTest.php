@@ -99,11 +99,11 @@ namespace {
             $response->assertOk()
                 ->assertSee('Telemetry is currently off')
                 ->assertSee('Re-enable Telemetry')
-                ->assertSee('sites_count')
-                ->assertSee('servers_count')
+                ->assertSee('sites_count_bucket')
+                ->assertSee('servers_count_bucket')
                 ->assertSee('modules_enabled')
-                ->assertSee('module_site_counts')
-                ->assertSee('module_server_counts')
+                ->assertSee('module_site_count_buckets')
+                ->assertSee('module_server_count_buckets')
                 ->assertDontSee('hosting_provider_mix');
         });
 
