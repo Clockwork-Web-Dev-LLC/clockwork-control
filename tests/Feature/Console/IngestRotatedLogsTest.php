@@ -1,5 +1,6 @@
 <?php
 
+use App\Console\Commands\IngestRotatedLogs;
 use App\Models\Server;
 use App\Models\Site;
 use App\Models\ThreatLog;
@@ -43,14 +44,13 @@ describe('IngestRotatedLogs', function () {
         $site = irlMonitoredSite(['domain' => 'rotated.example.com']);
 
         $this->mock(SshClient::class, function ($mock) {
-            $mock->shouldReceive('exec')
+            // One privileged script per site and date: it looks for the rotated
+            // file in both SpinupWP layouts (gzipped or not) and greps it.
+            $mock->shouldReceive('execPrivileged')
                 ->once()
-                ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'test -f') && str_contains($cmd, '-20260718.gz'))
-                ->andReturn('exists');
-
-            $mock->shouldReceive('exec')
-                ->once()
-                ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'zcat') && str_contains($cmd, 'grep'))
+                ->withArgs(fn ($server, $cmd) => str_contains($cmd, "'/var/log/spinupwp/rotated.example.com/access.log-20260718.gz'")
+                    && str_contains($cmd, "'/sites/rotated.example.com/logs/access.log-20260718.gz'")
+                    && str_contains($cmd, "'17/Jul/2026'"))
                 ->andReturn("raw log bytes for 17/Jul/2026\n");
         });
 
@@ -86,10 +86,9 @@ describe('IngestRotatedLogs', function () {
         irlMonitoredSite();
 
         $this->mock(SshClient::class, function ($mock) {
-            $mock->shouldReceive('exec')
+            $mock->shouldReceive('execPrivileged')
                 ->once()
-                ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'test -f'))
-                ->andReturn('missing');
+                ->andReturn(IngestRotatedLogs::NO_FILE_MARKER."\n");
         });
 
         $this->mock(NginxLogParser::class, function ($mock) {
@@ -107,7 +106,7 @@ describe('IngestRotatedLogs', function () {
         irlMonitoredSite();
 
         $this->mock(SshClient::class, function ($mock) {
-            $mock->shouldReceive('exec')
+            $mock->shouldReceive('execPrivileged')
                 ->once()
                 ->andThrow(new RuntimeException('Cannot reach server'));
         });
@@ -122,9 +121,9 @@ describe('IngestRotatedLogs', function () {
         irlMonitoredSite(); // decoy
 
         $this->mock(SshClient::class, function ($mock) {
-            $mock->shouldReceive('exec')
+            $mock->shouldReceive('execPrivileged')
                 ->once()
-                ->andReturn('missing');
+                ->andReturn(IngestRotatedLogs::NO_FILE_MARKER."\n");
         });
 
         $this->artisan('clockwork:ingest-rotated-logs', [
@@ -137,9 +136,9 @@ describe('IngestRotatedLogs', function () {
         irlMonitoredSite();
 
         $this->mock(SshClient::class, function ($mock) {
-            $mock->shouldReceive('exec')
-                ->twice() // one `test -f` per date, both report missing
-                ->andReturn('missing');
+            $mock->shouldReceive('execPrivileged')
+                ->twice() // one lookup per date, both find nothing
+                ->andReturn(IngestRotatedLogs::NO_FILE_MARKER."\n");
         });
 
         $this->artisan('clockwork:ingest-rotated-logs', ['--dates' => '2026-07-17,2026-07-18'])

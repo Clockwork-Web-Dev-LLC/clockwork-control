@@ -17,6 +17,14 @@ class NginxLogTailer
      */
     private const MAX_BYTES_PER_PASS = 2 * 1024 * 1024; // 2 MB
 
+    /**
+     * Where SpinupWP has written per-site nginx logs since it regenerated
+     * site configs on 2026-11-12: /var/log/spinupwp/{domain}/access.log,
+     * owned by www-data with the site user as group, mode 0640. Before that
+     * they lived in /sites/{domain}/logs/, readable by the SSH user.
+     */
+    public const SPINUPWP_LOG_DIR = '/var/log/spinupwp';
+
     public function __construct(
         private readonly SshClient $ssh,
         private readonly NginxLogParser $parser,
@@ -30,28 +38,44 @@ class NginxLogTailer
      */
     public function tail(Site $site): array
     {
-        $path = $this->logPath($site);
+        $candidates = $this->candidatePaths($site);
 
-        $statOut = trim($this->ssh->exec(
-            $site->server,
-            sprintf('stat -c "%%i %%s" %s 2>/dev/null', escapeshellarg($path))
-        ));
+        $statOut = $this->ssh->execPrivileged($site->server, self::statScript($candidates));
 
-        if (! preg_match('/^(\d+)\s+(\d+)/', $statOut, $m)) {
-            throw new RuntimeException("Cannot stat log at {$path} on {$site->server->name}.");
+        if (! preg_match('/^LOG (\d+) (\d+) (\S+)\s*$/m', $statOut, $m) || ! in_array($m[3], $candidates, true)) {
+            throw new RuntimeException('Cannot stat log at '.implode(' or ', $candidates)." on {$site->server->name}.");
         }
 
         $inode = (int) $m[1];
         $size = (int) $m[2];
+        $path = $m[3];
 
         $cursor = NginxLogCursor::firstOrNew([
             'site_id' => $site->id,
             'log_path' => $path,
         ]);
 
+        // A log that moved to another path keeps its inode. Carry the old
+        // cursor's offset over so lines already ingested from the old path are
+        // not read and inserted a second time.
+        $knownInode = $cursor->exists ? $cursor->inode : null;
+        $knownOffset = $cursor->exists ? $cursor->offset : 0;
+        if (! $cursor->exists) {
+            $moved = NginxLogCursor::query()
+                ->where('site_id', $site->id)
+                ->where('inode', $inode)
+                ->where('log_path', '!=', $path)
+                ->orderByDesc('last_read_at')
+                ->first();
+            if ($moved !== null) {
+                $knownInode = $moved->inode;
+                $knownOffset = $moved->offset;
+            }
+        }
+
         $startOffset = 0;
-        if ($cursor->exists && $cursor->inode === $inode && $cursor->offset <= $size) {
-            $startOffset = $cursor->offset;
+        if ($knownInode === $inode && $knownOffset <= $size) {
+            $startOffset = $knownOffset;
         }
 
         $bytesAvailable = $size - $startOffset;
@@ -66,13 +90,10 @@ class NginxLogTailer
             return ['bytes' => 0, 'parsed' => 0, 'inserted' => 0, 'log_path' => $path];
         }
 
-        // tail -c +N is 1-indexed: +1 = whole file, +K+1 = bytes after byte K.
-        $cmd = sprintf('tail -c +%d %s', $startOffset + 1, escapeshellarg($path));
-        if ($bytesAvailable > self::MAX_BYTES_PER_PASS) {
-            $cmd .= sprintf(' | head -c %d', self::MAX_BYTES_PER_PASS);
-        }
-
-        $output = $this->ssh->exec($site->server, $cmd);
+        $output = $this->ssh->execPrivileged(
+            $site->server,
+            self::readScript($path, $startOffset, min($bytesAvailable, self::MAX_BYTES_PER_PASS)),
+        );
 
         // Trim to the last complete line — the tail may have caught an in-flight write.
         $lastNewline = strrpos($output, "\n");
@@ -117,8 +138,78 @@ class NginxLogTailer
         ];
     }
 
+    /**
+     * The access log, in the order to look for it: a path set on the site,
+     * otherwise SpinupWP's current layout, then its old one.
+     *
+     * @return list<string>
+     */
+    public function candidatePaths(Site $site): array
+    {
+        if ($site->nginx_access_log_path) {
+            return [$site->nginx_access_log_path];
+        }
+
+        return [
+            self::SPINUPWP_LOG_DIR.'/'.$site->domain.'/access.log',
+            '/sites/'.$site->domain.'/logs/access.log',
+        ];
+    }
+
     public function logPath(Site $site): string
     {
-        return $site->nginx_access_log_path ?: '/sites/'.$site->domain.'/logs/access.log';
+        return $this->candidatePaths($site)[0];
+    }
+
+    /**
+     * Shell prelude: run a command directly when the file is readable,
+     * otherwise through sudo. The current SpinupWP logs are 0640
+     * www-data:{site user}, which the SSH user can stat but not read. The
+     * password arrives on stdin via SshClient::execPrivileged(); sudo's
+     * stderr is discarded so its prompt newline never reaches the output.
+     */
+    public static function readerPrelude(): string
+    {
+        return <<<'SH'
+if sudo -n true 2>/dev/null; then
+    as_root() { sudo -n "$@"; }
+else
+    as_root() { printf '%s\n' "$CW_SUDO_PW" | sudo -S -p '' "$@" 2>/dev/null; }
+fi
+read_as() { if [ -r "$1" ]; then shift; "$@"; else shift; as_root "$@"; fi; }
+SH;
+    }
+
+    /**
+     * Prints `LOG <inode> <size> <path>` for the first candidate that exists,
+     * or `NOLOG`.
+     *
+     * @param  list<string>  $candidates
+     */
+    public static function statScript(array $candidates): string
+    {
+        $list = implode(' ', array_map('escapeshellarg', $candidates));
+
+        $loop = <<<'SH'
+    [ -e "$p" ] || continue
+    s=$(read_as "$p" stat -c '%i %s' "$p" 2>/dev/null)
+    if [ -n "$s" ]; then echo "LOG $s $p"; exit 0; fi
+done
+echo NOLOG
+SH;
+
+        return self::readerPrelude()."\nfor p in {$list}; do\n".$loop;
+    }
+
+    /** Prints up to $length bytes of $path starting after byte $offset. */
+    public static function readScript(string $path, int $offset, int $length): string
+    {
+        // tail -c +N is 1-indexed: +1 = whole file, +K+1 = bytes after byte K.
+        return self::readerPrelude()."\n".sprintf(
+            'read_as %1$s tail -c +%2$d %1$s | head -c %3$d',
+            escapeshellarg($path),
+            $offset + 1,
+            $length,
+        );
     }
 }

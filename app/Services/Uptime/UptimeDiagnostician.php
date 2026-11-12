@@ -155,11 +155,20 @@ class UptimeDiagnostician
         nproc 2>/dev/null || echo 1
 
         echo "===SITE_ERR==="
-        # SpinupWP convention: /sites/{site-slug}/logs/error.log. The log is
-        # owned by the site_user; clockwork-deploy can read it (it's group-readable
-        # in the default layout). If permissions are tighter, we just get
-        # nothing.
-        tail -10 "/sites/${CW_SITE_SLUG}/logs/error.log" 2>/dev/null
+        # SpinupWP writes nginx logs to /var/log/spinupwp/{site}/ (0640,
+        # www-data:{site user}) since 2026-11-12, and to /sites/{site}/logs/
+        # before that. Read the first one that exists: directly if the SSH
+        # user can, otherwise through passwordless sudo. No password is
+        # available to this script, so otherwise we just get nothing.
+        for CW_ERR_LOG in "/var/log/spinupwp/${CW_SITE_SLUG}/error.log" "/sites/${CW_SITE_SLUG}/logs/error.log"; do
+            [ -e "$CW_ERR_LOG" ] || continue
+            if [ -r "$CW_ERR_LOG" ]; then
+                tail -10 "$CW_ERR_LOG" 2>/dev/null
+            else
+                sudo -n tail -10 "$CW_ERR_LOG" 2>/dev/null
+            fi
+            break
+        done
 
         echo "===END==="
         BASH;
