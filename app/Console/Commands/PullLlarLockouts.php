@@ -333,6 +333,7 @@ class PullLlarLockouts extends Command
             ->whereIn('status', [
                 ReviewQueueEntry::STATUS_PENDING,
                 ReviewQueueEntry::STATUS_QUEUED_FOR_BAN,
+                ReviewQueueEntry::STATUS_PROCESSING,
             ])
             ->first();
 

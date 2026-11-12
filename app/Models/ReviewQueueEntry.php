@@ -40,6 +40,11 @@ class ReviewQueueEntry extends Model
     // to grab.
     public const STATUS_QUEUED_FOR_BAN = 'queued_for_ban';
 
+    // Claimed by one clockwork:process-pending-bans run that is issuing the
+    // ban right now. Overlapping runs skip it; a claim older than
+    // ProcessPendingBans::STALE_CLAIM_MINUTES (a crashed run) is re-claimed.
+    public const STATUS_PROCESSING = 'processing';
+
     public const STATUS_APPROVED = 'approved';
 
     public const STATUS_DISMISSED = 'dismissed';
