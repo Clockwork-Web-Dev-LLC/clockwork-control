@@ -2055,7 +2055,7 @@ class SitesController extends Controller
             details: ['result' => $result['result'], 'message' => $result['message'] ?? null],
             ok: $ok,
             error: $ok ? null : ($result['message'] ?? null),
-            actor: Auth::user()?->email ?? 'manual',
+            actor: (string) (Auth::user()->email ?? 'manual'),
         );
 
         return response()->json([
