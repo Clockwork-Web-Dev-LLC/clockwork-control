@@ -88,7 +88,14 @@ class ServerCredentialsController extends Controller
         if (! empty($validated['clear_password'])) {
             $server->ssh_password = null;
             $server->ssh_password_updated_at = null;
-        } elseif (! empty($validated['ssh_password'])) {
+        } elseif (
+            isset($validated['ssh_password'])
+            && $validated['ssh_password'] !== ''
+            && $validated['ssh_password'] !== $server->ssh_password
+        ) {
+            // Blank keeps the stored password. Only a genuinely new value
+            // restarts the password-age clock, so the rotation warning
+            // still fires for a server whose other settings get edited.
             $server->ssh_password = $validated['ssh_password'];
             $server->ssh_password_updated_at = now();
             $credentialsChanged = true;

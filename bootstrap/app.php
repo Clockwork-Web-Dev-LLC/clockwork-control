@@ -4,6 +4,7 @@ use App\Http\Middleware\EnforceInstallerGate;
 use App\Http\Middleware\EnsureUserIsActive;
 use App\Http\Middleware\EnsureUserIsAdmin;
 use App\Http\Middleware\EnsureUserIsAdminForInput;
+use App\Http\Middleware\ScrubSecretsFromOldInput;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -39,6 +40,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->web(append: [
             EnforceInstallerGate::class,
             EnsureUserIsActive::class,
+            ScrubSecretsFromOldInput::class,
         ]);
 
         $middleware->alias([
@@ -48,6 +50,33 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        // Never flash secrets back to the session as old input when a form
+        // fails validation. Laravel's default only covers password,
+        // password_confirmation and current_password. Exact names only —
+        // run-time names (cred_*, value_*_*, passwords[…]) and controllers
+        // that call withInput() themselves are handled by
+        // ScrubSecretsFromOldInput.
+        $exceptions->dontFlash([
+            'current_password',
+            'password',
+            'password_confirmation',
+            'ssh_password',
+            'passwords',
+            'feed',
+            'entries',
+            'credentials',
+            'companion_secret',
+            'connection_key',
+            'client_secret',
+            'openrouter_api_key',
+            'secret',
+            'token',
+            'api_key',
+            'api_token',
+            'access_token',
+            'webhook_url',
+        ]);
+
         $exceptions->render(function (Throwable $e, Request $request) {
             if ($request->is('install') || $request->is('install/*')) {
                 if ($e instanceof ValidationException) {
