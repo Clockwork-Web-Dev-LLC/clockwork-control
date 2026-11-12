@@ -148,6 +148,16 @@ return [
         'email' => env('CLOCKWORK_ALERTS_EMAIL'),
     ],
 
+    // Hosting imports (SpinupWP, Pressable) detach sites the provider no
+    // longer lists. That sweep is refused when the listing is empty, or when
+    // it would detach more than sweep_max_fraction of the tracked rows (and
+    // more than sweep_min_rows) — a truncated API response must not detach
+    // the fleet. Raise the fraction for one run to accept a real mass removal.
+    'imports' => [
+        'sweep_max_fraction' => (float) env('CLOCKWORK_IMPORT_SWEEP_MAX_FRACTION', 0.25),
+        'sweep_min_rows' => (int) env('CLOCKWORK_IMPORT_SWEEP_MIN_ROWS', 3),
+    ],
+
     // Twilio SMS for site-down / site-up alerts on care-plan sites.
     // Recipients are configured at /settings/notifications (database-
     // backed via the notification_recipients table); this block holds

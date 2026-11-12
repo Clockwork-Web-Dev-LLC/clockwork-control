@@ -219,7 +219,9 @@ describe('clockwork:import-spinupwp', function () {
                 ]),
                 200
             ),
-            'api.spinupwp.app/v1/sites*' => Http::response(SpinupWpFixtures::listResponse([]), 200),
+            'api.spinupwp.app/v1/sites*' => Http::response(SpinupWpFixtures::listResponse([
+                SpinupWpFixtures::site(['id' => 70003, 'server_id' => 999, 'domain' => 'still-there.example.com']),
+            ]), 200),
         ]);
 
         $this->artisan('clockwork:import-spinupwp')
@@ -580,5 +582,65 @@ describe('clockwork:import-spinupwp', function () {
         $site = Site::withoutGlobalScopes()->first();
         expect($site->id)->toBe($existing->id)
             ->and($site->spinupwp_id)->toBe('67890');
+    });
+
+    it('refuses to detach sites and servers when SpinupWP lists none', function () {
+        spinupwpConfig();
+
+        $server = Server::factory()->create(['spinupwp_id' => '80001']);
+        $site = Site::factory()->spinupwp()->create(['server_id' => $server->id, 'spinupwp_id' => '80002', 'domain' => 'kept.example.com']);
+
+        Http::fake([
+            'api.spinupwp.app/v1/servers*' => Http::response(SpinupWpFixtures::listResponse([]), 200),
+            'api.spinupwp.app/v1/sites*' => Http::response(SpinupWpFixtures::listResponse([]), 200),
+        ]);
+
+        $this->artisan('clockwork:import-spinupwp')
+            ->assertSuccessful()
+            ->expectsOutputToContain('treated as a broken response');
+
+        expect($server->fresh()->spinupwp_id)->toBe('80001')
+            ->and($site->fresh()->spinupwp_id)->toBe('80002');
+    });
+
+    it('refuses to detach most of the fleet when the listing looks truncated', function () {
+        spinupwpConfig();
+
+        $server = Server::factory()->create(['spinupwp_id' => '999', 'hostname' => '203.0.113.99']);
+        foreach (range(1, 8) as $i) {
+            Site::factory()->spinupwp()->create(['server_id' => $server->id, 'spinupwp_id' => (string) (90000 + $i), 'domain' => "site{$i}.example.com"]);
+        }
+
+        // Only the first two sites come back (pagination stopped early).
+        Http::fake([
+            'api.spinupwp.app/v1/servers*' => Http::response(SpinupWpFixtures::listResponse([
+                SpinupWpFixtures::server(['id' => 999, 'ip_address' => '203.0.113.99', 'provider_name' => 'DigitalOcean']),
+            ]), 200),
+            'api.spinupwp.app/v1/sites*' => Http::response(SpinupWpFixtures::listResponse([
+                SpinupWpFixtures::site(['id' => 90001, 'server_id' => 999, 'domain' => 'site1.example.com']),
+                SpinupWpFixtures::site(['id' => 90002, 'server_id' => 999, 'domain' => 'site2.example.com']),
+            ]), 200),
+        ]);
+
+        $this->artisan('clockwork:import-spinupwp')
+            ->assertSuccessful()
+            ->expectsOutputToContain('Not detaching 6 of 8 SpinupWP sites');
+
+        expect(Site::whereNull('spinupwp_id')->count())->toBe(0);
+    });
+
+    it('fails rather than sweeping when a page comes back without a data array', function () {
+        spinupwpConfig();
+
+        $server = Server::factory()->create(['spinupwp_id' => '80001']);
+
+        Http::fake([
+            'api.spinupwp.app/v1/servers*' => Http::response(['pagination' => ['next' => null]], 200),
+            'api.spinupwp.app/v1/sites*' => Http::response(SpinupWpFixtures::listResponse([]), 200),
+        ]);
+
+        expect(fn () => $this->artisan('clockwork:import-spinupwp')->run())->toThrow(\RuntimeException::class, 'no data array');
+
+        expect($server->fresh()->spinupwp_id)->toBe('80001');
     });
 });

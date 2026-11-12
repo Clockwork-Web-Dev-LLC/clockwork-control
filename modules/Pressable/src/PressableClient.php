@@ -367,7 +367,13 @@ class PressableClient
             ]);
 
             $body = $response->json();
-            $all = array_merge($all, $body['data'] ?? []);
+            // A page without a data array is a broken response, not an empty
+            // page: returning what we have so far would make the import treat
+            // every unlisted site as deleted.
+            if (! is_array($body) || ! is_array($body['data'] ?? null)) {
+                throw new RuntimeException("{$path} page {$page} returned no data array.");
+            }
+            $all = array_merge($all, $body['data']);
 
             // Compare currentPage/lastPage rather than trusting nextPage to
             // be null on the final page — the docs don't guarantee that.

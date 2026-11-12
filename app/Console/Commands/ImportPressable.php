@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\GuardsImportSweeps;
 use App\Models\Site;
 use App\Models\SiteIngestExclusion;
 use App\Support\SiteIngestExclusionSet;
@@ -15,6 +16,8 @@ use Modules\Pressable\PressableClient;
 #[Description('Import (or refresh) sites from the Pressable API. No server rows — Pressable has no server concept. Idempotent.')]
 class ImportPressable extends Command
 {
+    use GuardsImportSweeps;
+
     public function handle(PressableClient $pressable): int
     {
         if (! $pressable->isConfigured()) {
@@ -49,12 +52,13 @@ class ImportPressable extends Command
                 // the API's response has been deleted/moved off Pressable. Null
                 // its tracking id rather than silently leaving stale data — mirrors
                 // clockwork:import-spinupwp's spinupwp_id-nulling sweep.
-                $liveIds = collect($psSites)->pluck('id')->map(fn ($id) => (string) $id)->all();
-                $stats['pressable_id_nulled'] = Site::query()
-                    ->withoutGlobalScopes()
-                    ->whereNotNull('pressable_site_id')
-                    ->whereNotIn('pressable_site_id', $liveIds)
-                    ->update(['pressable_site_id' => null, 'updated_at' => now()]);
+                $liveIds = collect($psSites)->pluck('id')->filter(fn ($id) => $id !== null && $id !== '')->map(fn ($id) => (string) $id)->values()->all();
+                $stats['pressable_id_nulled'] = $this->guardedSweep(
+                    Site::query()->withoutGlobalScopes()->whereNotNull('pressable_site_id'),
+                    'pressable_site_id',
+                    $liveIds,
+                    'Pressable sites',
+                );
 
                 if ($dryRun) {
                     throw new \RuntimeException('DRY_RUN_ROLLBACK');

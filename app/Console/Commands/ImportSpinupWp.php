@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\GuardsImportSweeps;
 use App\Models\Server;
 use App\Models\ServerUpdateSnapshot;
 use App\Models\Site;
@@ -20,6 +21,8 @@ use Modules\Vultr\VultrClient;
 #[Description('Import (or refresh) servers and sites from the SpinupWP API. Cross-references DigitalOcean, Hetzner, and Vultr servers by IP when the respective tokens are configured. Idempotent.')]
 class ImportSpinupWp extends Command
 {
+    use GuardsImportSweeps;
+
     public function handle(SpinupWpClient $spinupwp, DigitalOceanClient $digitalocean, HetznerClient $hetzner, VultrClient $vultr): int
     {
         if (! $spinupwp->isConfigured()) {
@@ -69,18 +72,21 @@ class ImportSpinupWp extends Command
                 // has been deleted on the SpinupWP side. Null its tracking id so
                 // `clockwork:find-orphan-sites` (cron 03:35) classifies it on the
                 // next tick. Without this sweep the deletion is invisible to the app.
-                $liveSiteIds = collect($spSites)->pluck('id')->map(fn ($id) => (string) $id)->all();
-                $siteStats['spinupwp_id_nulled'] = Site::query()
-                    ->withoutGlobalScopes()
-                    ->whereNotNull('spinupwp_id')
-                    ->whereNotIn('spinupwp_id', $liveSiteIds)
-                    ->update(['spinupwp_id' => null, 'updated_at' => now()]);
+                $liveSiteIds = collect($spSites)->pluck('id')->filter(fn ($id) => $id !== null && $id !== '')->map(fn ($id) => (string) $id)->values()->all();
+                $siteStats['spinupwp_id_nulled'] = $this->guardedSweep(
+                    Site::query()->withoutGlobalScopes()->whereNotNull('spinupwp_id'),
+                    'spinupwp_id',
+                    $liveSiteIds,
+                    'SpinupWP sites',
+                );
 
-                $liveServerIds = collect($spServers)->pluck('id')->map(fn ($id) => (string) $id)->all();
-                $serverStats['spinupwp_id_nulled'] = Server::query()
-                    ->whereNotNull('spinupwp_id')
-                    ->whereNotIn('spinupwp_id', $liveServerIds)
-                    ->update(['spinupwp_id' => null, 'updated_at' => now()]);
+                $liveServerIds = collect($spServers)->pluck('id')->filter(fn ($id) => $id !== null && $id !== '')->map(fn ($id) => (string) $id)->values()->all();
+                $serverStats['spinupwp_id_nulled'] = $this->guardedSweep(
+                    Server::query()->whereNotNull('spinupwp_id'),
+                    'spinupwp_id',
+                    $liveServerIds,
+                    'SpinupWP servers',
+                );
 
                 if ($dryRun) {
                     throw new \RuntimeException('DRY_RUN_ROLLBACK');
