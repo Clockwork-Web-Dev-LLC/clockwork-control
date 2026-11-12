@@ -433,8 +433,15 @@ class ClientReportsController extends Controller
         $failed = [];
 
         foreach ($ids->take(self::SEND_BATCH) as $id) {
-            $report = ClientReport::query()->with(['site', 'schedule'])->find($id);
+            // The site is loaded archived or not: an archived site is a reason to skip, not a missing label.
+            $report = ClientReport::query()->with(['site' => fn ($q) => $q->withoutGlobalScopes(), 'schedule'])->find($id);
             $label = $report?->site->domain ?? "#{$id}";
+            $siteReason = $report !== null ? self::bulkSendSiteReason($report, $readyOnly) : null;
+            if ($siteReason !== null) {
+                $skipped[] = "{$label} ({$siteReason})";
+
+                continue;
+            }
             if ($report === null || self::bulkSendBlocked($report, $readyOnly)) {
                 $skipped[] = $label;
 
@@ -465,7 +472,7 @@ class ClientReportsController extends Controller
 
         $message = "Sent {$sent} ".Str::plural('report', $sent).'.';
         if ($skipped !== []) {
-            $message .= ' Skipped '.count($skipped).' that can\'t be sent as they are (outdated, replaced, already sent, no recipient, or no longer ready): '.implode(', ', array_slice($skipped, 0, 10)).(count($skipped) > 10 ? ' …' : '').'.';
+            $message .= ' Skipped '.count($skipped).' that can\'t be sent as they are (site archived, inactive or off its care plan, outdated, replaced, already sent, no recipient, or no longer ready): '.implode(', ', array_slice($skipped, 0, 10)).(count($skipped) > 10 ? ' …' : '').'.';
         }
         if ($remaining > 0) {
             $message .= " {$remaining} more are left: press the button again to send them.";
@@ -474,6 +481,29 @@ class ClientReportsController extends Controller
         return $failed === []
             ? $back->with('status', $message)
             : $back->with('status_error', $message.' Failed: '.implode('; ', $failed).'. Sending again only retries who is still owed it (see the log).');
+    }
+
+    /**
+     * Why a bulk send leaves this report alone because of its site, or null.
+     * The site can change between the run on the 1st and someone pressing
+     * "send all": archived, made inactive, or taken off its care plan. A
+     * scheduled run would no longer compile a report for it, so a bulk send
+     * mustn't email the one already compiled. A report held because the
+     * plan ended after its period (meta.care_plan_ended_at) may still go
+     * when it is ticked: the operator was shown that reason.
+     */
+    protected static function bulkSendSiteReason(ClientReport $report, bool $readyOnly): ?string
+    {
+        $site = $report->site;
+        $carePlanEndedAccepted = ! $readyOnly && ! empty($report->sections_data['meta']['care_plan_ended_at'] ?? null);
+
+        return match (true) {
+            $site === null => 'site removed',
+            $site->archived_at !== null => 'site archived',
+            (bool) $site->is_inactive => 'site inactive',
+            ! ScheduledReportRunner::siteIsEligible($site) && ! $carePlanEndedAccepted => 'no care plan',
+            default => null,
+        };
     }
 
     /** Why a bulk send leaves this report alone: true when it can't or shouldn't go. */
