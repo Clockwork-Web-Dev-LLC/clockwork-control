@@ -9,6 +9,7 @@ use App\Services\Security\CoreChecksumAllowlist;
 use App\Services\Security\SecurityScanRecorder;
 use App\Services\Security\SucuriSiteCheckClient;
 use App\Services\Security\WpCoreChecksumVerifier;
+use App\Services\Sites\SiteUserName;
 use App\Services\Ssh\SshClient;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -176,7 +177,7 @@ class SecurityScansController extends Controller
         );
 
         $siteUser = (string) $site->site_user;
-        if ($site->server?->ssh_user === 'root' && preg_match('/^[a-z_][a-z0-9_-]{0,31}$/i', $siteUser)) {
+        if ($site->server?->ssh_user === 'root' && SiteUserName::isValid($siteUser)) {
             $command = 'sudo -n -u '.escapeshellarg($siteUser).' bash -c '.escapeshellarg($innerScript);
         } else {
             $command = 'bash -c '.escapeshellarg($innerScript);

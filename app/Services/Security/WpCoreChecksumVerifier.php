@@ -4,6 +4,7 @@ namespace App\Services\Security;
 
 use App\Models\Site;
 use App\Models\SiteSecurityScan;
+use App\Services\Sites\SiteUserName;
 use App\Services\Ssh\SshClient;
 use Modules\Core\Contracts\HostingProvider;
 use Modules\Pressable\PressableCommandRunner;
@@ -212,7 +213,7 @@ class WpCoreChecksumVerifier
             // sudo -n (the file viewer's convention); otherwise read as the
             // SSH user, which can read world-readable core files.
             $script = 'cd '.escapeshellarg($wpPath).' || exit 1; '.self::probeScript($paths);
-            $command = $server->ssh_user === 'root' && preg_match('/^[a-z_][a-z0-9_-]{0,31}$/i', $siteUser) === 1
+            $command = $server->ssh_user === 'root' && SiteUserName::isValid($siteUser)
                 ? 'sudo -n -u '.escapeshellarg($siteUser).' bash -c '.escapeshellarg($script)
                 : 'bash -c '.escapeshellarg($script);
             try {
