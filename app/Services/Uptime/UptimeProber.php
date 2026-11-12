@@ -28,8 +28,9 @@ use Throwable;
  *     — still fails). Cert chain validity is `clockwork:check-ssl-certs`'s
  *     job; uptime is reachability only.
  *
- * Treats 2xx, 3xx, and auth-protected 4xx (401 with WWW-Authenticate, 403)
- * as success; 429 as "probe blocked" (neither success nor failure — see
+ * Treats 2xx, 3xx, and auth-protected 4xx (401 with WWW-Authenticate, a 403
+ * from a recognisable WAF) as success; 429 and a plain web-server 403 as
+ * "probe blocked" (neither success nor failure — see
  * UptimeProbeResult::blocked()); everything else as failure.
  */
 class UptimeProber
@@ -53,6 +54,72 @@ class UptimeProber
         'seedprod',
         'background: rgba(20, 86, 240, 0.15)',
     ];
+
+    /**
+     * Response headers (lower-case name => value pattern, '' = any value)
+     * that mark a 403 as coming from a WAF, CDN or bot shield.
+     */
+    private const WAF_HEADERS = [
+        'cf-ray' => '',
+        'cf-mitigated' => '',
+        'x-sucuri-id' => '',
+        'x-sucuri-block' => '',
+        'x-iinfo' => '',
+        'x-datadome' => '',
+        'x-amz-cf-id' => '',
+        'x-amzn-waf-action' => '',
+        'server' => '/cloudflare|sucuri|akamai|incapsula|imperva|awselb|cloudfront|ddos-guard|stackpath|bunnycdn|fastly/i',
+        'x-cdn' => '/incapsula|imperva/i',
+    ];
+
+    /** Block-page text of security plugins and server-side WAFs. */
+    private const WAF_BODY_SIGNATURES = [
+        'wordfence',
+        'mod_security',
+        'modsecurity',
+        'sucuri website firewall',
+        'access denied - sucuri',
+        'cloudflare',
+        'incapsula incident',
+        'request unsuccessful. incapsula',
+        'reference&#32;&#35;',
+        'solid security',
+        'ithemes security',
+        'all in one wp security',
+        'imunify360',
+        'bulletproof security',
+        'ninjafirewall',
+        'blocked by',
+    ];
+
+    /**
+     * @param  array<string, array<int, string>>  $headers
+     */
+    public static function looksLikeWafBlock(array $headers, string $bodySample): bool
+    {
+        foreach ($headers as $name => $values) {
+            $pattern = self::WAF_HEADERS[strtolower((string) $name)] ?? null;
+            if ($pattern === null) {
+                continue;
+            }
+            if ($pattern === '') {
+                return true;
+            }
+            foreach ((array) $values as $value) {
+                if (preg_match($pattern, (string) $value) === 1) {
+                    return true;
+                }
+            }
+        }
+
+        foreach (self::WAF_BODY_SIGNATURES as $signature) {
+            if (stripos($bodySample, $signature) !== false) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     public static function hasMaintenanceSignature(string $sample): bool
     {
@@ -126,13 +193,24 @@ class UptimeProber
         //   - 401: must carry WWW-Authenticate per RFC 7235 §3.1. Servers that
         //     emit 401 without it are malformed; treat those as down so we still
         //     flag a genuinely broken backend.
-        //   - 403: no required header. Trust it — the server chose to refuse,
-        //     which means it's alive.
+        //   - 403 from a WAF/CDN/security plugin (recognisable by its headers
+        //     or block page): the probe was refused, the site is alive.
+        //   - any other 403: the web server itself refused the request. That
+        //     is also what an emptied or unreadable docroot looks like
+        //     (nginx "directory index forbidden"), so it is not proof of
+        //     life. It isn't proof of an outage either — IP allowlists answer
+        //     the same way — so it gets the 429 treatment: "probe blocked",
+        //     neither up nor down, with an ops notice if it lasts.
         if ($status === 401 && $response->header('WWW-Authenticate') !== '') {
             return UptimeProbeResult::authProtected($status, $elapsed, 'HTTP 401 (auth required)', $body, $xRobotsTag);
         }
         if ($status === 403) {
-            return UptimeProbeResult::authProtected($status, $elapsed, 'HTTP 403 (forbidden — likely WAF or allowlist)', $body, $xRobotsTag);
+            if (self::looksLikeWafBlock($response->headers(), mb_substr($body, 0, self::MAINTENANCE_SAMPLE_CHARS))
+                || ! config('clockwork.uptime.plain_403_is_blocked', true)) {
+                return UptimeProbeResult::authProtected($status, $elapsed, 'HTTP 403 (forbidden — likely WAF or allowlist)', $body, $xRobotsTag);
+            }
+
+            return UptimeProbeResult::blocked($status, $elapsed, 'HTTP 403 (forbidden by the web server, no WAF signature — probe blocked, or the site\'s files are unreadable)', null, $body, $xRobotsTag);
         }
 
         // Rate-limited (RFC 6585 §4). A host rate limiter or a security

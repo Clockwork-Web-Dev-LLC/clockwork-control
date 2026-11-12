@@ -228,6 +228,11 @@ return [
         )))),
         // Minimum minutes between two "prober network problem" chat notices.
         'prober_notice_throttle_minutes' => (int) env('CLOCKWORK_UPTIME_PROBER_NOTICE_THROTTLE_MINUTES', 60),
+        // A 403 with no WAF/CDN/security-plugin signature is what an emptied
+        // or unreadable docroot returns, so it is reported as "probe blocked"
+        // (neither up nor down; ops notice after the probe-blocked hours)
+        // instead of up. false = the old behaviour: every 403 counts as up.
+        'plain_403_is_blocked' => (bool) env('CLOCKWORK_UPTIME_PLAIN_403_IS_BLOCKED', true),
     ],
 
     'spinupwp' => [
