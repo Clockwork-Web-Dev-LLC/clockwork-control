@@ -6,6 +6,7 @@ use App\Models\Site;
 use App\Models\ThreatLog;
 use App\Services\Logs\NginxLogTailer;
 use App\Services\Ssh\SshClient;
+use Symfony\Component\Process\Process;
 
 /*
 | SpinupWP moved per-site nginx logs from /sites/{domain}/logs/ to
@@ -144,4 +145,42 @@ it('ignores a LOG line for a path it did not ask about', function () {
     $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn("LOG 1 10 /etc/shadow\n");
 
     expect(fn () => app(NginxLogTailer::class)->tail($site))->toThrow(RuntimeException::class);
+});
+
+it('looks in the TurnkeyWP nginx log directory before the stale site-folder log for TurnkeyWP sites', function () {
+    $site = nltPathsSite();
+    $site->hosting_provider = Site::HOSTING_PROVIDER_TURNKEYWP;
+
+    expect(app(NginxLogTailer::class)->candidatePaths($site))->toBe([
+        '/var/log/nginx/sites/shop.example.com/access.log',
+        '/sites/shop.example.com/logs/access.log',
+    ]);
+});
+
+it('finds a log in a directory the SSH user cannot enter, through sudo', function () {
+    // Real script, local shell: the log's directory is 0700 so `[ -e ]` fails
+    // for the caller; the stub sudo opens it up, as root would see it.
+    $root = sys_get_temp_dir().'/nlt-'.bin2hex(random_bytes(4));
+    mkdir("{$root}/hidden", 0700, true);
+    mkdir("{$root}/bin", 0700);
+    file_put_contents("{$root}/hidden/access.log", "x\n");
+    chmod("{$root}/hidden", 0000);
+    file_put_contents("{$root}/bin/sudo", "#!/bin/sh\n[ \"\$1\" = \"-n\" ] && [ \"\$2\" = \"true\" ] && exit 1\nread -r _pw\nshift 3\nchmod 700 \"".$root."/hidden\"\nexec \"\$@\"\n");
+    file_put_contents("{$root}/bin/stat", "#!/bin/sh\n[ -e \"\$3\" ] || exit 1\nif [ \"\$(uname)\" = Darwin ]; then exec /usr/bin/stat -f '%i %z' \"\$3\"; else exec /usr/bin/stat -c '%i %s' \"\$3\"; fi\n");
+    chmod("{$root}/bin/sudo", 0700);
+    chmod("{$root}/bin/stat", 0700);
+
+    $process = new Process(
+        ['bash', '-c', "IFS= read -r CW_SUDO_PW || CW_SUDO_PW=\n".NginxLogTailer::statScript(["{$root}/missing/access.log", "{$root}/hidden/access.log"])],
+        null,
+        ['PATH' => "{$root}/bin:".getenv('PATH')],
+    );
+    $process->setInput("fixture-sudo-password\n");
+    $process->run();
+    $output = $process->getOutput();
+
+    @chmod("{$root}/hidden", 0700);
+    exec('rm -rf '.escapeshellarg($root));
+
+    expect($output)->toMatch('#^LOG \d+ 2 '.preg_quote($root, '#').'/hidden/access.log$#m');
 });

@@ -160,12 +160,15 @@ class UptimeDiagnostician
         # before that. Read the first one that exists: directly if the SSH
         # user can, otherwise through passwordless sudo. No password is
         # available to this script, so otherwise we just get nothing.
-        for CW_ERR_LOG in "/var/log/spinupwp/${CW_SITE_SLUG}/error.log" "/sites/${CW_SITE_SLUG}/logs/error.log"; do
-            [ -e "$CW_ERR_LOG" ] || continue
+        # TurnkeyWP uses /var/log/nginx/sites/{site}/, a directory the SSH user
+        # cannot enter, so existence is also checked through sudo.
+        for CW_ERR_LOG in "/var/log/spinupwp/${CW_SITE_SLUG}/error.log" "/var/log/nginx/sites/${CW_SITE_SLUG}/error.log" "/sites/${CW_SITE_SLUG}/logs/error.log"; do
             if [ -r "$CW_ERR_LOG" ]; then
                 tail -10 "$CW_ERR_LOG" 2>/dev/null
-            else
+            elif sudo -n test -e "$CW_ERR_LOG" 2>/dev/null; then
                 sudo -n tail -10 "$CW_ERR_LOG" 2>/dev/null
+            else
+                continue
             fi
             break
         done

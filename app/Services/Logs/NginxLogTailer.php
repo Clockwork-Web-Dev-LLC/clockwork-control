@@ -25,6 +25,9 @@ class NginxLogTailer
      */
     public const SPINUPWP_LOG_DIR = '/var/log/spinupwp';
 
+    /** Where TurnkeyWP's nginx writes per-site logs (0750 root:{site user}). */
+    public const TURNKEYWP_LOG_DIR = '/var/log/nginx/sites';
+
     public function __construct(
         private readonly SshClient $ssh,
         private readonly NginxLogParser $parser,
@@ -158,6 +161,16 @@ class NginxLogTailer
             return [$set];
         }
 
+        // TurnkeyWP writes nginx logs to /var/log/nginx/sites/{domain}/. Its
+        // site folder may also hold an old, empty /sites/{domain}/logs/access.log,
+        // so that one must come last or it would be read instead.
+        if ($site->hosting_provider === Site::HOSTING_PROVIDER_TURNKEYWP) {
+            return [
+                self::TURNKEYWP_LOG_DIR.'/'.$site->domain.'/access.log',
+                '/sites/'.$site->domain.'/logs/access.log',
+            ];
+        }
+
         return [
             self::SPINUPWP_LOG_DIR.'/'.$site->domain.'/access.log',
             '/sites/'.$site->domain.'/logs/access.log',
@@ -198,9 +211,17 @@ SH;
     {
         $list = implode(' ', array_map('escapeshellarg', $candidates));
 
+        // A log inside a directory the SSH user cannot enter (TurnkeyWP's
+        // /var/log/nginx/sites/{domain}/ is 0750 root:{site user}) does not
+        // show up to `[ -e ]`; ask through sudo before skipping it.
         $loop = <<<'SH'
-    [ -e "$p" ] || continue
-    s=$(read_as "$p" stat -c '%i %s' "$p" 2>/dev/null)
+    if [ -e "$p" ]; then
+        s=$(read_as "$p" stat -c '%i %s' "$p" 2>/dev/null)
+    elif as_root test -e "$p" 2>/dev/null; then
+        s=$(as_root stat -c '%i %s' "$p" 2>/dev/null)
+    else
+        continue
+    fi
     if [ -n "$s" ]; then echo "LOG $s $p"; exit 0; fi
 done
 echo NOLOG
