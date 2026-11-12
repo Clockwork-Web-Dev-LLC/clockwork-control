@@ -3,6 +3,7 @@
 namespace Modules\Feedback\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -251,6 +252,8 @@ class FeedbackController extends Controller
             'content' => ['required', 'string'],
         ]);
 
+        $this->abortIfFrozenFor($request, $feedback);
+
         $currentUser = $request->user();
         $comment = FeedbackComment::create([
             'feedback_item_id' => $feedback->id,
@@ -290,7 +293,21 @@ class FeedbackController extends Controller
             'content' => ['nullable', 'string'],
         ]);
 
-        $feedback->update(array_filter($validated, fn ($v) => $v !== null));
+        $changes = array_filter($validated, fn ($v) => $v !== null);
+
+        // Moving an item between statuses is the review decision itself, so it
+        // belongs to admins; everyone else may only reword an item that is
+        // still open (see abortIfFrozenFor()).
+        if (! $this->isAdmin($request)) {
+            abort_if(
+                isset($changes['status']) && $changes['status'] !== $feedback->status,
+                403,
+                'Only administrators can change the status of a feedback item.',
+            );
+            $this->abortIfFrozenFor($request, $feedback);
+        }
+
+        $feedback->update($changes);
 
         if ($request->wantsJson()) {
             return response()->json([
@@ -485,8 +502,18 @@ class FeedbackController extends Controller
     /**
      * Delete a feedback item.
      */
-    public function destroy(FeedbackItem $feedback): JsonResponse|RedirectResponse
+    public function destroy(Request $request, FeedbackItem $feedback): JsonResponse|RedirectResponse
     {
+        // Admins can delete anything. Everyone else can only withdraw their
+        // own note, and only before it has been reviewed.
+        if (! $this->isAdmin($request)) {
+            abort_unless(
+                $feedback->status === FeedbackItem::STATUS_OPEN && $feedback->user_id === $request->user()?->id,
+                403,
+                'Only administrators can delete feedback that is not your own open item.',
+            );
+        }
+
         $feedback->delete();
 
         if (request()->wantsJson()) {
@@ -497,6 +524,29 @@ class FeedbackController extends Controller
         }
 
         return redirect()->route('feedback.index')->with('status', 'Feedback item deleted.');
+    }
+
+    private function isAdmin(Request $request): bool
+    {
+        $user = $request->user();
+
+        return $user instanceof User && $user->isAdmin();
+    }
+
+    /**
+     * An item's text and discussion thread are compiled verbatim into the
+     * prompt handed to an AI coding agent as team-approved work. Approval is
+     * therefore a statement about a specific text: once an item has left
+     * `open`, only an admin may change what it says or add to its thread —
+     * otherwise anyone could rewrite the instructions after the review.
+     */
+    private function abortIfFrozenFor(Request $request, FeedbackItem $feedback): void
+    {
+        if ($feedback->status === FeedbackItem::STATUS_OPEN || $this->isAdmin($request)) {
+            return;
+        }
+
+        abort(403, 'This feedback item has been reviewed. Only administrators can change it or add to its discussion.');
     }
 
     /**
