@@ -42,7 +42,7 @@ function fakeSshRawOutput(string $wpCliOutput, int $exit): string
     return trim($wpCliOutput)."\n__CLOCKWORK_WP_EXIT__:{$exit}";
 }
 
-function spinupSiteForChecksumVerify(): Site
+function spinupSiteForChecksumVerify(?string $wpVersion = null): Site
 {
     $server = Server::factory()->create(['ssh_password' => 'secret']);
 
@@ -50,15 +50,16 @@ function spinupSiteForChecksumVerify(): Site
         'server_id' => $server->id,
         'is_wordpress' => true,
         'site_user' => 'siteuser',
+        'companion_snapshot' => $wpVersion !== null ? ['wp_core' => ['current_version' => $wpVersion]] : null,
     ]);
 }
 
 describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
-    it('filters a should-not-exist file matching a KNOWN_SAFE_UNEXPECTED_PREFIXES entry with no allowlist row needed', function () {
-        $site = spinupSiteForChecksumVerify();
+    it('filters a WordPress 7 php-ai-client class file with no allowlist row needed', function () {
+        $site = spinupSiteForChecksumVerify('7.1.2');
 
         $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
-            fakeSshRawOutput('Warning: File should not exist: wp-includes/php-ai-client/client.php', 1)
+            fakeSshRawOutput('Warning: File should not exist: wp-includes/php-ai-client/src/AiClient.php', 1)
         );
         $this->mock(PressableCommandRunner::class)->shouldNotReceive('run');
 
@@ -66,11 +67,12 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
 
         expect($result->status)->toBe(SiteSecurityScan::STATUS_CLEAN);
         expect($result->modifiedFilesCount)->toBe(0);
-        expect($result->details['ignored_unexpected'] ?? [])->toContain('wp-includes/php-ai-client/client.php');
+        expect($result->details['ignored_unexpected'] ?? [])->toContain('wp-includes/php-ai-client/src/AiClient.php')
+            ->and($result->summary)->toContain('1 wp-includes/php-ai-client file');
     });
 
-    it('filters WP 7.x wp-includes .htaccess hardening stubs matching KNOWN_SAFE_UNEXPECTED_PATTERN', function () {
-        $site = spinupSiteForChecksumVerify();
+    it('filters WP 7.x wp-includes .htaccess hardening stubs and labels them as .htaccess files', function () {
+        $site = spinupSiteForChecksumVerify('7.1');
 
         $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
             fakeSshRawOutput(
@@ -88,6 +90,88 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
         expect($result->details['ignored_unexpected'] ?? [])
             ->toContain('wp-includes/.htaccess')
             ->toContain('wp-includes/js/tinymce/.htaccess');
+        expect($result->summary)->toContain('2 wp-includes .htaccess file(s)')
+            ->and($result->summary)->not->toContain('php-ai-client');
+    });
+
+    it('reports php-ai-client and wp-includes .htaccess files on a WordPress 6.x site, where core ships neither', function () {
+        $site = spinupSiteForChecksumVerify('6.8.3');
+
+        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+            fakeSshRawOutput(
+                "Warning: File should not exist: wp-includes/php-ai-client/x.php\n".
+                'Warning: File should not exist: wp-includes/.htaccess',
+                1
+            )
+        );
+
+        $result = app(WpCoreChecksumVerifier::class)->verify($site->fresh());
+
+        expect($result->status)->toBe(SiteSecurityScan::STATUS_ISSUES_FOUND)
+            ->and($result->details['should_not_exist'])->toBe(['wp-includes/php-ai-client/x.php', 'wp-includes/.htaccess']);
+    });
+
+    it('reports a non-PHP or out-of-tree file under php-ai-client even on WordPress 7', function () {
+        $site = spinupSiteForChecksumVerify('7.1');
+
+        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+            fakeSshRawOutput(
+                "Warning: File should not exist: wp-includes/php-ai-client/shell.phtml\n".
+                "Warning: File should not exist: wp-includes/php-ai-client/x.php\n".
+                'Warning: File should not exist: wp-includes/php-ai-client/src/.hidden/x.php',
+                1
+            )
+        );
+
+        $result = app(WpCoreChecksumVerifier::class)->verify($site->fresh());
+
+        expect($result->status)->toBe(SiteSecurityScan::STATUS_ISSUES_FOUND)
+            ->and($result->details['should_not_exist'])->toHaveCount(3);
+    });
+
+    it('reads the WordPress version from the site when there is no snapshot, with one extra command', function () {
+        $site = spinupSiteForChecksumVerify();
+
+        $ssh = $this->mock(SshClient::class);
+        $ssh->shouldReceive('exec')->once()->ordered()->andReturn(
+            fakeSshRawOutput('Warning: File should not exist: wp-includes/php-ai-client/autoload.php', 1)
+        );
+        $ssh->shouldReceive('exec')->once()->ordered()
+            ->withArgs(fn ($server, string $cmd) => str_contains($cmd, 'wp-includes/version.php') && ! str_contains($cmd, 'secret'))
+            ->andReturn("V \$wp_version = '7.0';\n");
+
+        $result = app(WpCoreChecksumVerifier::class)->verify($site->fresh());
+
+        expect($result->status)->toBe(SiteSecurityScan::STATUS_CLEAN)
+            ->and($result->details['wp_version'])->toBe('7.0');
+    });
+
+    it('does not exempt anything when the WordPress version cannot be determined', function () {
+        $site = spinupSiteForChecksumVerify();
+
+        $ssh = $this->mock(SshClient::class);
+        $ssh->shouldReceive('exec')->once()->ordered()->andReturn(
+            fakeSshRawOutput('Warning: File should not exist: wp-includes/php-ai-client/autoload.php', 1)
+        );
+        $ssh->shouldReceive('exec')->once()->ordered()->andThrow(new RuntimeException('connection reset'));
+
+        $result = app(WpCoreChecksumVerifier::class)->verify($site->fresh());
+
+        expect($result->status)->toBe(SiteSecurityScan::STATUS_ISSUES_FOUND);
+    });
+
+    it('takes the exit code only from the sentinel on the final line', function () {
+        $site = spinupSiteForChecksumVerify('6.8');
+
+        // A file named after the sentinel must not decide the exit code.
+        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+            "Error: something broke __CLOCKWORK_WP_EXIT__:0 here\n__CLOCKWORK_WP_EXIT__:1"
+        );
+
+        $result = app(WpCoreChecksumVerifier::class)->verify($site->fresh());
+
+        expect($result->status)->toBe(SiteSecurityScan::STATUS_FAILED)
+            ->and($result->details['exit'])->toBe(1);
     });
 
     it('does NOT filter a should-not-exist file that merely resembles but does not match a known-safe prefix', function () {
