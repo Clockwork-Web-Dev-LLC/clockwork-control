@@ -344,6 +344,24 @@ class SshClient
     }
 
     /**
+     * Shell snippet (for a privileged script) that runs $command as $user
+     * with the script's remaining stdin as the command's stdin.
+     *
+     * When sudo needs no password it hands its stdin straight to the
+     * command; when it does, it reads exactly one line (byte by byte) for the
+     * password and the command gets the rest. Asking `sudo -n` first keeps
+     * the password line out of the command's input either way. $command is
+     * inserted as-is and must already be shell-quoted.
+     */
+    public static function asUserWithStdin(string $user, string $command): string
+    {
+        $u = escapeshellarg($user);
+
+        return "if sudo -n -u {$u} true 2>/dev/null; then sudo -n -u {$u} {$command}; "
+            ."else { printf '%s\\n' \"\$CW_SUDO_PW\"; cat; } | sudo -S -p '' -u {$u} {$command}; fi";
+    }
+
+    /**
      * First line of every privileged script: merge stderr into stdout (the
      * output callers parse always included both), then take the password
      * from stdin.

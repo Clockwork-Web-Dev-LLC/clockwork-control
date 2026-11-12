@@ -47,18 +47,31 @@ function wpConfigSite(array $siteOverrides = [], array $serverOverrides = []): S
         'server_id' => $server->id,
         'is_wordpress' => true,
         'domain' => 'wpconfig.example.com',
+        'site_user' => 'wpconfig',
         'db_password' => null,
     ], $siteOverrides));
+}
+
+/**
+ * Existence probes run as the SSH user; the file itself is read as the
+ * site user through execPrivileged and framed by a marker line.
+ */
+function wpConfigSshReturns(string $contents): void
+{
+    test()->mock(SshClient::class, function ($mock) use ($contents) {
+        $mock->shouldReceive('exec')->times(2)->andReturn('');
+        $mock->shouldReceive('execPrivileged')->once()->andReturn("__CW_WPCONFIG_BEGIN__\n".$contents);
+    });
 }
 
 describe('clockwork:extract-wp-configs — real extraction through a mocked SSH boundary', function () {
     it('parses wp-config.php over SSH and stores the DB credentials + prefix', function () {
         $site = wpConfigSite();
 
-        // 3 calls: wpConfigPath()'s docroot + parent-dir existence probes
-        // (both "fail" against this generic mock, since neither returns the
-        // literal string "yes"), then the actual `cat` that succeeds.
-        $this->mock(SshClient::class)->shouldReceive('exec')->times(3)->andReturn(fakeWpConfig());
+        // wpConfigPath()'s docroot + parent-dir existence probes (both "fail"
+        // against this mock, since neither returns the literal string "yes"),
+        // then the read as the site user that succeeds.
+        wpConfigSshReturns(fakeWpConfig());
 
         $this->artisan('clockwork:extract-wp-configs')
             ->expectsOutputToContain('Extracted: 1, skipped: 0, failed: 0')
@@ -76,12 +89,12 @@ describe('clockwork:extract-wp-configs — real extraction through a mocked SSH 
     it('counts an unreadable wp-config.php as failed and exits FAILURE, without touching db_password', function () {
         $site = wpConfigSite();
 
-        // The two wpConfigPath() existence probes (both "not found") and the
-        // plain `cat`, then the sudo fallback, all returning empty output —
+        // The two wpConfigPath() existence probes (both "not found"), then
+        // the read as the site user reporting the file unreadable —
         // WpConfigExtractor throws, the command catches it and tallies failed.
         $this->mock(SshClient::class, function ($mock) {
-            $mock->shouldReceive('exec')->times(3)->andReturn('');
-            $mock->shouldReceive('execPrivileged')->once()->andReturn('');
+            $mock->shouldReceive('exec')->times(2)->andReturn('');
+            $mock->shouldReceive('execPrivileged')->once()->andReturn('__CW_WPCONFIG_UNREADABLE__');
         });
 
         $this->artisan('clockwork:extract-wp-configs')
@@ -126,9 +139,7 @@ describe('clockwork:extract-wp-configs — site selection + skip logic', functio
     it('--force re-extracts a site that already has db_password stored', function () {
         $site = wpConfigSite(['db_password' => 'stale-password']);
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->times(3)->andReturn(
-            fakeWpConfig(['DB_PASSWORD' => 'fresh-password'])
-        );
+        wpConfigSshReturns(fakeWpConfig(['DB_PASSWORD' => 'fresh-password']));
 
         $this->artisan('clockwork:extract-wp-configs', ['--force' => true])
             ->expectsOutputToContain('Extracted: 1, skipped: 0, failed: 0')
@@ -141,7 +152,7 @@ describe('clockwork:extract-wp-configs — site selection + skip logic', functio
         $target = wpConfigSite(['domain' => 'target.example.com']);
         wpConfigSite(['domain' => 'other.example.com']);
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->times(3)->andReturn(fakeWpConfig());
+        wpConfigSshReturns(fakeWpConfig());
 
         $this->artisan('clockwork:extract-wp-configs', ['--site' => 'target.example.com'])
             ->expectsOutputToContain('Extracted: 1, skipped: 0, failed: 0')
@@ -154,7 +165,7 @@ describe('clockwork:extract-wp-configs — site selection + skip logic', functio
         $inScope->update(['server_id' => $server->id]);
         wpConfigSite(['domain' => 'out-of-scope.example.com']);
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->times(3)->andReturn(fakeWpConfig());
+        wpConfigSshReturns(fakeWpConfig());
 
         $this->artisan('clockwork:extract-wp-configs', ['--server' => $server->name])
             ->expectsOutputToContain('Extracted: 1, skipped: 0, failed: 0')

@@ -4,6 +4,7 @@ namespace App\Services\Companion;
 
 use App\Models\Site;
 use App\Services\Gatekeeper\GatekeeperSettingsPusher;
+use App\Services\Sites\SiteUserName;
 use App\Services\Ssh\SshClient;
 use App\Services\Updates\UpdateFailureStreakRecorder;
 use Modules\Core\Contracts\CompanionInstaller as CompanionInstallerContract;
@@ -162,7 +163,7 @@ class CompanionInstaller implements CompanionInstallerContract
         if (! $site->server) {
             return ['result' => self::RESULT_FAILED, 'message' => 'Site has no linked server.'];
         }
-        if (! $site->site_user || ! preg_match('/^[a-z_][a-z0-9_-]{0,31}$/i', (string) $site->site_user)) {
+        if (! SiteUserName::isValid($site->site_user)) {
             return ['result' => self::RESULT_FAILED, 'message' => 'Site has no valid site_user; cannot drop privileges to install.'];
         }
         if (! $site->server->hasSudoAccess()) {
@@ -455,19 +456,8 @@ BASH;
         }
 
         if ($input !== null) {
-            // The rest of stdin (after the password line the preamble took)
-            // is $input. When sudo needs no password it hands its own stdin
-            // straight to the command; when it does, it reads exactly one
-            // line (byte by byte) for the password and the command gets the
-            // rest. Checking with `sudo -n` first keeps the password line out
-            // of the command's input either way.
-            $inner = sprintf(
-                'if sudo -n -u %1$s true 2>/dev/null; then sudo -n -u %1$s bash -c %2$s 2>&1; '
-                .'else { printf "%%s\n" "$CW_SUDO_PW"; cat; } | sudo -S -p "" -u %1$s bash -c %2$s 2>&1; fi; echo "%3$s:$?"',
-                escapeshellarg((string) $site->site_user),
-                escapeshellarg($script),
-                $sentinel,
-            );
+            $inner = SshClient::asUserWithStdin((string) $site->site_user, 'bash -c '.escapeshellarg($script).' 2>&1')
+                .'; echo "'.$sentinel.':$?"';
 
             return $this->parseSentinelOutput($this->ssh->execPrivileged($site->server, $inner, stdin: $input), $sentinel);
         }

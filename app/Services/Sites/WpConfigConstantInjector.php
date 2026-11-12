@@ -12,14 +12,17 @@ use RuntimeException;
  * line — anything after that include never executes during a request, so
  * appending to EOF wouldn't take effect.
  *
- * Atomic-ish: writes the new contents to a temp file, copies the original
- * to a `.clockwork-bak` rollback artifact, then `mv`s the temp into place.
- * Both staging files live in the same directory as wp-config.php so the
- * `mv` is filesystem-local and atomic per POSIX.
+ * Atomic: the new contents go to a temp file next to wp-config.php, which
+ * is then `mv`ed into place (filesystem-local, atomic per POSIX). A copy of
+ * the original is kept only while the write is in progress, mode 0600, and
+ * is removed once the new file is checked; nothing is left behind.
+ * wp-config.php often sits inside the docroot, and a non-.php copy of it
+ * there would be served as plain text by the web server — database
+ * credentials and salts included.
  *
- * Owner + mode are preserved via `chown/chmod --reference=`. wp-config.php
- * is the most sensitive file on a WP install — getting either wrong locks
- * the site out, so we copy from the original rather than guess.
+ * Everything runs as the site's own system user (never root), so the file
+ * keeps its owner; the mode is copied from the original with
+ * `chmod --reference=`.
  */
 class WpConfigConstantInjector
 {
@@ -57,7 +60,7 @@ class WpConfigConstantInjector
 
         $newContents = $this->insertBeforeWpSettings($contents, $name, $value);
 
-        $this->writeAtomically($site, $path, $newContents);
+        $this->writeAtomically($site, $path, $newContents, $name);
 
         // Re-read and verify the constant is now present. Closes the loop on
         // any silent SSH/sudo failure that would otherwise leave us thinking
@@ -110,139 +113,91 @@ class WpConfigConstantInjector
         };
     }
 
-    /**
-     * Read wp-config via plain cat first, falling back to sudo cat for the
-     * 0600-mode case. Mirrors WpConfigExtractor::extract() so behavior is
-     * consistent.
-     */
     private function readWpConfig(Site $site, string $path): string
     {
-        $escaped = escapeshellarg($path);
-        $contents = $this->ssh->exec($site->server, "test ! -L {$escaped} && cat {$escaped} 2>/dev/null");
-
-        if ($contents === '' && $site->server->ssh_password) {
-            $siteUser = (string) $site->site_user;
-            $userFlag = preg_match('/^[a-z_][a-z0-9_-]{0,31}$/i', $siteUser)
-                ? ' -u '.escapeshellarg($siteUser)
-                : '';
-            $script = 'printf "%s\n" "$CW_SUDO_PW" | sudo -S -p ""'.$userFlag.' sh -c \'test ! -L "$1" && cat "$1"\' _ '.$escaped.' 2>/dev/null';
-            $contents = $this->ssh->execPrivileged($site->server, $script);
-        }
-
-        if ($contents === '') {
-            throw new RuntimeException("wp-config.php not found or unreadable at {$path}");
-        }
-
-        return $contents;
+        return $this->wpConfig->readWpConfig($site, $path);
     }
 
     /**
-     * Stage to a temp file, preserve owner+mode from the original, copy the
-     * original to .clockwork-bak (overwrites any prior backup — only the most
-     * recent pre-injection state is kept), then mv temp into place.
+     * Back up, stage, swap and check in one script, run as the site user.
+     * The new contents travel on stdin, never in the command line (they hold
+     * the database password).
      *
-     * Each step `&&`-chained so the first failure aborts the rest before we
-     * touch the live file. The `mv` is the only step that swaps the live file,
-     * and it's the last one.
+     * The backup (`.wp-config.php.clockwork-bak.<random>`, 0600 via umask) is
+     * removed as soon as the swapped-in file is confirmed to contain the
+     * constant; if that check fails the original contents are written back
+     * and the backup removed. Any failure before the swap leaves the live
+     * file untouched and deletes the staging files. A permanent
+     * `wp-config.php.clockwork-bak` left by older versions is deleted on the
+     * way.
      */
-    private function writeAtomically(Site $site, string $path, string $newContents): void
+    private function writeAtomically(Site $site, string $path, string $newContents, string $name): void
     {
-        $dir = dirname($path);
-        $file = basename($path);
-        $bak = $file.'.clockwork-bak';
-        $tmp = $file.'.clockwork-tmp.'.bin2hex(random_bytes(4));
-        $encoded = base64_encode($newContents);
-
         $siteUser = (string) $site->site_user;
-        $hasValidSiteUser = (bool) preg_match('/^[a-z_][a-z0-9_-]{0,31}$/i', $siteUser);
+        if (! SiteUserName::isValid($siteUser)) {
+            throw new RuntimeException("Site {$site->domain} has no valid site_user; refusing to write wp-config.php as another user.");
+        }
 
-        if ($hasValidSiteUser) {
-            $shell = sprintf(
-                'set -e; test ! -L %1$s && cd %1$s'
-                .' && test -f %2$s && test ! -L %2$s && test ! -L %3$s'
-                .' && rm -f %3$s && cp -P -p %2$s %3$s'
-                .' && printf %%s %4$s | base64 -d > %5$s'
-                .' && chmod --reference=%2$s %5$s'
-                .' && mv -f %5$s %2$s',
-                escapeshellarg($dir),
-                escapeshellarg($file),
-                escapeshellarg($bak),
-                escapeshellarg($encoded),
-                escapeshellarg($tmp),
+        $script = <<<'SH'
+set -e
+umask 077
+P=$1; W=$2; RAND=$3; NEEDLE=$4
+W_REAL=$(readlink -f -- "$W")
+T_REAL=$(readlink -f -- "$P")
+W_PARENT=$(dirname -- "$W_REAL")
+case "$T_REAL" in
+    "$W_REAL"/*|"$W_PARENT"/wp-config.php) ;;
+    *) echo "refusing: $T_REAL is outside the site directory"; exit 4 ;;
+esac
+test -f "$T_REAL"
+D=$(dirname -- "$T_REAL"); F=$(basename -- "$T_REAL")
+cd -- "$D"
+BAK=".$F.clockwork-bak.$RAND"
+TMP=".$F.clockwork-tmp.$RAND"
+SWAPPED=0
+cleanup() {
+    rm -f -- "$TMP"
+    if [ "$SWAPPED" = 0 ]; then rm -f -- "$BAK"; fi
+}
+trap cleanup EXIT
+if [ -f "$F.clockwork-bak" ] && [ ! -L "$F.clockwork-bak" ]; then rm -f -- "$F.clockwork-bak"; fi
+cp -- "$F" "$BAK"
+cat > "$TMP"
+test -s "$TMP"
+chmod --reference="$F" -- "$TMP"
+mv -f -- "$TMP" "$F"
+SWAPPED=1
+if grep -qF -- "$NEEDLE" "$F"; then
+    rm -f -- "$BAK"
+    echo "__CW_WPCONFIG_WRITTEN__"
+else
+    cat -- "$BAK" > "$F"
+    rm -f -- "$BAK"
+    echo "constant missing after write; original restored"
+    exit 5
+fi
+SH;
+
+        $command = 'sh -c '.escapeshellarg($script).' _ '
+            .escapeshellarg($path).' '
+            .escapeshellarg(rtrim($this->wpConfig->wpDirPath($site), '/')).' '
+            .bin2hex(random_bytes(6)).' '
+            .escapeshellarg("define('{$name}',");
+
+        if ($site->server->ssh_user === $siteUser) {
+            $output = $this->ssh->execWithStdin($site->server, $command, $newContents);
+        } elseif ($site->server->hasSudoAccess()) {
+            $output = $this->ssh->execPrivileged(
+                $site->server,
+                SshClient::asUserWithStdin($siteUser, $command),
+                stdin: $newContents,
             );
-            $output = $this->execAsUser($site, $siteUser, $shell);
         } else {
-            $shell = sprintf(
-                'set -e; test ! -L %1$s && cd %1$s'
-                .' && test -f %2$s && test ! -L %2$s && test ! -L %3$s'
-                .' && rm -f %3$s && cp -P -p %2$s %3$s'
-                .' && printf %%s %4$s | base64 -d > %5$s'
-                .' && chown -h --reference=%2$s %5$s'
-                .' && chmod --reference=%2$s %5$s'
-                .' && mv -f %5$s %2$s',
-                escapeshellarg($dir),
-                escapeshellarg($file),
-                escapeshellarg($bak),
-                escapeshellarg($encoded),
-                escapeshellarg($tmp),
-            );
-            $output = $this->execAsRoot($site, $shell);
+            throw new RuntimeException("Server for {$site->domain} has no sudo access; cannot write wp-config.php as {$siteUser}.");
         }
 
-        // Most failures will have already aborted via `set -e`, but if the
-        // command produced any unexpected output, surface it.
-        if ($output !== '' && ! $this->looksLikeBenignSudoBanner($output)) {
-            throw new RuntimeException('wp-config write returned unexpected output: '.trim($output));
+        if (! str_contains($output, '__CW_WPCONFIG_WRITTEN__')) {
+            throw new RuntimeException('wp-config write failed: '.trim($output));
         }
-    }
-
-    private function execAsUser(Site $site, string $siteUser, string $shellCmd): string
-    {
-        if ($site->server && $site->server->ssh_user === $siteUser) {
-            return $this->ssh->exec($site->server, 'bash -c '.escapeshellarg($shellCmd));
-        }
-
-        $pw = $site->server->ssh_password;
-        if ($pw) {
-            $script = 'printf "%s\n" "$CW_SUDO_PW" | sudo -S -p "" -u '.escapeshellarg($siteUser).' bash -c '.escapeshellarg($shellCmd);
-
-            return $this->ssh->execPrivileged($site->server, $script);
-        }
-
-        return $this->ssh->exec($site->server, 'sudo -n -u '.escapeshellarg($siteUser).' bash -c '.escapeshellarg($shellCmd));
-    }
-
-    /**
-     * Wrap a shell command so it runs as root. Uses `printf | sudo -S` with
-     * the password delivered on stdin (SshClient::execPrivileged) so the
-     * secret never appears in the process list. Falls back to `sudo -n` (passwordless) if no ssh_password is set.
-     */
-    private function execAsRoot(Site $site, string $shellCmd): string
-    {
-        $pw = $site->server->ssh_password;
-        if ($pw) {
-            $script = 'printf "%s\n" "$CW_SUDO_PW" | sudo -S bash -c '.escapeshellarg($shellCmd);
-
-            return $this->ssh->execPrivileged($site->server, $script);
-        }
-
-        return $this->ssh->exec($site->server, 'sudo -n bash -c '.escapeshellarg($shellCmd));
-    }
-
-    /**
-     * Some hosts emit a sudo lecture / "Defaults env_reset" notice on stderr
-     * even on success. We ran the command via 2>&1-implicit `bash -c`, so
-     * those banners can leak into our output. Strip the known-benign ones
-     * before deciding whether output indicates a real failure.
-     */
-    private function looksLikeBenignSudoBanner(string $out): bool
-    {
-        $trimmed = trim($out);
-        if ($trimmed === '') {
-            return true;
-        }
-
-        // Common harmless prefixes: PAM banner, sudo password prompt echo.
-        return (bool) preg_match('/^(\[sudo\] password|We trust|Sorry, try)/m', $trimmed);
     }
 }
