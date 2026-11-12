@@ -91,16 +91,31 @@ class EmailAuthClientNoticeController extends Controller
             'to_list.*.email' => 'One of the recipient addresses isn’t a valid email.',
         ]);
 
-        $mail = $this->buildMail($request, $check, validate: true);
-        $pending = Mail::to($recipients);
-        if ($request->boolean('copy_me') && $request->user()?->email) {
-            $pending->bcc($request->user()->email);
+        // One message per recipient. The default list is every contact of
+        // every client with a site on this apex domain, which can be two
+        // unrelated clients: a single message with everyone in To: would
+        // show each of them the other's addresses.
+        $operator = $request->boolean('copy_me') ? $request->user()?->email : null;
+        $sent = [];
+        $failed = [];
+        foreach ($recipients as $recipient) {
+            $mail = $this->buildMail($request, $check, validate: true);
+            $pending = Mail::to($recipient);
+            // The operator's copy once, not once per recipient.
+            if ($operator && $sent === [] && $failed === []) {
+                $pending->bcc($operator);
+            }
+
+            try {
+                $pending->send($mail);
+                $sent[] = $recipient;
+            } catch (Throwable $e) {
+                $failed[] = $recipient.' ('.$e->getMessage().')';
+            }
         }
 
-        try {
-            $pending->send($mail);
-        } catch (Throwable $e) {
-            return back()->withInput()->with('error', 'Sending failed: '.$e->getMessage());
+        if ($sent === []) {
+            return back()->withInput()->with('error', 'Sending failed: '.implode('; ', $failed));
         }
 
         $actionLogger->record(
@@ -108,14 +123,18 @@ class EmailAuthClientNoticeController extends Controller
             summary: "Emailed client about email authentication for {$domain->domain}",
             target: $domain->domain,
             details: [
-                'to' => $recipients,
+                'to' => $sent,
+                'failed' => $failed,
                 'subject' => $mail->subjectLine,
                 'findings' => $mail->findingCodes,
                 'mailer' => config('mail.default'),
             ],
         );
 
-        $status = 'Email sent to '.implode(', ', $recipients).'.';
+        $status = 'Email sent to '.implode(', ', $sent).(count($sent) > 1 ? ', each as a separate message.' : '.');
+        if ($failed !== []) {
+            $status .= ' It failed for '.implode('; ', $failed).'.';
+        }
         if (config('mail.default') === 'log') {
             $status .= ' Note: email delivery is off (MAIL_MAILER=log), so it was written to the log instead of being delivered.';
         }
