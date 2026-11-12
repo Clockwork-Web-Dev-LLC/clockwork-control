@@ -2,6 +2,8 @@
 
 namespace App\Installer;
 
+use App\Support\EnvFileWriter;
+
 class InstallerEnvWriter
 {
     /**
@@ -38,19 +40,27 @@ class InstallerEnvWriter
      */
     public function writeMany(array $keyValues): bool
     {
-        $path = $this->envPath();
+        $written = EnvFileWriter::update($this->envPath(), function (string $contents) use ($keyValues): string {
+            foreach ($keyValues as $key => $value) {
+                if (! preg_match('/^[A-Z][A-Z0-9_]*$/', (string) $key)) {
+                    continue;
+                }
 
-        if (! file_exists($path)) {
-            $examplePath = base_path('.env.example');
-            if (file_exists($examplePath)) {
-                copy($examplePath, $path);
-            } else {
-                file_put_contents($path, '', LOCK_EX);
+                $valStr = str_replace(["\r", "\n", "\0"], '', (string) ($value ?? ''));
+                $newLine = "{$key}={$this->formatEnvValue($valStr)}";
+                $pattern = '/^#?\s*'.preg_quote($key, '/').'\s*=.*$/m';
+
+                if (preg_match($pattern, $contents)) {
+                    $contents = preg_replace_callback($pattern, static fn (): string => $newLine, $contents) ?? $contents;
+                } else {
+                    $contents = rtrim($contents).PHP_EOL.$newLine.PHP_EOL;
+                }
             }
-        }
 
-        $contents = file_get_contents($path);
-        if ($contents === false) {
+            return $contents;
+        }, base_path('.env.example'));
+
+        if (! $written) {
             return false;
         }
 
@@ -60,15 +70,6 @@ class InstallerEnvWriter
             }
 
             $valStr = str_replace(["\r", "\n", "\0"], '', (string) ($value ?? ''));
-            $formatted = $this->formatEnvValue($valStr);
-            $newLine = "{$key}={$formatted}";
-            $pattern = '/^#?\s*'.preg_quote($key, '/').'\s*=.*$/m';
-
-            if (preg_match($pattern, $contents)) {
-                $contents = preg_replace_callback($pattern, static fn (): string => $newLine, $contents) ?? $contents;
-            } else {
-                $contents = rtrim($contents).PHP_EOL.$newLine.PHP_EOL;
-            }
 
             // Sync running process environment (protect test runner from DB, encryption key, and driver mutations).
             // APP_ENV/APP_DEBUG are the load-bearing ones here: putenv() is process-global, so leaking
@@ -89,13 +90,7 @@ class InstallerEnvWriter
             }
         }
 
-        $written = file_put_contents($path, $contents, LOCK_EX) !== false;
-
-        if ($written && file_exists($path)) {
-            @chmod($path, 0600);
-        }
-
-        return $written;
+        return true;
     }
 
     /**

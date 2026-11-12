@@ -14,14 +14,15 @@ use RuntimeException;
  * endpoints), matching the FILTER_FLAG_NO_PRIV_RANGE/NO_RES_RANGE convention
  * already used elsewhere in this codebase (see LinodeCloudProvider).
  *
- * This resolves DNS before the HTTP client connects, so a DNS-rebinding
- * attack (host resolves to a public IP at check time, then to a private one
- * at connect time) isn't closed — no pure-PHP HTTP client can close that
- * without controlling the socket connect step directly. Restricting the
- * request's own redirect `protocols` option to https (done at each call
- * site) plus re-checking every redirect hop via onRedirect() below closes
- * the much more likely vector: a malicious or compromised redirect/referral
- * chain simply pointing somewhere internal.
+ * assertPublic() alone resolves DNS before the HTTP client resolves it
+ * again, so a DNS-rebinding answer (public at check time, private at
+ * connect time) gets through. Callers that can should use pinnedOptions()
+ * instead: it validates the addresses and hands them to cURL via
+ * CURLOPT_RESOLVE, so the connection goes to exactly what was checked.
+ * Restricting the request's own redirect `protocols` option to https (done
+ * at each call site) plus re-checking every redirect hop via onRedirect()
+ * below covers a redirect/referral chain pointing somewhere internal;
+ * redirect hops to other hosts are checked but not pinned.
  */
 final class SsrfGuard
 {
@@ -58,6 +59,22 @@ final class SsrfGuard
     private static ?bool $allowPrivateHosts = null;
 
     /**
+     * @var (\Closure(string, int): (array<int, array<string, mixed>>|false))|null
+     */
+    private static ?\Closure $dnsQuery = null;
+
+    /**
+     * Test-only: replace dns_get_record($host, $type) for one record type at
+     * a time, to exercise resolution failures without the network.
+     *
+     * @param  (\Closure(string, int): (array<int, array<string, mixed>>|false))|null  $query
+     */
+    public static function useDnsQuery(?\Closure $query): void
+    {
+        self::$dnsQuery = $query;
+    }
+
+    /**
      * Test-only / programmatic override to permit private/loopback hosts.
      */
     public static function allowPrivateHosts(?bool $allow = true): void
@@ -74,16 +91,23 @@ final class SsrfGuard
     {
         self::$fakeResolutions = null;
         self::$allowPrivateHosts = null;
+        self::$dnsQuery = null;
     }
 
     /**
+     * Returns the addresses that were checked: the resolved IPs, or the IP
+     * literal itself. Empty only when private hosts are allowed and nothing
+     * was checked.
+     *
+     * @return list<string>
+     *
      * @throws RuntimeException if the host can't be resolved, or resolves to
      *                          a private/loopback/link-local/reserved address
      */
-    public static function assertPublic(string $url): void
+    public static function assertPublic(string $url): array
     {
         if (self::$allowPrivateHosts ?? self::isConfiguredToAllowPrivateHosts()) {
-            return;
+            return [];
         }
 
         $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
@@ -113,6 +137,36 @@ final class SsrfGuard
                 throw new RuntimeException("Refusing to fetch a private/reserved address ({$ip}) for host {$host}.");
             }
         }
+
+        return $ips;
+    }
+
+    /**
+     * Validate $url like assertPublic() and return Guzzle options that make
+     * cURL connect to the addresses just validated (CURLOPT_RESOLVE for the
+     * URL's host and port) instead of resolving the name a second time.
+     * Merge into the request with withOptions(). Empty when there is nothing
+     * to pin: an IP-literal host, or private hosts allowed by configuration.
+     *
+     * @return array{curl?: array<int, list<string>>}
+     */
+    public static function pinnedOptions(string $url): array
+    {
+        $ips = self::assertPublic($url);
+
+        $host = (string) parse_url($url, PHP_URL_HOST);
+        if ($ips === [] || $host === '' || filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) !== false) {
+            return [];
+        }
+
+        $port = parse_url($url, PHP_URL_PORT)
+            ?: (strtolower((string) parse_url($url, PHP_URL_SCHEME)) === 'http' ? 80 : 443);
+        $addresses = implode(',', array_map(
+            static fn (string $ip): string => str_contains($ip, ':') ? "[{$ip}]" : $ip,
+            $ips,
+        ));
+
+        return ['curl' => [CURLOPT_RESOLVE => ["{$host}:{$port}:{$addresses}"]]];
     }
 
     private static function isPublicIp(string $ip): bool
@@ -150,9 +204,21 @@ final class SsrfGuard
                 return is_string($mappedV4) && self::isPublicIp($mappedV4);
             }
 
-            // NAT64 well-known prefix 64:ff9b::/96 and local-use 64:ff9b:1::/48
-            if (substr($packed, 0, 12) === "\x00\x64\xff\x9b\x00\x00\x00\x00\x00\x00\x00\x00"
-                || substr($packed, 0, 6) === "\x00\x64\xff\x9b\x00\x01") {
+            // NAT64 well-known prefix 64:ff9b::/96 carries an IPv4 address in
+            // its last 32 bits. On an IPv6-only host behind DNS64 every
+            // IPv4-only site resolves to one of these, so rejecting the
+            // prefix outright would mark the whole fleet unreachable; judge
+            // the embedded IPv4 address instead, which still stops
+            // 64:ff9b::a9fe:a9fe (169.254.169.254) and friends.
+            if (substr($packed, 0, 12) === "\x00\x64\xff\x9b\x00\x00\x00\x00\x00\x00\x00\x00") {
+                $embeddedV4 = inet_ntop(substr($packed, 12, 4));
+
+                return is_string($embeddedV4) && self::isPublicIp($embeddedV4);
+            }
+
+            // Local-use NAT64 64:ff9b:1::/48: operator-specific prefix length,
+            // so the IPv4 address cannot be located reliably. Reject.
+            if (substr($packed, 0, 6) === "\x00\x64\xff\x9b\x00\x01") {
                 return false;
             }
 
@@ -196,15 +262,26 @@ final class SsrfGuard
             return self::$fakeResolutions[$host] ?? [self::DEFAULT_FAKE_IP];
         }
 
-        $records = @dns_get_record($host, DNS_A + DNS_AAAA);
-        if (! is_array($records)) {
-            return [];
+        // A and AAAA are asked separately: dns_get_record(DNS_A + DNS_AAAA)
+        // returns false when either query errors, so a nameserver that
+        // mishandles AAAA would make a working IPv4-only site "unresolvable"
+        // and get it reported as down. Fail only when both come back empty.
+        $query = self::$dnsQuery ?? static fn (string $name, int $type) => @dns_get_record($name, $type);
+
+        $ips = [];
+        foreach ([DNS_A => 'ip', DNS_AAAA => 'ipv6'] as $type => $field) {
+            $records = $query($host, $type);
+            if (! is_array($records)) {
+                continue;
+            }
+            foreach ($records as $record) {
+                if (is_array($record) && is_string($record[$field] ?? null) && $record[$field] !== '') {
+                    $ips[] = $record[$field];
+                }
+            }
         }
 
-        return array_values(array_unique(array_filter(array_map(
-            static fn (array $record) => $record['ip'] ?? $record['ipv6'] ?? null,
-            $records,
-        ))));
+        return array_values(array_unique($ips));
     }
 
     private static function isConfiguredToAllowPrivateHosts(): bool

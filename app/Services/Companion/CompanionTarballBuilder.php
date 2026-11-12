@@ -4,6 +4,7 @@ namespace App\Services\Companion;
 
 use App\Support\SsrfGuard;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -14,17 +15,81 @@ use RuntimeException;
  * logic without duplicating it — the tarball itself is transport-agnostic;
  * only how it gets onto the remote host differs.
  *
- * Two source modes:
- *   - dist_url:   fetch a published .zip, verify sha256, push base64
- *   - local_path: tar the dev repo at ~/Projects/clockwork-companion (default)
+ * Source modes, in order of precedence:
+ *   - dist_url:        fetch a published tarball, verify the configured sha256
+ *   - local_path:      tar the release allow-list from a checkout
+ *   - release_zip_url: fetch the GitHub release zip, verify it (see
+ *                      fetchReleaseZipBytes()), tar its allow-list
  */
 class CompanionTarballBuilder
 {
     /**
+     * What a Companion build ships, besides the loader — the same list as
+     * the plugin's own bin/build-release-zip.sh. Everything else in a
+     * developer checkout (tests/, bin/, .github/, .githooks/, dist/*.zip,
+     * composer files, stray notes) stays out of every site's web-reachable
+     * plugin directory.
+     */
+    public const COMPANION_RELEASE_ENTRIES = ['LICENSE', 'README.md', 'CHANGELOG.md', 'src', 'assets'];
+
+    /**
+     * Renegade's release contents besides the loader, from its
+     * bin/build-release-zip.sh.
+     */
+    public const RENEGADE_RELEASE_ENTRIES = ['readme.txt', 'uninstall.php', 'LICENSE', 'src', 'assets', 'languages'];
+
+    /**
+     * Call $add(absolutePath, relativePath) for every file the release
+     * allow-list names under $root. Symlinks are skipped (a link in a
+     * checkout could point anywhere on this machine), as are macOS
+     * metadata files.
+     *
+     * @param  list<string>  $entries
+     * @param  callable(string, string): void  $add
+     */
+    private function eachReleaseFile(string $root, array $entries, callable $add): void
+    {
+        $root = rtrim($root, '/');
+
+        foreach ($entries as $entry) {
+            $path = $root.'/'.$entry;
+            if (is_link($path)) {
+                continue;
+            }
+            if (is_file($path)) {
+                $add($path, $entry);
+
+                continue;
+            }
+            if (! is_dir($path)) {
+                continue;
+            }
+
+            $iter = new \RecursiveIteratorIterator(
+                new \RecursiveCallbackFilterIterator(
+                    new \RecursiveDirectoryIterator($path, \FilesystemIterator::SKIP_DOTS),
+                    static function (\SplFileInfo $current): bool {
+                        $name = $current->getFilename();
+
+                        return ! $current->isLink() && ! str_starts_with($name, '._') && $name !== '.DS_Store';
+                    }
+                )
+            );
+
+            foreach ($iter as $item) {
+                /** @var \SplFileInfo $item */
+                if ($item->isFile()) {
+                    $add($item->getPathname(), substr($item->getPathname(), strlen($root) + 1));
+                }
+            }
+        }
+    }
+
+    /**
      * Returns base64-encoded tar.gz of the plugin source, shaped so that
      * `tar -xzf - -C wp-content/mu-plugins/` lays down exactly:
      *   clockwork-companion.php
-     *   clockwork-companion/{src,composer.json,README.md}
+     *   clockwork-companion/{COMPANION_RELEASE_ENTRIES that exist}
      */
     public function acquire(): string
     {
@@ -151,44 +216,13 @@ class CompanionTarballBuilder
         try {
             copy($loader, $stage.'/clockwork-companion.php');
 
-            // Mirror everything except the loader + .git + vendor + zips into
-            // the sub-directory.
-            $iter = new \RecursiveIteratorIterator(
-                new \RecursiveCallbackFilterIterator(
-                    new \RecursiveDirectoryIterator($localPath, \FilesystemIterator::SKIP_DOTS),
-                    function ($current) use ($localPath) {
-                        $name = $current->getFilename();
-                        if ($current->isDir() && in_array($name, ['.git', 'vendor', 'node_modules', '.idea', '.vscode'], true)) {
-                            return false;
-                        }
-                        // macOS AppleDouble sidecar files — '._foo' alongside 'foo'.
-                        // They carry xattrs we don't want shipped to the remote.
-                        if (str_starts_with($name, '._') || $name === '.DS_Store') {
-                            return false;
-                        }
-
-                        return $name !== 'clockwork-companion.php' || $current->getPath() !== rtrim($localPath, '/');
-                    }
-                )
-            );
-
-            foreach ($iter as $item) {
-                /** @var \SplFileInfo $item */
-                $relative = substr($item->getPathname(), strlen($localPath) + 1);
+            $this->eachReleaseFile($localPath, self::COMPANION_RELEASE_ENTRIES, static function (string $from, string $relative) use ($sub): void {
                 $target = $sub.'/'.$relative;
-                if ($item->isDir()) {
-                    if (! is_dir($target)) {
-                        mkdir($target, 0755, true);
-                    }
-                } else {
-                    $dir = dirname($target);
-                    if (! is_dir($dir)) {
-                        mkdir($dir, 0755, true);
-                    }
-                    copy($item->getPathname(), $target);
+                if (! is_dir(dirname($target))) {
+                    mkdir(dirname($target), 0755, true);
                 }
-            }
-
+                copy($from, $target);
+            });
             $tarPath = $stage.'.tgz';
             // Run tar from stage dir so paths inside the archive are relative
             // (./clockwork-companion.php, ./clockwork-companion/...).
@@ -244,7 +278,7 @@ class CompanionTarballBuilder
         if ($localPath === '' || ! is_dir($localPath)) {
             $releaseUrl = trim((string) config('clockwork.companion.release_zip_url'));
             if ($releaseUrl !== '') {
-                return $this->fetchReleaseZipBytes($releaseUrl, 'Companion');
+                return $this->fetchReleaseZipBytes($releaseUrl, 'Companion', 'clockwork.companion.release_zip_sha256');
             }
 
             throw new RuntimeException("Local plugin source not found at {$localPath}. Set CLOCKWORK_COMPANION_LOCAL_PATH.");
@@ -264,31 +298,9 @@ class CompanionTarballBuilder
         // Add main loader as clockwork-companion/clockwork-companion.php
         $zip->addFile($loader, 'clockwork-companion/clockwork-companion.php');
 
-        $iter = new \RecursiveIteratorIterator(
-            new \RecursiveCallbackFilterIterator(
-                new \RecursiveDirectoryIterator($localPath, \FilesystemIterator::SKIP_DOTS),
-                function ($current) use ($localPath) {
-                    $name = $current->getFilename();
-                    if ($current->isDir() && in_array($name, ['.git', 'vendor', 'node_modules', '.idea', '.vscode'], true)) {
-                        return false;
-                    }
-                    if (str_starts_with($name, '._') || $name === '.DS_Store') {
-                        return false;
-                    }
-
-                    return $name !== 'clockwork-companion.php' || $current->getPath() !== rtrim($localPath, '/');
-                }
-            )
-        );
-
-        foreach ($iter as $item) {
-            /** @var \SplFileInfo $item */
-            if (! $item->isDir()) {
-                $relative = substr($item->getPathname(), strlen($localPath) + 1);
-                $zip->addFile($item->getPathname(), 'clockwork-companion/'.$relative);
-            }
-        }
-
+        $this->eachReleaseFile($localPath, self::COMPANION_RELEASE_ENTRIES, static function (string $from, string $relative) use ($zip): void {
+            $zip->addFile($from, 'clockwork-companion/'.$relative);
+        });
         $zip->close();
         $bytes = file_get_contents($zipFile);
         @unlink($zipFile);
@@ -310,7 +322,7 @@ class CompanionTarballBuilder
         if ($localPath === '' || ! is_dir($localPath)) {
             $releaseUrl = trim((string) config('clockwork.renegade.release_zip_url'));
             if ($releaseUrl !== '') {
-                return $this->fetchReleaseZipBytes($releaseUrl, 'Renegade');
+                return $this->fetchReleaseZipBytes($releaseUrl, 'Renegade', 'clockwork.renegade.release_zip_sha256');
             }
 
             throw new RuntimeException("Local Renegade plugin source not found at {$localPath}. Set CLOCKWORK_RENEGADE_LOCAL_PATH.");
@@ -327,58 +339,11 @@ class CompanionTarballBuilder
             throw new RuntimeException("Could not create zip file at {$zipFile}.");
         }
 
-        // Add root plugin files to clockwork-renegade/
         $zip->addFile($loader, 'clockwork-renegade/clockwork-renegade.php');
-        if (is_file($localPath.'/readme.txt')) {
-            $zip->addFile($localPath.'/readme.txt', 'clockwork-renegade/readme.txt');
-        }
-        if (is_file($localPath.'/uninstall.php')) {
-            $zip->addFile($localPath.'/uninstall.php', 'clockwork-renegade/uninstall.php');
-        }
-        if (is_file($localPath.'/LICENSE')) {
-            $zip->addFile($localPath.'/LICENSE', 'clockwork-renegade/LICENSE');
-        }
 
-        $topLevelFiles = [
-            'clockwork-renegade.php',
-            'readme.txt',
-            'uninstall.php',
-            'LICENSE',
-            'composer.json',
-            'composer.lock',
-            'phpunit.xml',
-            'README.md',
-        ];
-
-        $iter = new \RecursiveIteratorIterator(
-            new \RecursiveCallbackFilterIterator(
-                new \RecursiveDirectoryIterator($localPath, \FilesystemIterator::SKIP_DOTS),
-                function ($current) use ($localPath, $topLevelFiles) {
-                    $name = $current->getFilename();
-                    if ($current->isDir() && in_array($name, ['.git', 'vendor', 'node_modules', '.idea', '.vscode', '.github', '.githooks', '.phpunit.cache', 'bin', 'dist', 'tests'], true)) {
-                        return false;
-                    }
-                    if (str_starts_with($name, '._') || $name === '.DS_Store') {
-                        return false;
-                    }
-
-                    if ($current->getPath() === rtrim($localPath, '/') && in_array($name, $topLevelFiles, true)) {
-                        return false;
-                    }
-
-                    return true;
-                }
-            )
-        );
-
-        foreach ($iter as $item) {
-            /** @var \SplFileInfo $item */
-            if (! $item->isDir()) {
-                $relative = substr($item->getPathname(), strlen($localPath) + 1);
-                $zip->addFile($item->getPathname(), 'clockwork-renegade/'.$relative);
-            }
-        }
-
+        $this->eachReleaseFile($localPath, self::RENEGADE_RELEASE_ENTRIES, static function (string $from, string $relative) use ($zip): void {
+            $zip->addFile($from, 'clockwork-renegade/'.$relative);
+        });
         $zip->close();
         $bytes = file_get_contents($zipFile);
         @unlink($zipFile);
@@ -393,9 +358,21 @@ class CompanionTarballBuilder
     /**
      * Fetch a published WordPress plugin .zip package from GitHub Releases when
      * no local source repository checkout exists on disk (e.g. self-hosted
-     * Clockwork Control instances).
+     * Clockwork Control instances), and verify it before anything is built
+     * from it — these bytes are pushed to every site in the fleet.
+     *
+     * Verification, strongest first:
+     *   1. A pinned hash ($pinConfigKey, e.g. CLOCKWORK_COMPANION_RELEASE_ZIP_SHA256)
+     *      must match. This is the only check that holds if the release
+     *      itself is replaced, since a pin is set out of band.
+     *   2. Otherwise the release's `<zip>.sha256` sidecar (both plugins'
+     *      release workflows publish one) must be present and match. It
+     *      comes from the same place as the zip, so it catches corruption,
+     *      truncation and a swapped asset, not a compromised release.
+     *   3. With neither, the download is refused unless
+     *      clockwork.companion.release_zip_require_checksum is false.
      */
-    private function fetchReleaseZipBytes(string $url, string $label): string
+    private function fetchReleaseZipBytes(string $url, string $label, string $pinConfigKey): string
     {
         if (! str_starts_with(strtolower($url), 'https://')) {
             throw new RuntimeException("{$label} release zip URL must use HTTPS: {$url}");
@@ -421,7 +398,85 @@ class CompanionTarballBuilder
             throw new RuntimeException("{$label} release zip from {$url} is not a valid ZIP archive.");
         }
 
+        $actual = hash('sha256', $bytes);
+        $pinned = strtolower(trim((string) config($pinConfigKey)));
+
+        if ($pinned !== '') {
+            if (! hash_equals($pinned, $actual)) {
+                throw new RuntimeException(
+                    "{$label} release zip sha256 mismatch against the pinned hash (refusing to deploy). Expected {$pinned}, got {$actual} from {$url}."
+                );
+            }
+
+            return $bytes;
+        }
+
+        $published = $this->fetchPublishedSha256($url, $label);
+        if ($published !== null) {
+            if (! hash_equals($published, $actual)) {
+                throw new RuntimeException(
+                    "{$label} release zip sha256 mismatch against the release's .sha256 file (refusing to deploy). Expected {$published}, got {$actual} from {$url}."
+                );
+            }
+
+            return $bytes;
+        }
+
+        if ((bool) config('clockwork.companion.release_zip_require_checksum', true)) {
+            throw new RuntimeException(
+                "{$label} release zip from {$url} has no published .sha256 and no pinned hash is configured — refusing to deploy unverified code. "
+                ."Pin one with {$this->pinEnvName($pinConfigKey)}, or set CLOCKWORK_RELEASE_ZIP_REQUIRE_CHECKSUM=false to accept it unverified."
+            );
+        }
+
+        Log::warning('companion.release_zip_unverified', ['label' => $label, 'url' => $url, 'sha256' => $actual]);
+
         return $bytes;
+    }
+
+    /**
+     * The hash in the release's `<zip>.sha256` asset (`sha256sum` format:
+     * "<hex>  <name>"), or null when the release has none (404). Any other
+     * failure throws: an unreachable or unreadable checksum is not the same
+     * as a release that never published one.
+     */
+    private function fetchPublishedSha256(string $zipUrl, string $label): ?string
+    {
+        $queryAt = strpos($zipUrl, '?');
+        $sidecarUrl = $queryAt === false
+            ? $zipUrl.'.sha256'
+            : substr($zipUrl, 0, $queryAt).'.sha256'.substr($zipUrl, $queryAt);
+
+        SsrfGuard::assertPublic($sidecarUrl);
+        $response = Http::timeout(30)
+            ->withOptions([
+                'allow_redirects' => [
+                    'max' => 5,
+                    'strict' => true,
+                    'protocols' => ['https'],
+                    'on_redirect' => SsrfGuard::onRedirect(),
+                ],
+            ])
+            ->get($sidecarUrl);
+
+        if ($response->status() === 404) {
+            return null;
+        }
+        if ($response->failed()) {
+            throw new RuntimeException("{$label} release checksum fetch failed: HTTP {$response->status()} from {$sidecarUrl}");
+        }
+        if (preg_match('/^\s*([0-9a-fA-F]{64})\b/', $response->body(), $m) !== 1) {
+            throw new RuntimeException("{$label} release checksum at {$sidecarUrl} is not a sha256 line.");
+        }
+
+        return strtolower($m[1]);
+    }
+
+    private function pinEnvName(string $configKey): string
+    {
+        return str_starts_with($configKey, 'clockwork.renegade.')
+            ? 'CLOCKWORK_RENEGADE_RELEASE_ZIP_SHA256'
+            : 'CLOCKWORK_COMPANION_RELEASE_ZIP_SHA256';
     }
 
     /**
@@ -431,7 +486,7 @@ class CompanionTarballBuilder
      */
     private function acquireFromReleaseZipUrl(string $url): string
     {
-        $zipBytes = $this->fetchReleaseZipBytes($url, 'Companion');
+        $zipBytes = $this->fetchReleaseZipBytes($url, 'Companion', 'clockwork.companion.release_zip_sha256');
         $tmpZip = sys_get_temp_dir().'/clockwork-companion-release-'.Str::random(8).'.zip';
         $extractDir = sys_get_temp_dir().'/clockwork-companion-extract-'.Str::random(8);
 

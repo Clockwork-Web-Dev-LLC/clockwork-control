@@ -126,6 +126,7 @@ describe('Companion Download', function () {
         $fakeZipBytes = (new CompanionTarballBuilder)->buildPluginZipBytes($this->fakeSourceDir);
         Http::fake([
             'github.com/*/clockwork-companion.zip' => Http::response($fakeZipBytes, 200),
+            'github.com/*/clockwork-companion.zip.sha256' => Http::response(hash('sha256', $fakeZipBytes)."  clockwork-companion.zip\n", 200),
         ]);
 
         config([
@@ -143,6 +144,7 @@ describe('Companion Download', function () {
         $fakeZipBytes = (new CompanionTarballBuilder)->buildRenegadeZipBytes($this->fakeRenegadeDir);
         Http::fake([
             'github.com/*/clockwork-renegade.zip' => Http::response($fakeZipBytes, 200),
+            'github.com/*/clockwork-renegade.zip.sha256' => Http::response(hash('sha256', $fakeZipBytes)."  clockwork-renegade.zip\n", 200),
         ]);
 
         config([

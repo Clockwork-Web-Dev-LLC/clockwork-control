@@ -50,16 +50,14 @@ class MaintenanceController extends Controller
         $telemetryPayload = rescue(
             fn () => $telemetryBuilder->build(),
             fn () => [
-                'schema_version' => 1,
+                'schema_version' => 2,
                 'install_id' => 'pending-initial-run',
                 'sent_at' => now()->startOfHour()->toIso8601String(),
-                'sites_count' => 0,
-                'servers_count' => 0,
                 'sites_count_bucket' => '0',
                 'servers_count_bucket' => '0',
                 'modules_enabled' => [],
-                'module_site_counts' => [],
-                'module_server_counts' => [],
+                'module_site_count_buckets' => [],
+                'module_server_count_buckets' => [],
             ],
             report: false
         );

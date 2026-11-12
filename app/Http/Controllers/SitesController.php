@@ -1526,25 +1526,11 @@ class SitesController extends Controller
             return back()->with('status_error', "SSO mint failed: {$e->getMessage()}");
         }
 
-        if ($result['url'] === '') {
-            return back()->with('status_error', 'Companion returned an empty URL.');
-        }
-
+        // generateSsoLink() never hands back the URL as the site returned it:
+        // the URL is checked against the hosts on record for this site and
+        // rebuilt from its parts, and anything else throws above. That is the
+        // only reason it is safe to redirect the operator's browser to it.
         $loginUrl = $result['url'];
-        $loginScheme = strtolower((string) parse_url($loginUrl, PHP_URL_SCHEME));
-        $loginHost = (string) parse_url($loginUrl, PHP_URL_HOST);
-        if ($loginScheme !== 'https' || $loginHost === '' || ! ClockworkCompanionClient::isSameSiteHost($loginHost, $site->domain)) {
-            $logger->record(
-                actionType: ActionLog::TYPE_SSO_LOGIN,
-                summary: "SSO launch blocked: untrusted redirect host ({$loginHost}) for {$site->domain}.",
-                site: $site,
-                target: $login,
-                ok: false,
-                error: 'untrusted_sso_redirect_host',
-            );
-
-            return back()->with('status_error', 'Companion returned an untrusted SSO URL outside the site domain.');
-        }
 
         $logger->record(
             actionType: ActionLog::TYPE_SSO_LOGIN,

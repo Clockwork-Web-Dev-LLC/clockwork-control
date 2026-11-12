@@ -74,3 +74,50 @@ it('permits private IP literals when allowPrivateHosts is enabled', function () 
     SsrfGuard::assertPublic('https://192.168.1.1/');
     SsrfGuard::assertPublic('https://10.0.0.1/');
 })->throwsNoExceptions();
+
+it('resolves a host whose AAAA query fails as long as its A record resolves', function () {
+    SsrfGuard::useDnsQuery(fn (string $host, int $type) => $type === DNS_A ? [['ip' => '1.1.1.1']] : false);
+
+    expect(SsrfGuard::assertPublic('https://v4only.example/'))->toBe(['1.1.1.1']);
+});
+
+it('still fails when neither A nor AAAA resolves', function () {
+    SsrfGuard::useDnsQuery(fn () => false);
+
+    SsrfGuard::assertPublic('https://nowhere.example/');
+})->throws(RuntimeException::class, 'Could not resolve host');
+
+it('rejects a host when either record family points somewhere private', function () {
+    SsrfGuard::useDnsQuery(fn (string $host, int $type) => $type === DNS_A ? [['ip' => '1.1.1.1']] : [['ipv6' => 'fd00::1']]);
+
+    SsrfGuard::assertPublic('https://mixed.example/');
+})->throws(RuntimeException::class, 'fd00::1');
+
+it('accepts a DNS64-synthesised address for a public IPv4 host', function () {
+    SsrfGuard::useDnsQuery(fn (string $host, int $type) => $type === DNS_A ? [['ip' => '8.8.8.8']] : [['ipv6' => '64:ff9b::808:808']]);
+
+    expect(SsrfGuard::assertPublic('https://dns64.example/'))->toBe(['8.8.8.8', '64:ff9b::808:808']);
+});
+
+it('rejects a local-use NAT64 address', function () {
+    SsrfGuard::assertPublic('https://[64:ff9b:1::a9fe:a9fe]/');
+})->throws(RuntimeException::class);
+
+it('pins the validated addresses for cURL so the name is not resolved twice', function () {
+    SsrfGuard::fake(['pinned.example' => ['9.9.9.9', '2001:4860:4860::8888']]);
+
+    expect(SsrfGuard::pinnedOptions('https://pinned.example/wp-json/x'))
+        ->toBe(['curl' => [CURLOPT_RESOLVE => ['pinned.example:443:9.9.9.9,[2001:4860:4860::8888]']]]);
+    expect(SsrfGuard::pinnedOptions('https://pinned.example:8443/'))
+        ->toBe(['curl' => [CURLOPT_RESOLVE => ['pinned.example:8443:9.9.9.9,[2001:4860:4860::8888]']]]);
+});
+
+it('pins nothing for an IP literal or when private hosts are allowed, and still refuses a private host', function () {
+    SsrfGuard::fake(['private.example' => ['10.0.0.5']]);
+
+    expect(SsrfGuard::pinnedOptions('https://8.8.8.8/'))->toBe([]);
+    expect(fn () => SsrfGuard::pinnedOptions('https://private.example/'))->toThrow(RuntimeException::class);
+
+    SsrfGuard::allowPrivateHosts();
+    expect(SsrfGuard::pinnedOptions('https://private.example/'))->toBe([]);
+});

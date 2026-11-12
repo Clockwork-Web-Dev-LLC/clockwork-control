@@ -335,6 +335,16 @@ return [
             'https://github.com/Clockwork-Web-Dev-LLC/clockwork-companion/releases/latest/download/clockwork-companion.zip',
         ),
 
+        // Release zips are verified before they reach any site: against this
+        // pinned sha256 when set, otherwise against the release's published
+        // `<zip>.sha256`. With neither, the download is refused unless
+        // require_checksum is false. On by default because both plugins'
+        // releases publish the sidecar, so a missing one means something is
+        // wrong, and the bytes go to every site in the fleet.
+        // release_zip_require_checksum applies to Renegade's release zip too.
+        'release_zip_sha256' => env('CLOCKWORK_COMPANION_RELEASE_ZIP_SHA256'),
+        'release_zip_require_checksum' => (bool) env('CLOCKWORK_RELEASE_ZIP_REQUIRE_CHECKSUM', true),
+
         // Local path to the source repo for development (rsync mode). Defaults to
         // ~/Projects/clockwork-companion. env('HOME') is null under Herd's php-fpm
         // (no shell env), so resolve via passwd first and fall back to env('HOME').
@@ -379,6 +389,10 @@ return [
             'CLOCKWORK_RENEGADE_RELEASE_ZIP_URL',
             'https://github.com/Clockwork-Web-Dev-LLC/clockwork-renegade/releases/latest/download/clockwork-renegade.zip',
         ),
+
+        // Optional pinned sha256 for the release zip; see
+        // companion.release_zip_require_checksum above.
+        'release_zip_sha256' => env('CLOCKWORK_RENEGADE_RELEASE_ZIP_SHA256'),
 
         // Local path to the source repo for development. Defaults to
         // ~/Projects/clockwork-renegade.
@@ -566,8 +580,11 @@ return [
     ],
 
     // Anonymous usage telemetry — enabled by default, easily disabled anytime.
-    // Sends only a bucketed site count and list of enabled module IDs.
-    // Never domains, IPs, emails, database contents, or any identifying data.
+    // Sends only a random install ID (generated once, derived from nothing on
+    // this install), the site and server counts as ranges (e.g. "6-25"), and
+    // the enabled module IDs with a site/server count range for each — see
+    // TelemetryPayloadBuilder. Never exact counts, domains, IPs, emails,
+    // database contents, or any other identifying data.
     // See resources/docs/reference/env-vars.md for the full disclosure.
     'telemetry' => [
         'enabled' => (bool) env('CLOCKWORK_TELEMETRY_ENABLED', true),
