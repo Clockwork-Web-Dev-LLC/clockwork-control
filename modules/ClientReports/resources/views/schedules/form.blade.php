@@ -48,6 +48,17 @@
             </div>
         @endif
 
+        @if ($schedule->exists && $schedule->needsRecipientReview())
+            <div class="card p-4 mb-6 status-orange text-xs space-y-1">
+                <div class="font-semibold flex items-center gap-1.5">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                    <span>Check the recipients</span>
+                </div>
+                <p>{{ $schedule->recipients_review_reason }}</p>
+                <p>This schedule's unsent reports are held for review until you save this form. Saving confirms the recipients below and updates those reports to match.</p>
+            </div>
+        @endif
+
         <form method="POST" action="{{ $schedule->exists ? route('client-reports.schedules.update', $schedule) : route('client-reports.schedules.store') }}" class="space-y-6">
             @csrf
             @if ($schedule->exists)

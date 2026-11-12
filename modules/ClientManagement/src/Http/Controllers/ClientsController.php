@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\View\View;
 use Modules\ClientManagement\Models\Client;
 use Modules\ClientReports\Models\ClientReport;
+use Modules\ClientReports\Services\UnsentReportRecipients;
 
 class ClientsController extends Controller
 {
@@ -86,12 +87,14 @@ class ClientsController extends Controller
             'notes' => $validated['notes'] ?? null,
         ]);
 
+        $moved = [];
         if (! empty($validated['site_ids'])) {
+            $moved = $this->sitesNotOwnedBy($client, $validated['site_ids']);
             Site::whereIn('id', $validated['site_ids'])->update(['client_id' => $client->id]);
         }
 
         return redirect()->route('clients.show', $client)
-            ->with('status', "Client '{$client->name}' created successfully.");
+            ->with('status', "Client '{$client->name}' created successfully.".$this->recipientReviewNote($moved));
     }
 
     /**
@@ -138,6 +141,8 @@ class ClientsController extends Controller
         ]);
 
         $additionalEmails = $this->parseEmails($validated['additional_emails'] ?? null);
+        $contactsBefore = $client->allRecipients();
+        $affected = [];
 
         $client->update([
             'name' => $validated['name'],
@@ -152,6 +157,13 @@ class ClientsController extends Controller
         if (array_key_exists('site_ids', $validated)) {
             $selectedSiteIds = array_map('intval', $validated['site_ids'] ?? []);
 
+            // Sites this changes hands for: the ones dropped, and the ones
+            // taken over from another client or from nobody.
+            $affected = [
+                ...Site::where('client_id', $client->id)->whereNotIn('id', $selectedSiteIds)->pluck('id')->all(),
+                ...$this->sitesNotOwnedBy($client, $selectedSiteIds),
+            ];
+
             // Detach sites no longer selected
             Site::where('client_id', $client->id)
                 ->whereNotIn('id', $selectedSiteIds)
@@ -163,8 +175,14 @@ class ClientsController extends Controller
             }
         }
 
+        // New contact addresses reach none of the report schedules by
+        // themselves, so every site of this client is checked as well.
+        if ($client->allRecipients() !== $contactsBefore) {
+            $affected = [...$affected, ...Site::where('client_id', $client->id)->pluck('id')->all()];
+        }
+
         return redirect()->route('clients.show', $client)
-            ->with('status', 'Client profile updated successfully.');
+            ->with('status', 'Client profile updated successfully.'.$this->recipientReviewNote($affected));
     }
 
     /**
@@ -173,10 +191,12 @@ class ClientsController extends Controller
     public function destroy(Client $client): RedirectResponse
     {
         $name = $client->name;
+        // The database unassigns the client's sites as it goes.
+        $siteIds = Site::where('client_id', $client->id)->pluck('id')->all();
         $client->delete();
 
         return redirect()->route('clients.index')
-            ->with('status', "Client '{$name}' deleted successfully.");
+            ->with('status', "Client '{$name}' deleted successfully.".$this->recipientReviewNote($siteIds));
     }
 
     /**
@@ -189,9 +209,12 @@ class ClientsController extends Controller
         ]);
 
         $site = Site::findOrFail($validated['site_id']);
-        $site->update(['client_id' => $client->id]);
+        $changed = $site->client_id !== $client->id;
+        // client_id isn't mass-assignable on Site, so update() would drop it
+        // without a word and the site would never move.
+        $site->forceFill(['client_id' => $client->id])->save();
 
-        return back()->with('status', "Assigned {$site->domain} to {$client->name}.");
+        return back()->with('status', "Assigned {$site->domain} to {$client->name}.".$this->recipientReviewNote($changed ? [$site->id] : []));
     }
 
     /**
@@ -199,11 +222,51 @@ class ClientsController extends Controller
      */
     public function unassignSite(Client $client, Site $site): RedirectResponse
     {
-        if ($site->client_id === $client->id) {
-            $site->update(['client_id' => null]);
+        $changed = $site->client_id === $client->id;
+        if ($changed) {
+            $site->forceFill(['client_id' => null])->save();
         }
 
-        return back()->with('status', "Unassigned {$site->domain} from {$client->name}.");
+        return back()->with('status', "Unassigned {$site->domain} from {$client->name}.".$this->recipientReviewNote($changed ? [$site->id] : []));
+    }
+
+    /**
+     * Which of these sites belong to someone else (or to nobody) right now.
+     *
+     * @param  array<int, int|string>  $siteIds
+     * @return list<int>
+     */
+    protected function sitesNotOwnedBy(Client $client, array $siteIds): array
+    {
+        if ($siteIds === []) {
+            return [];
+        }
+
+        return Site::whereIn('id', $siteIds)
+            ->where(fn ($q) => $q->whereNull('client_id')->orWhere('client_id', '!=', $client->id))
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
+    /**
+     * A report schedule's recipients are a copy of the client's contacts
+     * taken when the schedule was set up. After the client (or their
+     * addresses) changed for these sites, that copy may be the previous
+     * client's, so the schedules are flagged and their unsent reports held
+     * until an operator has checked them. Nothing is re-pointed by guesswork.
+     *
+     * @param  array<int, int>  $siteIds  sites whose client or client contacts just changed
+     * @return string a sentence for the status message, or ''
+     */
+    protected function recipientReviewNote(array $siteIds): string
+    {
+        $flagged = app(UnsentReportRecipients::class)->clientChangedForSites($siteIds);
+
+        return $flagged > 0
+            ? " {$flagged} report ".($flagged === 1 ? 'schedule still sends' : 'schedules still send')
+                .' to the earlier contacts: unsent reports are held until you check the recipients under Client reports → Scheduling.'
+            : '';
     }
 
     /**

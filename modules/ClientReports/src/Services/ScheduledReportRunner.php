@@ -123,6 +123,12 @@ class ScheduledReportRunner
 
                 return new ScheduledReportRun($report, isDraft: true, resumed: $resumed, heldReasons: $reasons);
             }
+        } elseif ($schedule->needsRecipientReview() && $report->status !== ClientReport::STATUS_SENT) {
+            // Part of the list already has it, and the rest of the list is
+            // waiting for an operator's check: don't finish the send here.
+            $schedule->advanceNextRun();
+
+            return new ScheduledReportRun($report, isDraft: true, resumed: $resumed, heldReasons: [(string) $schedule->recipients_review_reason]);
         }
 
         $pending = ClientReport::addressesWithout(ClientReport::uniqueAddresses($recipients), $report->sent_to ?? []);
@@ -273,6 +279,13 @@ class ScheduledReportRunner
         $reasons = ReportReviewFlags::reasons($report->sections_data ?? []);
         if ($firstReport) {
             array_unshift($reasons, self::FIRST_REPORT_REASON);
+        }
+        // The schedule's recipients are waiting for an operator's check
+        // (the site changed client, say): whatever is compiled meanwhile is
+        // held with that reason, however clean the report itself is.
+        $schedule = $report->schedule;
+        if ($schedule !== null && $schedule->needsRecipientReview()) {
+            array_unshift($reasons, (string) $schedule->recipients_review_reason);
         }
         if ($reasons !== []) {
             $data = $report->sections_data;

@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
+use Modules\ClientReports\Services\UnsentReportRecipients;
 
 /**
  * @property int $id
@@ -17,6 +18,7 @@ use Illuminate\Support\Carbon;
  * @property array $recipients
  * @property bool $is_enabled
  * @property ?Carbon $recipients_changed_at when recipients, frequency or is_enabled last really changed
+ * @property ?string $recipients_review_reason why an operator must check the recipients before anything is sent, or null
  * @property ?Carbon $last_sent_at
  * @property ?Carbon $next_run_at
  * @property ?Carbon $created_at
@@ -36,6 +38,13 @@ class ClientReportSchedule extends Model
 
     public const FREQUENCY_MONTHLY = 'monthly';
 
+    /**
+     * recipients_review_reason when the site moved to another client, or its
+     * client's contact addresses changed: the recipients are a copy taken
+     * when the schedule was set up, so they may now be someone else's.
+     */
+    public const REVIEW_CLIENT_CHANGED = 'This site\'s client, or the client\'s contact addresses, changed after the report recipients were set. Check the schedule\'s recipients and save it to confirm them.';
+
     protected $table = 'client_report_schedules';
 
     protected $fillable = [
@@ -46,6 +55,7 @@ class ClientReportSchedule extends Model
         'recipients',
         'is_enabled',
         'recipients_changed_at',
+        'recipients_review_reason',
         'last_sent_at',
         'next_run_at',
     ];
@@ -78,6 +88,21 @@ class ClientReportSchedule extends Model
                 $schedule->recipients_changed_at = $schedule->freshTimestamp();
             }
         });
+
+        // A report that is compiled but not yet sent keeps its own copy of
+        // the recipients, and Send emails that copy. Whatever changed the
+        // schedule's list (the edit form, a client's edit in wp-admin, a CSV
+        // import), the unsent copies follow here, so no caller can forget.
+        static::saved(function (self $schedule) {
+            if ($schedule->wasChanged(['recipients', 'recipients_review_reason'])) {
+                app(UnsentReportRecipients::class)->bringInLine($schedule);
+            }
+        });
+    }
+
+    public function needsRecipientReview(): bool
+    {
+        return $this->recipients_review_reason !== null && $this->recipients_review_reason !== '';
     }
 
     public function site(): BelongsTo
