@@ -101,7 +101,7 @@ class AppServiceProvider extends ServiceProvider
             try {
                 if (app(ModuleStateResolver::class)->isEnabled('ai-remedy')) {
                     $data['aiRemedyReviewCount'] = AiRemedyRun::query()
-                        ->where('actor', 'interactive')
+                        ->whereIn('actor', AiRemedyRun::REVIEWABLE_ACTORS)
                         ->whereIn('status', [AiRemedyRun::STATUS_ANALYZED, AiRemedyRun::STATUS_PENDING])
                         ->where('started_at', '>=', now()->subHours(24))
                         ->count();

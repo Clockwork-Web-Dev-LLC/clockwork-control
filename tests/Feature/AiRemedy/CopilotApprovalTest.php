@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Modules\AiRemedy\Models\AiRemedyRun;
 use Modules\AiRemedy\Services\OpenRouterClient;
+use Modules\AiRemedy\Services\RemedyExecutor;
 use Modules\AiRemedy\Services\RunApprovalPolicy;
 use Modules\AiRemedy\Services\ServerSiteContext;
 use Modules\AiRemedy\Services\ServerTelemetryCollector;
@@ -537,4 +538,52 @@ test('operators cannot hide runs', function () {
     $this->actingAs(User::factory()->operator()->create())
         ->post(route('ai-remedy.runs.hide'), ['ids' => [$run->id]])->assertForbidden();
     expect($run->fresh()->hidden_at)->toBeNull();
+});
+
+test('an admin can approve and run a held Auto-Heal fix that is not Tier 1', function () {
+    $executed = [];
+    airFakeSsh($executed);
+    $run = airCopilotRun($this->server, ['actor' => 'autonomous', 'proposed_commands' => [AIR_TIER1_A, AIR_TIER2]]);
+
+    $review = app(RunApprovalPolicy::class)->review($run, $this->admin);
+    expect($review['can_execute'])->toBeTrue();
+
+    $this->actingAs($this->admin)->postJson(route('ai-remedy.execute', $run), [
+        'selected' => [['index' => 0, 'command' => AIR_TIER1_A], ['index' => 1, 'command' => AIR_TIER2]],
+    ])->assertOk();
+
+    expect($executed)->toBe([AIR_TIER1_A, AIR_TIER2])
+        ->and($run->fresh()->status)->toBe(AiRemedyRun::STATUS_RESOLVED)
+        ->and(ActionLog::sole()->details['approved_by_user_id'])->toBe($this->admin->id);
+});
+
+test('unattended Auto-Heal checks the commands it is about to run, not only the proposal', function () {
+    $executed = [];
+    airFakeSsh($executed);
+    $run = airCopilotRun($this->server, ['actor' => 'autonomous', 'proposed_commands' => [AIR_TIER1_A]]);
+
+    $result = app(RemedyExecutor::class)
+        ->execute($run, ['sudo -u example wp cache flush --path=/var/www/guessed']);
+
+    expect($result['ok'])->toBeFalse()
+        ->and($executed)->toBe([])
+        ->and($run->fresh()->error_message)->toContain('held for review')
+        ->and($run->fresh()->status)->toBe(AiRemedyRun::STATUS_ANALYZED);
+});
+
+test('held Auto-Heal runs appear under needs review and expire like Copilot runs', function () {
+    $held = airCopilotRun($this->server, ['actor' => 'autonomous', 'started_at' => now()->subHours(25)]);
+    $copilot = airCopilotRun($this->server, ['started_at' => now()->subHours(25)]);
+    $manual = airCopilotRun($this->server, ['actor' => 'manual', 'started_at' => now()->subHours(25)]);
+
+    $this->actingAs($this->admin)->get(route('ai-remedy.index', ['status' => 'needs_review']))
+        ->assertOk()
+        ->assertViewHas('needsReviewCount', 2)
+        ->assertViewHas('runs', fn ($runs) => collect($runs->items())->pluck('id')->sort()->values()->all() === [$held->id, $copilot->id]);
+
+    $this->artisan('clockwork:ai-remedy-expire-unreviewed')->assertSuccessful();
+
+    expect($held->fresh()->status)->toBe(AiRemedyRun::STATUS_EXPIRED)
+        ->and($copilot->fresh()->status)->toBe(AiRemedyRun::STATUS_EXPIRED)
+        ->and($manual->fresh()->status)->toBe(AiRemedyRun::STATUS_ANALYZED);
 });

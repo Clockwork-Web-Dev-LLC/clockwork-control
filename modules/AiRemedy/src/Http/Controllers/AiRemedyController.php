@@ -44,7 +44,7 @@ class AiRemedyController extends Controller
 
         if ($status = $request->input('status')) {
             if ($status === 'needs_review') {
-                $query->where('actor', 'interactive')
+                $query->whereIn('actor', AiRemedyRun::REVIEWABLE_ACTORS)
                     ->whereIn('status', [AiRemedyRun::STATUS_ANALYZED, AiRemedyRun::STATUS_PENDING]);
             } else {
                 $query->where('status', $status);
@@ -72,7 +72,7 @@ class AiRemedyController extends Controller
         }
 
         $needsReviewCount = AiRemedyRun::query()
-            ->where('actor', 'interactive')
+            ->whereIn('actor', AiRemedyRun::REVIEWABLE_ACTORS)
             ->whereIn('status', [AiRemedyRun::STATUS_ANALYZED, AiRemedyRun::STATUS_PENDING])
             ->whereNull('hidden_at')
             ->count();

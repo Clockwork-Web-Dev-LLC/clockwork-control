@@ -85,13 +85,16 @@ class RunApprovalPolicy
      * applies (including targeting a real site on the server), since nobody
      * sees an autonomous run's commands before they execute.
      */
-    public function autoExecuteBlockedReason(AiRemedyRun $run): ?string
+    /**
+     * @param  list<string>|null  $commands  The commands about to run, when they differ from the proposal
+     */
+    public function autoExecuteBlockedReason(AiRemedyRun $run, ?array $commands = null): ?string
     {
         if ($run->actor !== 'autonomous') {
             return 'Only Autonomous Self-Healing runs execute without review.';
         }
 
-        $review = $this->review($run);
+        $review = $this->review($run, null, $commands);
         if (! $review['executable']) {
             return $review['blocked_reason'];
         }
@@ -168,13 +171,16 @@ class RunApprovalPolicy
      *     commands: list<array{index: int, command: string, tier: string, allowed: bool, reason: ?string, route: string, suggestion: ?string}>
      * }
      */
-    public function review(AiRemedyRun $run, ?User $user = null): array
+    /**
+     * @param  list<string>|null  $toRun  Classify these instead of the proposed commands
+     */
+    public function review(AiRemedyRun $run, ?User $user = null, ?array $toRun = null): array
     {
         $blocked = $this->blockedReason($run);
 
         $server = $run->server;
         $commands = [];
-        foreach (array_values($run->proposed_commands ?? []) as $index => $command) {
+        foreach (array_values($toRun ?? $run->proposed_commands ?? []) as $index => $command) {
             $command = (string) $command;
             $result = $this->guard->evaluate($command);
             $allowed = $result['allowed'];

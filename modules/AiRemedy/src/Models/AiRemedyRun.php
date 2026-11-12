@@ -110,6 +110,12 @@ class AiRemedyRun extends Model
 
     public const TRIGGER_MANUAL_AUDIT = 'manual_audit';
 
+    /**
+     * Actors whose analyzed runs wait for a human: Copilot runs, and Auto-Heal
+     * runs whose fix was not Tier 1 so it was held instead of executed.
+     */
+    public const REVIEWABLE_ACTORS = ['interactive', 'autonomous'];
+
     protected $table = 'ai_remedy_runs';
 
     protected $fillable = [
