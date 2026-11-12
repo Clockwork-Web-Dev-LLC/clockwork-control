@@ -3,6 +3,7 @@
 namespace App\Services\Security;
 
 use App\Models\ActionLog;
+use App\Models\SiteCoreChecksumAllowlist;
 use App\Models\SiteSecurityScan;
 use App\Services\ActionLog\ActionLogger;
 use App\Services\Chat\ChatNotifier;
@@ -94,6 +95,10 @@ class SecurityScanRecorder
             'elapsed_ms' => $r->elapsedMs,
         ]);
 
+        if ($r->scanType === SiteSecurityScan::TYPE_CORE_CHECKSUMS) {
+            $this->recordFirstAllowlistHashes($r);
+        }
+
         if ($r->hasMalwareHit && ! $previouslyHadMalwareHit) {
             try {
                 $this->chat->malwareFindingDetected($r->site, $row);
@@ -154,6 +159,43 @@ class SecurityScanRecorder
         );
 
         return $row;
+    }
+
+    /**
+     * Allowlist entries from before content hashes existed have none. Take
+     * the first hash a scan reads for such a path as the approved content
+     * (trust on first use); from then on a change to the file is reported.
+     */
+    private function recordFirstAllowlistHashes(SecurityScanResult $r): void
+    {
+        $hashes = $r->details['file_hashes'] ?? null;
+        if (! is_array($hashes) || $hashes === []) {
+            return;
+        }
+
+        $buckets = [
+            SiteCoreChecksumAllowlist::BUCKET_MODIFIED => (array) ($r->details['modified'] ?? []),
+            SiteCoreChecksumAllowlist::BUCKET_UNEXPECTED => (array) ($r->details['should_not_exist'] ?? []),
+        ];
+
+        $entries = SiteCoreChecksumAllowlist::query()
+            ->where('site_id', $r->site->id)
+            ->whereNull('sha256')
+            ->whereIn('path', array_keys($hashes))
+            ->get();
+
+        foreach ($entries as $entry) {
+            $hash = $hashes[$entry->path] ?? null;
+            if (! is_string($hash) || preg_match('/^[0-9a-f]{64}$/', $hash) !== 1) {
+                continue;
+            }
+            $inBucket = $entry->bucket === SiteCoreChecksumAllowlist::BUCKET_ANY
+                ? in_array($entry->path, array_merge(...array_values($buckets)), true)
+                : in_array($entry->path, $buckets[$entry->bucket] ?? [], true);
+            if ($inBucket) {
+                $entry->forceFill(['sha256' => $hash, 'sha256_recorded_at' => Carbon::now()])->save();
+            }
+        }
     }
 
     /**

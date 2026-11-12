@@ -239,6 +239,9 @@ class SecurityScansController extends Controller
             [
                 'reason' => $data['reason'] ?? null,
                 'added_by_user_id' => $request->user()?->id,
+                // The content being approved (null → recorded by the next scan).
+                'sha256' => $hash = $allowlist->hashForAllowlisting($site, $data['path']),
+                'sha256_recorded_at' => $hash !== null ? now() : null,
             ],
         );
 

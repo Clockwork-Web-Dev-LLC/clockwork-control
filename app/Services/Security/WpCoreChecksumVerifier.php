@@ -82,6 +82,9 @@ class WpCoreChecksumVerifier
     /** Pressable's fixed document root — see PressableCompanionInstaller::DOCROOT. */
     private const PRESSABLE_DOCROOT = '/srv/htdocs';
 
+    /** Reported files hashed per scan over SSH or a command runner. */
+    private const MAX_HASHED_PATHS = 200;
+
     /** Files hashed per scan on Pressable (output budget, see verifyViaPressable()). */
     private const PRESSABLE_PROBE_MAX_PATHS = 5;
 
@@ -442,18 +445,31 @@ class WpCoreChecksumVerifier
         // Filter known-safe "unexpected" files — legitimate WP 7 additions
         // that the WP-CLI checksum manifest hasn't caught up to yet — but only
         // once the site is known to run 7.0+. The version comes from the
-        // Companion snapshot; without one it is read from the site itself
-        // (one extra remote command, only when such a file was reported).
+        // Companion snapshot; without one it is read from the site itself.
+        //
+        // The same single extra command hashes every reported modified or
+        // unexpected file, so an allowlist entry can be tied to the content
+        // that was approved (CoreChecksumAllowlist) and a later change to an
+        // allowlisted file is reported again. It runs only when the scan
+        // reported something, so a clean site costs nothing extra.
         $ignoredUnexpected = [];
         $ignoredAiClient = 0;
         $ignoredHtaccess = 0;
-        $candidates = array_filter($shouldNotExist, fn (string $f) => self::knownSafeKind($f) !== null);
-        $wpVersion = null;
-        if ($candidates !== []) {
-            $wpVersion = self::snapshotWpVersion($site);
-            if ($wpVersion === null && $probe !== null) {
-                $wpVersion = ($probe([])['version'] ?? null);
-            }
+        $candidates = array_values(array_filter($shouldNotExist, fn (string $f) => self::knownSafeKind($f) !== null));
+        $wpVersion = $candidates !== [] ? self::snapshotWpVersion($site) : null;
+        $needVersion = $candidates !== [] && $wpVersion === null;
+        $exemptKnown = $wpVersion !== null && self::isAtLeast($wpVersion, self::KNOWN_SAFE_UNEXPECTED_MIN_WP);
+        $hashPaths = array_values(array_unique(array_merge(
+            $modified,
+            $exemptKnown ? array_values(array_diff($shouldNotExist, $candidates)) : $shouldNotExist,
+        )));
+        $hashPaths = array_slice($hashPaths, 0, self::MAX_HASHED_PATHS);
+        $probed = null;
+        if ($probe !== null && ($hashPaths !== [] || $needVersion)) {
+            $probed = $probe($hashPaths);
+        }
+        if ($needVersion) {
+            $wpVersion = $probed['version'] ?? null;
         }
         $exemptionsApply = $wpVersion !== null && self::isAtLeast($wpVersion, self::KNOWN_SAFE_UNEXPECTED_MIN_WP);
         if ($exemptionsApply) {
@@ -473,6 +489,7 @@ class WpCoreChecksumVerifier
         }
 
         $totalFlagged = count($modified) + count($missing) + count($shouldNotExist);
+        $fileHashes = array_intersect_key($probed['hashes'] ?? [], array_flip(array_merge($modified, $shouldNotExist)));
 
         if ($totalFlagged > 0) {
             return $this->result($site, SiteSecurityScan::STATUS_ISSUES_FOUND,
@@ -485,6 +502,9 @@ class WpCoreChecksumVerifier
                     'wp_path' => $wpPath,
                     'exit' => $exit,
                     'wp_version' => $wpVersion,
+                    // path => sha256 of the reported file as it is now;
+                    // absent when it could not be read.
+                    'file_hashes' => $fileHashes,
                 ], fn ($v) => $v !== null),
                 elapsedMs: $elapsed,
             );

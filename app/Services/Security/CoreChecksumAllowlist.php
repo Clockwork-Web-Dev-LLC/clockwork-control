@@ -17,6 +17,14 @@ use Illuminate\Support\Collection;
  * regardless of which list it appears in; bucket='modified' only suppresses
  * 'modified' findings for that path. See SiteCoreChecksumAllowlist for the
  * bucket constants.
+ *
+ * Content-aware: an entry that recorded the file's sha256 when it was
+ * allowlisted only covers a modified/unexpected finding while the scan saw
+ * that same content (scan details.file_hashes). A file allowlisted for a
+ * host patch that later changes — a backdoor appended to it — counts as a
+ * finding again, and so does one the scan could not hash. Entries without
+ * a recorded hash (rows from before hashes existed) cover the path until
+ * SecurityScanRecorder records one from the next scan (trust on first use).
  */
 class CoreChecksumAllowlist
 {
@@ -42,29 +50,29 @@ class CoreChecksumAllowlist
             ->where('site_id', $site->id)
             ->get();
 
-        $allowedFor = function (string $bucket) use ($allowlist): array {
-            return $allowlist
-                ->filter(fn ($e) => $e->bucket === $bucket || $e->bucket === SiteCoreChecksumAllowlist::BUCKET_ANY)
-                ->pluck('path')
-                ->all();
-        };
+        $hashes = $this->hashesFromScan($scan);
+        $changed = [];
 
-        $partition = function (array $paths, array $allowed): array {
+        $partition = function (array $paths, string $bucket) use ($allowlist, $hashes, &$changed): array {
             $out = ['kept' => [], 'allowlisted' => []];
             foreach ($paths as $p) {
-                if (in_array($p, $allowed, true)) {
+                $result = $this->coverage($allowlist, $p, $bucket, $hashes);
+                if ($result === 'covered') {
                     $out['allowlisted'][] = $p;
                 } else {
                     $out['kept'][] = $p;
+                    if ($result === 'changed') {
+                        $changed[] = $p;
+                    }
                 }
             }
 
             return $out;
         };
 
-        $m = $partition($modified, $allowedFor(SiteCoreChecksumAllowlist::BUCKET_MODIFIED));
-        $miss = $partition($missing, $allowedFor(SiteCoreChecksumAllowlist::BUCKET_MISSING));
-        $u = $partition($unexpected, $allowedFor(SiteCoreChecksumAllowlist::BUCKET_UNEXPECTED));
+        $m = $partition($modified, SiteCoreChecksumAllowlist::BUCKET_MODIFIED);
+        $miss = $partition($missing, SiteCoreChecksumAllowlist::BUCKET_MISSING);
+        $u = $partition($unexpected, SiteCoreChecksumAllowlist::BUCKET_UNEXPECTED);
 
         $totalKept = count($m['kept']) + count($miss['kept']) + count($u['kept']);
 
@@ -79,7 +87,56 @@ class CoreChecksumAllowlist
             ],
             'has_unallowlisted' => $totalKept > 0,
             'total_unallowlisted' => $totalKept,
+            // Allowlisted paths whose content no longer matches what was
+            // allowlisted (or could not be hashed this scan).
+            'changed_since_allowlisted' => $changed,
         ];
+    }
+
+    /**
+     * 'covered', 'changed' (an entry matches the path and bucket but not the
+     * file's content), or 'none'.
+     *
+     * @param  Collection<int, SiteCoreChecksumAllowlist>  $entries
+     * @param  array<string, string>  $hashes
+     */
+    private function coverage(Collection $entries, string $path, string $bucket, array $hashes): string
+    {
+        $result = 'none';
+        foreach ($entries as $e) {
+            if ($e->path !== $path || ($e->bucket !== $bucket && $e->bucket !== SiteCoreChecksumAllowlist::BUCKET_ANY)) {
+                continue;
+            }
+            if ($bucket === SiteCoreChecksumAllowlist::BUCKET_MISSING || $e->sha256 === null || $e->sha256 === '') {
+                return 'covered';
+            }
+            if (isset($hashes[$path]) && hash_equals((string) $e->sha256, $hashes[$path])) {
+                return 'covered';
+            }
+            $result = 'changed';
+        }
+
+        return $result;
+    }
+
+    /**
+     * @return array<string, string> path => sha256 the scan read
+     */
+    private function hashesFromScan(?SiteSecurityScan $scan): array
+    {
+        $hashes = $scan?->details['file_hashes'] ?? [];
+
+        return is_array($hashes) ? array_filter($hashes, fn ($h, $p) => is_string($p) && is_string($h), ARRAY_FILTER_USE_BOTH) : [];
+    }
+
+    /**
+     * The hash an operator approves when allowlisting $path now: what the
+     * site's latest scan read for it, or null when it wasn't hashed (the
+     * next scan then records one).
+     */
+    public function hashForAllowlisting(Site $site, string $path): ?string
+    {
+        return $this->hashesFromScan($site->latestChecksumScan)[$path] ?? null;
     }
 
     /**
@@ -102,24 +159,17 @@ class CoreChecksumAllowlist
         return collect($scans)
             ->filter(function (SiteSecurityScan $scan) use ($allowlistBySite) {
                 $entries = $allowlistBySite->get($scan->site_id, collect());
-                $allowedAny = $entries->where('bucket', SiteCoreChecksumAllowlist::BUCKET_ANY)->pluck('path')->all();
-                $allowedFor = fn (string $b) => $entries
-                    ->whereIn('bucket', [$b, SiteCoreChecksumAllowlist::BUCKET_ANY])
-                    ->pluck('path')
-                    ->all();
+                $hashes = $this->hashesFromScan($scan);
 
-                $unallowlistedExists = false;
-                foreach (['modified' => 'modified', 'missing' => 'missing', 'should_not_exist' => 'unexpected'] as $detailKey => $bucket) {
+                foreach (['modified' => SiteCoreChecksumAllowlist::BUCKET_MODIFIED, 'missing' => SiteCoreChecksumAllowlist::BUCKET_MISSING, 'should_not_exist' => SiteCoreChecksumAllowlist::BUCKET_UNEXPECTED] as $detailKey => $bucket) {
                     foreach ($this->bucketFromScan($scan, $detailKey) as $path) {
-                        $allowed = array_merge($allowedAny, $allowedFor($bucket));
-                        if (! in_array($path, $allowed, true)) {
-                            $unallowlistedExists = true;
-                            break 2;
+                        if ($this->coverage($entries, $path, $bucket, $hashes) !== 'covered') {
+                            return false;
                         }
                     }
                 }
 
-                return ! $unallowlistedExists;
+                return true;
             })
             ->pluck('site_id');
     }
