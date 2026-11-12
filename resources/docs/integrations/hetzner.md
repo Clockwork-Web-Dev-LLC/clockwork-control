@@ -2,10 +2,10 @@
 title: Hetzner Cloud
 section: Integrations
 order: 11
-updated: 2026-09-28
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [integrations, hetzner, monitoring]
-tracks: [modules/Hetzner/src/**, app/Console/Commands/PollServers.php, app/Console/Commands/HetznerTest.php]
+tracks: [modules/Core/src/Contracts/ReportsInstanceStates.php, modules/Hetzner/src/**, app/Console/Commands/PollServers.php, app/Console/Commands/HetznerTest.php]
 ---
 
 The second cloud provider Clockwork pulls metrics from, alongside DigitalOcean and [Azure](/docs/integrations/azure). Same role: read-only, monitoring-only, never used for power actions. When a Hetzner server turns RED or spikes past the CPU threshold, `clockwork:poll-servers` automatically hands off to [AiRemedy](/docs/features/ai-remedy) for continuous automated root-cause diagnosis.
@@ -71,7 +71,13 @@ The metrics payload shape is `metrics.time_series.<key>.values = [[unix_ts, "str
 | Cadence | Command |
 |---|---|
 | every 5 min | `clockwork:poll-servers` — pulls CPU%, evaluates green/yellow/red. Same job as DO; one tick per server, branched by provider. |
-| daily 03:30 | `clockwork:import-spinupwp` — cross-references SpinupWP servers tagged `provider_name=Hetzner` against `/servers`, populates `provider_id`, `size_slug`, `vcpus`, `memory_mb`, `disk_gb`. |
+| hourly at :30 | `clockwork:import-spinupwp` — cross-references SpinupWP servers tagged `provider_name=Hetzner` against `/servers`, populates `provider_id`, `size_slug`, `vcpus`, `memory_mb`, `disk_gb`. |
+
+## Off, suspended or locked instances
+
+`clockwork:poll-servers` also reads each instance's state from the provider listing (status `off` → off; `running` → running; anything else is transitional. Hetzner's own `locked` flag is set while a backup or rescale runs, so it isn't treated as an alert). When an instance is **off**, **suspended** or **locked**, the server is set to `unknown`, metrics polling is skipped, the state is recorded in `servers.provider_state`, and one chat alert goes out per change of state (suspensions add a "check the billing on the provider account" hint). The server also shows up on `/issues` under **Instance Not Running** (emergency priority by default). When the instance is running again the column is cleared and a recovery message is sent. Transitional states (booting, resizing) change nothing.
+
+Before this, a suspended or powered-off instance still counted as alive: its metrics just failed and it quietly went `unknown` with no alert. An empty instance listing from an HTTP 200 is treated as "can't judge this run", not as every server deleted.
 
 ## Why we don't use the Hetzner API for power actions
 

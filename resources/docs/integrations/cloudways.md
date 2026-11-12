@@ -2,10 +2,10 @@
 title: Cloudways
 section: Integrations
 order: 24
-updated: 2026-09-11
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [integrations, cloudways, hosting, cloud-provider, wordpress]
-tracks: [modules/Cloudways/src/**, app/Console/Commands/CloudwaysTest.php]
+tracks: [modules/Cloudways/src/**, modules/Core/src/Support/IdempotentRetry.php, modules/Core/src/Contracts/ReportsInstanceStates.php, app/Console/Commands/CloudwaysTest.php]
 ---
 
 Cloudways is our fifth WordPress hosting provider, and architecturally different from Pressable/WP Engine/Kinsta: it provisions **real servers**, each hosting multiple apps — the same `Server` hasMany `Site` shape SpinupWP uses. That's why `Modules\Cloudways\CloudwaysServiceProvider` is the only module in this codebase implementing **both** the `HostingProvider` and `CloudProvider` contracts from one class pair — Cloudways is simultaneously "a place sites live with SSH access" and "a fleet of cloud instances to poll metrics from and reconcile for deletion." See [Concepts → Server, Site, Care plan, Hosting tier](/docs/concepts/server-site-care-plan#two-independent-axes-hosting-provider-and-cloud-provider) for where Cloudways sits relative to the other four hosting providers and the three single-purpose cloud providers.
@@ -54,7 +54,7 @@ Displays operating mode (`Full Access` or `View Only`) and reports total servers
 Cloudways defaults to **View-Only Mode** (`CLOCKWORK_CLOUDWAYS_VIEW_ONLY=true`) to safeguard unverified accounts:
 
 - **Zero API Mutations**: Any call to `POST`, `PUT`, or `DELETE` throws a `CloudwaysReadOnlyException` before sending HTTP requests (OAuth access token exchanges are permitted so read calls succeed).
-- **Zero Remote Writes**: `commandRunner()` and `companionInstaller()` return `null`, disabling SSH command execution and Companion mu-plugin deployment.
+- **Zero Remote Writes**: `commandRunner()` and `companionInstaller()` return `null`, disabling SSH command execution and Companion plugin deployment.
 - **Gated Capabilities**: `CAP_SSH` and `CAP_COMPANION` report `false`. Server and site inventory linkage and cloud metrics collection continue operating normally.
 - **Diagnostic Reporting**: Diagnostics at `/settings/diagnostics` append `· Mode: View Only`.
 
@@ -65,7 +65,9 @@ CLOCKWORK_CLOUDWAYS_VIEW_ONLY=false
 
 ## Auth
 
-OAuth2-shaped but Cloudways-specific: `POST /oauth/access_token` with `{email, api_key}` (form-encoded) returns a short-lived bearer `access_token` (~24h validity per Cloudways' docs). `CloudwaysClient::token()` caches it in-memory for the instance's lifetime and refreshes on expiry — mirrors `AzureClient::token()`'s cache-until-expiry pattern, adapted to Cloudways' simpler two-field credential exchange.
+OAuth2-shaped but Cloudways-specific: `POST /oauth/access_token` with `{email, api_key}` (form-encoded) returns a short-lived bearer `access_token` (~24h validity per Cloudways' docs). `CloudwaysClient::token()` caches it in memory and also in the app cache — encrypted, keyed by a hash of the credentials, until a minute before it expires — so every client instance shares one token. (The container builds a fresh client per resolve, so the in-memory-only cache used to request a new token for every server polled.) Same pattern as `AzureClient::token()`.
+
+Retries follow the shared provider rule (`Modules\Core\Support\IdempotentRetry`): a 429 retries for any method, a 5xx or dropped connection retries only for `GET`/`HEAD`, other 4xx never retry — so a backup or restore `POST` is never sent twice.
 
 SSH/command execution goes through the **existing** `App\Services\Ssh\SshCommandRunner` and `App\Services\Companion\CompanionInstaller` — the same classes SpinupWP uses — not a new transport, per the SSH-model caveat above.
 
@@ -87,6 +89,10 @@ Base URL `https://api.cloudways.com/api/v2`.
 | GET | `/server/diskUsage` | Current disk usage snapshot (`used_mb`/`total_mb`). | **Guessed** — no confirmed v2 shape. |
 
 `CloudwaysCloudProvider::metrics()` fetches all four independently with a try/catch per metric — one failing monitor call returns `null` for that value without failing the other three.
+
+## Stopped servers
+
+`CloudwaysCloudProvider` also reports each server's state from `GET /server` (status `stopped` → off, `running` → running, anything else transitional). `clockwork:poll-servers` sets a stopped server to `unknown`, skips its metrics, records `servers.provider_state = off`, alerts chat once per change of state, and lists it on `/issues` under **Instance Not Running**. A running server clears the state with a recovery message.
 
 ## Files
 

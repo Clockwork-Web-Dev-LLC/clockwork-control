@@ -2,10 +2,10 @@
 title: Twilio (SMS)
 section: Integrations
 order: 75
-updated: 2026-10-02
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [integrations, twilio, notifications, sms, on-call, subscribers]
-tracks: [modules/Twilio/src/**, app/Services/Twilio/OnCallResolver.php, app/Http/Controllers/NotificationSettingsController.php, resources/views/settings/notifications.blade.php, app/Models/SiteNotificationSubscriber.php, app/Mail/SiteDownClientMail.php, app/Mail/SiteUpClientMail.php]
+tracks: [modules/Twilio/src/**, app/Services/Twilio/OnCallResolver.php, app/Http/Controllers/NotificationSettingsController.php, resources/views/settings/notifications.blade.php, app/Models/NotificationRecipient.php, app/Services/Uptime/UptimeStateUpdater.php, app/Mail/SiteDownClientMail.php, app/Mail/SiteUpClientMail.php]
 ---
 
 > **Status: verified & production-ready.** The full SMS infrastructure is implemented — internal team on-call recipients, off-windows, on-call resolver, per-site client alert subscribers, storm circuit-breaker, fallback email + Mattermost, and A2P 10DLC support. Set `TWILIO_ENABLED=true` and the three `TWILIO_*` env vars (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`) to turn on SMS downtime paging.
@@ -51,6 +51,10 @@ TWILIO_ACCOUNT_SID=AC...
 TWILIO_AUTH_TOKEN=...
 TWILIO_FROM_NUMBER=+15555550100
 TWILIO_ENABLED=true
+# Optional storm-breaker tuning (defaults shown):
+# TWILIO_STORM_SITE_THRESHOLD=4
+# TWILIO_CLIENT_STORM_SITE_THRESHOLD=4
+# TWILIO_STORM_WINDOW_MINUTES=10
 ```
 
 `TWILIO_ENABLED=false` is the master kill switch — even with valid credentials, the SMS notifier is a no-op until you flip it. Useful for staging the integration before A2P approval.
@@ -59,7 +63,7 @@ Twilio is a real, independently installable module (`modules/Twilio/`, package `
 
 ### 4. Add recipients
 
-Visit `/settings/notifications`:
+Visit `/settings/notifications` (adding, editing and deleting recipients is admin-only; operators can view the page):
 
 #### A. Team on-call engineers
 1. In the **Team On-Call Rotation** section, click **+ Add team recipient**:
@@ -125,9 +129,23 @@ A team recipient with zero off-windows is on-call 24/7.
 
 ### Storm circuit-breaker
 
-Before resolving on-call recipients, `TwilioSmsNotifier::dispatch` checks how many `site_went_down`/`site_went_up` SMS sends succeeded in the last **10 minutes**. At **4 or more**, it pauses: no more SMS go out until the window rolls past, and a single chat `@channel` warning fires once per storm window ("⚠️ SMS storm detected... A mass-outage or DNS failure may be in progress — check /issues") so on-call still finds out, just not via a flood of texts. A `notification_log` row (`EVENT_SMS_STORM_PAUSED`) records the pause itself.
+The breaker exists for the mass-outage case — a DNS provider blip or a shared-server incident that takes down a dozen sites inside a few minutes would otherwise page on-call with a dozen separate texts.
 
-This exists for the mass-outage case — a DNS provider blip or a shared-server incident that takes down a dozen sites within the same 10-minute window would otherwise page on-call with a dozen separate texts. The threshold and window are constants (`TwilioSmsNotifier::SMS_STORM_THRESHOLD = 4`, `SMS_STORM_WINDOW_MINUTES = 10`), not settings — change them in code if the real-world threshold needs tuning.
+It counts **incidents, not messages**. Before paging on-call about a site going down, `TwilioSmsNotifier` counts how many *other* distinct sites were successfully paged "down" to on-call in the last `TWILIO_STORM_WINDOW_MINUTES` (default **10**). If that's `TWILIO_STORM_SITE_THRESHOLD` (default **4**) or more, the page is withheld. The site itself is never counted, so a flapping site — or the several messages one ordinary outage produces (each on-call recipient, down and up) — can't trip the breaker on its own. (Older builds counted every successful down/up SMS, including client texts, so one routine outage could silence the page for the very next site.)
+
+When the breaker trips, nothing is dropped silently:
+
+- On-call gets **one summary SMS** per storm window ("4+ sites went down within 10 min…") plus a chat `@channel` warning pointing at `/issues`. A `notification_log` row (`EVENT_SMS_STORM_PAUSED`) records the pause.
+- Every withheld page is logged (`sms_storm_suppressed`) and emailed to the alerts mailbox (`CLOCKWORK_ALERTS_EMAIL`) with the subject `[Clockwork SMS paused] …`.
+- **Recoveries follow the down alert of the same outage**: an "up" text goes out only if the matching "down" was actually delivered, so nobody gets a recovery for an outage they were never told about, and everyone who was told hears about the recovery.
+
+**Client contacts have their own breaker**, with its own threshold (`TWILIO_CLIENT_STORM_SITE_THRESHOLD`, default **4**, same window). It counts distinct sites whose client subscribers were alerted (SMS or email). When it trips, client down-alerts are withheld (`client_storm_suppressed`) and operators get one chat warning per window (`client_storm_paused`). Team and client breakers are independent — a storm of client notices never mutes on-call, and vice versa.
+
+All three are env-tunable (`config/clockwork.php` → `twilio.storm_site_threshold`, `twilio.client_storm_site_threshold`, `twilio.storm_window_minutes`); the constants `SMS_STORM_THRESHOLD = 4` and `SMS_STORM_WINDOW_MINUTES = 10` are only the defaults.
+
+### Recovery after maintenance
+
+If a site goes down, gets paged, and then you flip it into maintenance mode before it comes back, the later maintenance → up transition now also sends the SMS recovery (with the downtime counted from the start of the outage). Previously on-call only got the maintenance chat message and never heard the site was back.
 
 ### Fallback when nobody is on-call
 
@@ -150,12 +168,12 @@ Both events get their own row in `notification_log` so the audit trail captures 
 - `app/Http/Controllers/NotificationSettingsController.php` — recipient + off-window CRUD + subscriber management + per-recipient Test SMS.
 - `app/Http/Controllers/SitesController.php` — per-site subscriber management (`syncNotificationRecipients`, `storeNotificationRecipient`).
 - `resources/views/settings/notifications.blade.php` — the settings page with dual Team and Client sections.
-- `resources/views/sites/tabs/settings.blade.php` — site settings tab with Card 6 Alert Subscribers.
-- `app/Models/NotificationRecipient.php`, `NotificationOffWindow.php`, `NotificationLog.php`, `SiteNotificationSubscriber.php`.
+- `resources/views/dashboard/site/tab-settings.blade.php` — site settings tab with the Alert Subscribers card.
+- `app/Models/NotificationRecipient.php`, `NotificationOffWindow.php`, `NotificationLog.php`. Client subscriptions live in the `site_notification_recipient` pivot table (`Site` ↔ `NotificationRecipient`); there's no separate subscriber model.
 - `app/Mail/SiteDownClientMail.php`, `app/Mail/SiteUpClientMail.php` — client transactional email mailables.
 - Hook into uptime: `app/Services/Uptime/UptimeStateUpdater.php` `fireDownNotification` + `fireRecoveryNotification` — depends on the `SmsNotifier` contract, not a concrete Twilio class.
-- Config: `config/clockwork.php` → `twilio` key.
-- Migrations: `2026_05_09_190000`, `_190100`, `_190200`, and `2026_10_02_100000_add_client_fields_to_notification_recipients_table`.
+- Config: `config/clockwork.php` → `twilio` key (credentials, `enabled`, and the three storm-breaker tunables).
+- Migrations: `2026_05_09_190000`, `_190100`, `_190200`, `2026_10_02_100000_add_client_fields_to_notification_recipients_table` and `2026_10_02_100001_create_site_notification_recipient_table`.
 
 ## Costs
 
@@ -173,7 +191,7 @@ Both events get their own row in `notification_log` so the audit trail captures 
 - **No retry on Twilio errors.** A failed send writes a `notification_log` row with `ok=false` and the error excerpt. The next site-down event is a fresh attempt; we don't replay old ones.
 - **"Currently on-call" widget is real-time.** Refresh the page to see the current set; it'll match whoever would be paged that exact second.
 - **Chat channels still fire regardless of SMS state.** Adding SMS doesn't replace Mattermost/Slack — it adds. Disable those separately (`CLOCKWORK_MATTERMOST_ENABLED=false`, `CLOCKWORK_SLACK_ENABLED=false`, or leave their modules out of `composer.json` entirely) if you want SMS-only.
-- **4+ SMS in 10 minutes pauses SMS entirely** (storm circuit-breaker, see above). If on-call reports "I only got one text during that outage" during a real mass-down event, check for the `EVENT_SMS_STORM_PAUSED` row before assuming a delivery failure — it's very likely working as designed.
+- **4+ other sites paged down in 10 minutes pauses on-call SMS** (storm circuit-breaker, see above). If on-call reports "I only got one text during that outage" during a real mass-down event, check for the `EVENT_SMS_STORM_PAUSED` / `sms_storm_suppressed` rows and the alerts mailbox before assuming a delivery failure — it's very likely working as designed.
 
 ## Related
 

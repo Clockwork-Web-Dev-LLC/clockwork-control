@@ -2,17 +2,15 @@
 title: Vultr
 section: Integrations
 order: 13
-updated: 2026-09-28
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [integrations, vultr, monitoring]
-tracks: [modules/Vultr/src/**, app/Console/Commands/PollServers.php, app/Console/Commands/ReconcileProvider.php]
+tracks: [modules/Core/src/Contracts/ReportsInstanceStates.php, modules/Vultr/src/**, app/Console/Commands/PollServers.php, app/Console/Commands/ReconcileProvider.php]
 ---
 
 The fourth cloud provider Clockwork polls, alongside [DigitalOcean](/docs/integrations/digitalocean), [Hetzner](/docs/integrations/hetzner), and [Azure](/docs/integrations/azure). Same role: read-only, monitoring-only, never used for power actions. While Vultr's public API has no metrics time-series endpoint, servers on Vultr receive automated CPU, load, and RAM spike monitoring via the [AiRemedy](/docs/features/ai-remedy) SSH watchdog (`clockwork:watch-server-spikes`).
 
-> [!TIP]
-> **Looking for Testers!**
-> Have servers on Vultr? Help us test alive/dead checks and IP reconciliation. Check out our [Contributing & Module Testing Guide](/docs/getting-started/contributing) to test with live credentials, vibe code fixes with Claude, and submit a PR back!
+Status: **verified in production** (the module manifest's status) — instance discovery, hardware-spec reconciliation, IP matching and suspended-instance detection all run against real Vultr servers.
 
 ## Why we use it
 
@@ -32,7 +30,7 @@ There's also no dedicated Font Awesome brand icon for Vultr — `iconClass()` re
 2. Set `CLOCKWORK_VULTR_API_KEY` in `.env` (or `/settings/integrations`).
 3. Test at `/settings/diagnostics` — the Vultr check hits `GET /account` and reports the authenticated account's name/email.
 
-There's no dedicated `clockwork:vultr-test` artisan command (unlike DO/Hetzner/Azure, which predate the diagnostics-check pattern) — the `/settings/diagnostics` page is the only connectivity check, same as WP Engine/Kinsta/Cloudways.
+There's no dedicated `clockwork:vultr-test` artisan command (unlike DO/Hetzner/Azure, which predate the diagnostics-check pattern) — the `/settings/diagnostics` page is the only connectivity check. (WP Engine, Kinsta and Cloudways do have test commands: `clockwork:wpengine-test`, `clockwork:kinsta-test`, `clockwork:cloudways-test`.)
 
 ## Auth
 
@@ -63,7 +61,13 @@ No metrics endpoint exists to call — see "What's different from DigitalOcean" 
 | Cadence | Command |
 |---|---|
 | every 5 min | `clockwork:poll-servers` — checks alive/dead state for Vultr servers; contributes no CPU metric. |
-| daily 03:45 | `clockwork:reconcile-provider` — the only step that actually fills in `provider_id`/`size_slug`/`vcpus`/`memory_mb`/`disk_gb` for Vultr servers. `clockwork:import-spinupwp` (03:30) creates the row tagged `provider=vultr` from SpinupWP's `provider_name` field but has no Vultr cross-reference of its own (`ImportSpinupWp::upsertServer()` only branches DO/Hetzner) — it leaves `provider_id` null, and reconcile-provider picks up that unlinked row 15 minutes later and matches it against the live `/instances` list by IP. |
+| daily 03:45 UTC | `clockwork:reconcile-provider` — fills in `provider_id`/`size_slug`/`vcpus`/`memory_mb`/`disk_gb` for Vultr servers the import couldn't link. `clockwork:import-spinupwp` (hourly at :30) now cross-references Vultr by IP too when `CLOCKWORK_VULTR_API_KEY` is set, and only writes provider fields when that cross-reference actually matched — it never wipes a link reconcile-provider made. Anything still unlinked (manual adds, servers SpinupWP didn't know about yet) gets matched against the live `/instances` list by IP here. |
+
+## Off, suspended or locked instances
+
+`clockwork:poll-servers` also reads each instance's state from the provider listing (`status: suspended` → suspended; `server_status: locked` → locked; `power_status: stopped` → off). When an instance is **off**, **suspended** or **locked**, the server is set to `unknown`, metrics polling is skipped, the state is recorded in `servers.provider_state`, and one chat alert goes out per change of state (suspensions add a "check the billing on the provider account" hint). The server also shows up on `/issues` under **Instance Not Running** (emergency priority by default). When the instance is running again the column is cleared and a recovery message is sent. Transitional states (booting, resizing) change nothing.
+
+Before this, a suspended or powered-off instance still counted as alive: its metrics just failed and it quietly went `unknown` with no alert. An empty instance listing from an HTTP 200 is treated as "can't judge this run", not as every server deleted.
 
 ## Why we don't use the Vultr API for power actions
 

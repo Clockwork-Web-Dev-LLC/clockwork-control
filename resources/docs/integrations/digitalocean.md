@@ -2,10 +2,10 @@
 title: DigitalOcean
 section: Integrations
 order: 10
-updated: 2026-09-28
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [integrations, digitalocean, monitoring]
-tracks: [modules/DigitalOcean/src/**, app/Services/DigitalOcean/SpacesClient.php, app/Services/Monitoring/CpuStatusClassifier.php, app/Console/Commands/PollServers.php, app/Console/Commands/DigitalOceanTest.php]
+tracks: [modules/Core/src/Contracts/ReportsInstanceStates.php, modules/DigitalOcean/src/**, app/Services/DigitalOcean/SpacesClient.php, app/Services/Monitoring/CpuStatusClassifier.php, app/Console/Commands/PollServers.php, app/Console/Commands/DigitalOceanTest.php]
 ---
 
 We use DigitalOcean only for **monitoring metrics** — never for provisioning, never for power actions. CPU/memory/disk/load come from the DO API every 5 minutes; that's what turns a server "red" on the dashboard. When a droplet crosses into RED status or spikes past the CPU threshold, `clockwork:poll-servers` automatically hands off to [AiRemedy](/docs/features/ai-remedy) for continuous automated root-cause diagnosis. This module is **verified** and in active production use across droplets.
@@ -62,6 +62,12 @@ The metric endpoints take a 15-minute window (override via `CLOCKWORK_METRICS_WI
 | Cadence | Command |
 |---|---|
 | every 5 min | `clockwork:poll-servers` — pulls metrics, writes `server_metrics`, evaluates green/yellow/red. |
+
+## Off, suspended or locked instances
+
+`clockwork:poll-servers` also reads each instance's state from the provider listing (`locked: true` → locked; status `off` or `archive` → off; `active` → running). When an instance is **off**, **suspended** or **locked**, the server is set to `unknown`, metrics polling is skipped, the state is recorded in `servers.provider_state`, and one chat alert goes out per change of state (suspensions add a "check the billing on the provider account" hint). The server also shows up on `/issues` under **Instance Not Running** (emergency priority by default). When the instance is running again the column is cleared and a recovery message is sent. Transitional states (booting, resizing) change nothing.
+
+Before this, a suspended or powered-off instance still counted as alive: its metrics just failed and it quietly went `unknown` with no alert. An empty instance listing from an HTTP 200 is treated as "can't judge this run", not as every server deleted.
 
 ## Why we don't use the DO API for power actions
 

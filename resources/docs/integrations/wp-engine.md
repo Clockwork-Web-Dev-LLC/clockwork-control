@@ -2,10 +2,10 @@
 title: WP Engine
 section: Integrations
 order: 22
-updated: 2026-09-06
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [integrations, wpengine, hosting, wordpress]
-tracks: [modules/WPEngine/src/**, app/Console/Commands/WPEngineTest.php]
+tracks: [modules/WPEngine/src/**, modules/Core/src/Support/IdempotentRetry.php, app/Console/Commands/WPEngineTest.php]
 ---
 
 WP Engine is our third WordPress hosting provider, alongside SpinupWP, Pressable, Kinsta, and Cloudways. Like Pressable and Kinsta, **WP Engine has no server concept** — every operation is addressed by an "install" name, not a `server_id`. Unlike Pressable, WP Engine does expose a real per-install SSH gateway, which this module uses for command execution and Companion installs. See [Concepts → Server, Site, Care plan, Hosting tier](/docs/concepts/server-site-care-plan) for how the server-vs-no-server split reshapes the Server/Site relationship, and why `CAP_SSH` is still `false` for WP Engine despite that real SSH access existing.
@@ -53,7 +53,7 @@ Displays operating mode (`Full Access` or `View Only`) and reports total accessi
 WP Engine defaults to **View-Only Mode** (`CLOCKWORK_WPENGINE_VIEW_ONLY=true`) to safeguard unverified accounts and client-owned installs:
 
 - **Zero API Mutations**: Any call to `POST`, `PUT`, or `DELETE` throws a `WPEngineReadOnlyException` before sending HTTP requests.
-- **Zero Remote Writes**: `commandRunner()` and `companionInstaller()` return `null`, preventing SSH command execution and Clockwork Companion mu-plugin deployment.
+- **Zero Remote Writes**: `commandRunner()` and `companionInstaller()` return `null`, preventing SSH command execution and Clockwork Companion plugin deployment.
 - **Gated Capabilities**: `CAP_COMPANION` reports `false`. Read-only install discovery, domain mapping, and cert monitoring operate normally.
 - **Diagnostic Reporting**: Diagnostics at `/settings/diagnostics` append `· Mode: View Only`.
 
@@ -73,6 +73,8 @@ Two independent credentials, not one:
 
 Base URL `https://api.wpengine.com/v1`.
 
+Retries follow the shared provider rule (`Modules\Core\Support\IdempotentRetry`): a 429 retries for any method, a 5xx or dropped connection retries only for `GET`/`HEAD`, and other 4xx answers never retry — a `POST` is never sent twice because its response got lost.
+
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/installs` | Paginated install listing. `WPEngineCheck`'s probe (`limit=1`). |
@@ -89,7 +91,7 @@ Base URL `https://api.wpengine.com/v1`.
 - `modules/WPEngine/src/WPEngineReadOnlyException.php` — thrown when mutating operations are attempted in View-Only mode.
 - `modules/WPEngine/src/Commands/WPEngineTest.php` (`app/Console/Commands/WPEngineTest.php`) — verification CLI command (`clockwork:wpengine-test` / `clockwork:test-wpengine`).
 - `modules/WPEngine/src/WPEngineSshCommandRunner.php` — `Modules\Core\Contracts\SiteCommandRunner` adapter over real per-install SSH via `SshConnector`. Key-based auth only; throws if `wpengine_install_name` is empty or no private key is configured.
-- `modules/WPEngine/src/WPEngineCompanionInstaller.php` — installs the Companion mu-plugin over that same SSH transport: tarball extract, `wp-cli` DB-query upsert of the shared secret, cache flush — mirroring `App\Services\Companion\CompanionInstaller`'s approach but without the sudo/`site_user` wrapping SpinupWP needs. Assumes the WP root is `sites/{install}` relative to the SSH landing directory — flagged as needing live confirmation.
+- `modules/WPEngine/src/WPEngineCompanionInstaller.php` — installs the Companion plugin over that same SSH transport: tarball extract into `wp-content/plugins/clockwork-companion` (removing any legacy `mu-plugins` copy), `wp plugin activate` with the WP path resolved to an absolute path first (a relative path used to make activation fail silently; a failed activation now prints a `WARN:` line), `wp-cli` DB-query upsert of the shared secret, then a **best-effort** cache flush (a flush failure after a successful write no longer fails the step and makes Control discard a secret the site already holds) — mirroring `App\Services\Companion\CompanionInstaller`'s approach but without the sudo/`site_user` wrapping SpinupWP needs. Assumes the WP root is `sites/{install}` relative to the SSH landing directory — flagged as needing live confirmation.
 - `modules/WPEngine/src/WPEngineHostingProvider.php` — the `HostingProvider` adapter: capabilities (`CAP_SSH` and `CAP_SERVER_LINKAGE` both `false` — see [Concepts](/docs/concepts/server-site-care-plan#hosting-provider) for why that holds even though real SSH exists), credential fields, diagnostics check. `panelUrl()` returns `null` (no confirmed My WP Engine deep-link pattern).
 - `modules/WPEngine/src/WPEngineCheck.php` — diagnostics probe (`GET /installs`, `limit=1`).
 - `modules/WPEngine/src/WPEngineServiceProvider.php` — registers the client/SSH-runner/Companion-installer bindings, manifest, `HostingProvider`, and diagnostics check.

@@ -2,10 +2,10 @@
 title: Google PageSpeed Insights
 section: Integrations
 order: 80
-updated: 2026-10-15
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [integrations, performance, lighthouse, google, care-plan, pressable, modularization]
-tracks: [modules/PageSpeedInsights/src/PageSpeedInsightsClient.php, modules/PageSpeedInsights/src/PageSpeedInsightsServiceProvider.php, app/Console/Commands/RunPerformanceScans.php]
+tracks: [modules/PageSpeedInsights/src/**, modules/Core/src/ModuleStateResolver.php, app/Console/Commands/RunPerformanceScans.php]
 ---
 
 > **Modular performance engine.** Packaged as `modules/PageSpeedInsights` (`clockwork/pagespeed-insights`) and self-registered in `ModuleRegistry`. [GTmetrix](/docs/integrations/gtmetrix) serves as the primary performance engine, with PSI available as the fallback or standalone engine.
@@ -28,6 +28,10 @@ Force a PSI-only run (recovery probes, backfills):
 php artisan clockwork:run-performance-scans --site=42 --engine=psi
 ```
 
+### Disabling the module really stops it
+
+If you switch the PageSpeed Insights module off in the Module Directory, `RunPerformanceScans` now treats PSI as unconfigured — no fallback runs, even with `CLOCKWORK_PSI_API_KEY` still set — and a forced `--engine=psi` run fails with "The psi module is disabled." Module state is re-read every 60 seconds (`ModuleStateResolver::STATE_TTL_SECONDS`) rather than once per process, and toggling a module runs `queue:restart` so long-lived workers pick up the change. Older builds used the client directly and kept scanning after the module was disabled. (The weekly CrUX job, `clockwork:collect-field-metrics`, is gated by the **field data** setting, not the module switch.)
+
 ## Setup
 
 1. Google Cloud Console → enable "PageSpeed Insights API" on your project.
@@ -40,6 +44,8 @@ php artisan clockwork:run-performance-scans --site=42 --engine=psi
    # CrUX uses this same key (CLOCKWORK_CRUX_API_KEY is not wired into config/clockwork.php yet)
    ```
 
+The key is sent in the `X-goog-api-key` request header, **not** the query string. HTTP client connection errors quote the full request URL, and those messages get stored in `site_performance_scans.error` and the action log — so a timeout used to write the key into the database. Stored PSI/CrUX errors are also run through `PageSpeedInsightsClient::redact()`, which blanks any `key=` parameter or `AIza…`-shaped key.
+
 No key required strictly speaking for basic PSI — the Google API permits anonymous calls at a lower rate limit, but the key avoids shared-IP throttling on busy agency networks. The Chrome UX Report API requires an enabled key.
 
 ## Endpoints we call
@@ -47,7 +53,9 @@ No key required strictly speaking for basic PSI — the Google API permits anony
 ### PageSpeed Insights v5 (Lab Data)
 `GET https://www.googleapis.com/pagespeedonline/v5/runPagespeed`
 
-Query params: `url`, `key`, `strategy=mobile` (or `desktop`), repeating `category=performance&category=accessibility&category=best-practices&category=seo`.
+Query params: `url`, `strategy=mobile` (or `desktop`), repeating `category=performance&category=accessibility&category=best-practices&category=seo`.
+
+Header: `X-goog-api-key: {key}`.
 
 Response is parsed via `PageSpeedInsightsClient`. We extract:
 
@@ -57,7 +65,7 @@ Response is parsed via `PageSpeedInsightsClient`. We extract:
 - Page weight (bytes), network request count
 
 ### Chrome UX Report API (Real-User Field Data)
-`POST https://chromeuxreport.googleapis.com/v1/records:queryRecord?key={key}`
+`POST https://chromeuxreport.googleapis.com/v1/records:queryRecord` (key in the `X-goog-api-key` header)
 
 Payload JSON: `{"origin": "https://{domain}", "formFactor": "PHONE"}` (and `DESKTOP`).
 
@@ -66,12 +74,12 @@ Response is parsed via `ChromeUxReportClient`. We extract:
 - Histogram distribution buckets (`good_pct`)
 - Rolling 28-day collection period bounds (`period_start`, `period_end`)
 - Core Web Vitals overall pass status (`cwv_pass`)
-- HTTP 404 responses are classified as `no_data` (insufficient Chrome traffic) rather than errors.
+- HTTP 404 responses are classified as `no_data` (insufficient Chrome traffic) rather than errors, and are no longer retried — only 429, 5xx and dropped connections are.
 
 ## Scheduled jobs that depend on it
 
-- `clockwork:run-performance-scans` (daily 04:45 UTC, 1/7th rotation) is GTmetrix-primary and only reaches PSI on GTmetrix failure.
-- `clockwork:collect-field-metrics` (weekly Sundays 05:30 UTC) queries the Chrome UX Report API for all active care-plan sites.
+- `clockwork:run-performance-scans` (daily 04:45 UTC, 1/7th rotation) is GTmetrix-primary and only reaches PSI on GTmetrix failure. Gated on the `performance_scans.enabled` setting, and skips PSI entirely while the module is disabled.
+- `clockwork:collect-field-metrics` (weekly Sundays 05:30 UTC) queries the Chrome UX Report API for all active care-plan sites. Gated on the `performance_scans.field_data_enabled` setting (default from `clockwork.crux.enabled`).
 
 ## Storage
 

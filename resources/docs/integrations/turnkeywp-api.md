@@ -2,7 +2,7 @@
 title: TurnkeyWP API v1 reference
 section: Integrations
 order: 27
-updated: 2026-10-14
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [integrations, turnkeywp, api, reference]
 tracks: [modules/TurnkeyWp/**]
