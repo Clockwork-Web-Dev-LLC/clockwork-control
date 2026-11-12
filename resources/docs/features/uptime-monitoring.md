@@ -2,10 +2,10 @@
 title: Uptime monitoring
 section: Features
 order: 30
-updated: 2026-11-03
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [monitoring, uptime, alerts, hosting, pressable, slack, twilio, subscribers]
-tracks: [app/Services/Uptime/**, app/Support/Monitoring/**, app/Http/Controllers/MonitoringController.php, app/Http/Controllers/SitesController.php, app/Console/Commands/CheckSiteUptime.php, app/Services/Twilio/OnCallResolver.php, app/Mail/SiteDownClientMail.php, app/Mail/SiteUpClientMail.php]
+tracks: [app/Services/Uptime/**, app/Support/Monitoring/**, app/Http/Controllers/MonitoringController.php, app/Http/Controllers/SitesController.php, app/Console/Commands/CheckSiteUptime.php, app/Services/Twilio/OnCallResolver.php, app/Mail/SiteDownClientMail.php, app/Mail/SiteUpClientMail.php, modules/SiteMaintenance/src/Http/Controllers/SiteMaintenanceController.php]
 ---
 
 Every site we host gets probed every 5 minutes — SpinupWP or Pressable, doesn't matter, it's a plain HTTP probe against the public URL either way (`Site::hostMonitored()` is the scope covering both). If a site stops answering for two probes in a row, you get a chat alert. When it recovers, you get another alert. That's the whole feature in one sentence — the rest is detail.
@@ -19,21 +19,32 @@ Monitoring queries use `Site::hostMonitored()` across the fleet, ensuring both s
 - **`/sites/<id>/overview`** — the Status card on the per-site Overview tab. Shows current state plus how long it's been that way.
 - **`/sites/<id>?tab=settings`** — Alert Subscribers (Card 6) lets you attach client contacts to this site and configure whether they receive SMS, Email, or both.
 - **`/settings/notifications`** — global notifications hub managing the internal Team On-Call rotation and the fleet-wide directory of Client Alert Contacts.
-- **Companion → `Tools → Clockwork → Uptime`** — the client-visible version. Same data, friendlier copy. Clients see this in their wp-admin.
+- **Companion → `Clockwork → Uptime`** (the top-level **Clockwork** menu in wp-admin; the menu title can be white-labelled) — the client-visible version. Same data, friendlier copy. Clients see this in their wp-admin.
 
 ## What "down" means
 
-A site is **up** if it responds with HTTP 2xx or 3xx within 10 seconds — or if it returns 401/403 indicating it's alive but auth-protected (see below). Anything else is **down**:
+A site is **up** if it responds with HTTP 2xx or 3xx within 10 seconds — or if it returns a 401 with `WWW-Authenticate` or a WAF/CDN 403, i.e. alive but auth-protected (see below). A 429, or a plain web-server 403, is **probe blocked** (neither up nor down). Anything else is **down**:
 
 - HTTP 5xx
-- HTTP 4xx other than 401 (with `WWW-Authenticate`), 403, and 429 (see the rate-limit carve-out below)
+- HTTP 4xx other than 401 (with `WWW-Authenticate`), 403, and 429 (see the carve-outs below)
 - Connection refused, DNS failure, TLS handshake failure
 - Request timeout
-- HTTP 200/3xx whose body is a white screen (under 50 visible characters after tag-stripping) or contains WordPress/PHP fatal signatures (`There has been a critical error`, `Fatal error`, etc.). Optional per-site `uptime_require_keyword` on the site Settings tab also fails a 200 that does not contain that string. Sites that are *legitimately* near-empty on a logged-out GET (parked static HTML, a JS-rendered SPA shell, a gated/private homepage) can skip only the length check via `uptime_skip_body_check` on the same Settings tab — signatures and the required keyword still apply. The probe does not issue a second HTTP request — it inspects the body already fetched.
+- HTTP 200/3xx whose body is a white screen (under 50 visible characters after tag-stripping, in the first 64 KB) or carries a real error page (`HomepageBodyCheck`). Signatures are matched by the shape of real error output, not the words alone: a PHP fatal or parse error (memory-exhausted and time-limit fatals included) needs PHP's own trailer (`in /path/file.php on line N`, `file.php:N` or a `Stack trace:`), and WordPress's "There has been a critical error" counts only on a `wp_die()` error page or a page with almost no other text. So a homepage listing a blog post *about* those errors is no longer reported down. Optional per-site `uptime_require_keyword` on the site Settings tab also fails a 200 that does not contain that string. Sites that are *legitimately* near-empty or odd on a logged-out GET (parked static HTML, a JS-rendered SPA shell, a gated/private homepage) can set `uptime_skip_body_check` on the same Settings tab, which skips **both** the length check and the error signatures; only the required keyword still applies. The probe does not issue a second HTTP request — it inspects the body already fetched. At most 2 MB of the body is kept in memory (`CLOCKWORK_UPTIME_MAX_BODY_BYTES`); the rest is read and thrown away, so one site streaming a huge page can't exhaust memory and stop every later probe. A required keyword has to appear within that much.
 
 A site has to fail **two probes in a row** (about 10 minutes at the default cadence) before it transitions to `down` and fires the Mattermost alert. Recovery is instant — the moment the next probe succeeds, we transition back to `up` and fire the recovery alert.
 
 The 2-failure threshold is the de-jitter logic. A single bad probe (CF blip, momentary network flicker) won't fire an alert.
+
+## When the prober itself is offline
+
+Probes run from Control's own host, so if *its* internet or DNS drops, every site looks down at once. `ProberNetworkGuard` (in `clockwork:check-site-uptime`) holds back every probe that got **no HTTP answer at all** (timeout, DNS failure, refused, TLS) until the run is over, then decides whether to trust them:
+
+- if at least half of the run's probes failed that way (`CLOCKWORK_UPTIME_PROBER_FAILURE_RATIO`, default `0.5`) **and** at least 5 sites did (`CLOCKWORK_UPTIME_PROBER_FAILURE_MIN_SITES`), or
+- if you've listed control URLs outside the fleet (`CLOCKWORK_UPTIME_CONTROL_URLS`, comma-separated, empty by default) and none of them answers either,
+
+the run is **inconclusive**: those failures change no site state, and instead of a down alert, SSH diagnosis, AI triage and a permanent downtime row per site, ops get one ":warning: Uptime prober network problem" chat notice (at most one per `CLOCKWORK_UPTIME_PROBER_NOTICE_THROTTLE_MINUTES`, default 60). Probes that did get an HTTP answer in that run count as usual.
+
+Probe connections are also pinned to the IP addresses `SsrfGuard` checked, so a DNS answer that changes between the check and the request can't point the probe somewhere else.
 
 ## Outage fault attribution & SLA exemption ("Not Our Fault" / Client DNS)
 
@@ -57,25 +68,26 @@ KPIs and the amber **NOT OUR FAULT** badge treat a site as excused when it is cu
 
 ## The 401 / 403 auth-protected carve-out
 
-Sites behind `.htaccess` basic auth, IP allowlists, staging gates, or a WAF challenge return 401/403 to anonymous probes. The origin is alive — it's just refusing us. These are classified as **up** (`authProtected`) rather than down:
+Sites behind `.htaccess` basic auth, staging gates, or a WAF challenge return 401/403 to anonymous probes. The origin is alive — it's just refusing us. These are classified as **up** (`authProtected`) rather than down:
 
 - **401 with a `WWW-Authenticate` header** (per RFC 7235) → `authProtected = true`, probe succeeds.
-- **403** → `authProtected = true`, probe succeeds.
+- **403 with a WAF / CDN / security-plugin signature** (headers or body from Cloudflare, Sucuri, Imperva/Incapsula, Akamai, CloudFront, Wordfence, ModSecurity and similar) → `authProtected = true`, probe succeeds.
+- **Any other 403** → **probe blocked** (see the next section), not up. A plain web-server 403 is also exactly what an emptied or unreadable docroot returns, so calling it "up" hid real breakage. It never pages and never counts as downtime; ops get the probe-blocked notice after the probe-blocked hours. `CLOCKWORK_UPTIME_PLAIN_403_IS_BLOCKED=false` restores the old behaviour (every 403 is up).
 - **Bare 401 without `WWW-Authenticate`** → still treated as down — this indicates a malformed backend rather than a real auth gate.
 
 The per-site Overview status pill shows **"Up · auth required"** with a lock icon when the latest state was auth-protected.
 
-If you want to exempt our probe from a CF WAF rule, the User-Agent is `Clockwork-Uptime/1.0` plus `(+CLOCKWORK_OPERATOR_CONTACT_EMAIL)` if that's set (see `reference/env-vars`) — `UptimeProber::userAgent()` builds it dynamically as of the modularization roadmap's Phase 8, replacing what used to be a hardcoded email address. Whitelist whatever your instance's actual User-Agent string is in the WAF and the probe will receive a 200 instead.
+If you want to exempt our probe from a CF WAF rule (or from a plain 403 rule on the origin), the User-Agent is `Clockwork-Uptime/1.0` plus `(+CLOCKWORK_OPERATOR_CONTACT_EMAIL)` if that's set (see `reference/env-vars`) — `UptimeProber::userAgent()` builds it dynamically as of the modularization roadmap's Phase 8, replacing what used to be a hardcoded email address. Whitelist whatever your instance's actual User-Agent string is in the WAF and the probe will receive a 200 instead.
 
-## The 429 rate-limit carve-out ("probe blocked")
+## The 429 / plain-403 carve-out ("probe blocked")
 
-Some hosts and security plugins rate-limit or challenge automated clients and answer the probe with **HTTP 429 Too Many Requests** while real visitors load the site fine. Counting that as down turned a host's anti-bot rule into a multi-day "outage" in uptime numbers and client reports, so a 429 is now its own result:
+Everything below applies to a plain web-server 403 as well as a 429 (the chat notice names which status it saw). Some hosts and security plugins rate-limit or challenge automated clients and answer the probe with **HTTP 429 Too Many Requests** while real visitors load the site fine. Counting that as down turned a host's anti-bot rule into a multi-day "outage" in uptime numbers and client reports, so a 429 is now its own result:
 
 - `UptimeProber` returns `UptimeProbeResult::blocked()` (`isProbeBlocked = true`, `succeeded = false`, `Retry-After` kept when sent).
 - `UptimeStateUpdater` moves an `up` (or `unknown`) site to the **`probe_blocked`** state once it has answered 429 as many times **in a row** as it takes failures to go down (`monitoring.uptime_failure_threshold`, default 2; counted in `sites.uptime_consecutive_blocked`). Any other answer resets the run, so a single rate-limit blip leaves no event, no action log (nothing reaches the client's wp-admin activity log) and no month-end report hold. Entering the state records a `probe_blocked` row in `site_uptime_events` dated at the run's **first** 429. A 429 does **not** add to `uptime_consecutive_failures`, does **not** set `uptime_last_up_at`, and never transitions the site to `down`. Blocked time never counts as downtime.
 - A site that is `down` (or in `maintenance`) and answers 429 **stays** `down` (or in maintenance): a 429 during a real outage is often the overloaded origin's rate limiter. A failure after it belongs to the same outage (no new down event, alert, SMS or diagnosis), and a success is the outage's normal recovery, with the usual "back up" chat, SMS and client messages. Only when the site has answered nothing but 429 for the probe-blocked notice hours (below, default 6) does it move to `probe_blocked`: the outage is closed at the first 429 (and the failure streak reset), so a site that only rate-limits the probe after an outage doesn't show days of downtime, but recovery is not confirmed, so no "back up" alert goes out.
 - `sites.uptime_probe_blocked_since` marks the start of the run of 429s, and of the blocked stretch. A single failed probe while blocked does not end it; a success, maintenance, or a real down transition does. A real outage while blocked still goes `down` after the usual failure threshold.
-- If a site keeps blocking for **6 hours** (Monitoring → Settings, "Notify when a site blocks the probe for"), one `uptime_probe_blocked` chat notice goes to the ops channels (Mattermost / Slack, toggleable per channel like every other event). It respects the per-site rules: ignored sites stay silent and inactive sites are skipped. One notice per blocked stretch (`sites.uptime_probe_blocked_alerted_at`); it never pages on-call SMS or client contacts.
+- If a site keeps blocking for **6 hours** (Monitoring → Settings, "Notify when a site blocks the probe for"), one `uptime_probe_blocked` chat notice (naming 429 or 403) goes to the ops channels (Mattermost / Slack, toggleable per channel like every other event). It respects the per-site rules: ignored sites stay silent and inactive sites are skipped. One notice per blocked stretch (`sites.uptime_probe_blocked_alerted_at`); it never pages on-call SMS or client contacts.
 - On `/monitoring` the site shows a yellow **BLOCKED** pill and a "probe blocked" filter; the per-site widget shows **Probe blocked**.
 
 The fix is usually on the host: allowlist the `Clockwork-Uptime/1.0` User-Agent (and the Control server's IP) in the host's rate limiter or the security plugin's anti-bot settings. If real visitors are throttled too, treat it as an outage.
@@ -84,16 +96,17 @@ The fix is usually on the host: allowlist the `Clockwork-Uptime/1.0` User-Agent 
 
 WordPress core automatic updates (`.maintenance`), popular maintenance plugins (SeedProd, Kadence, WP Maintenance Mode), and hosting panel maintenance modes legitimately return **HTTP 503 Service Unavailable** for SEO protection (RFC 7231 §6.6.4).
 
-Clockwork distinguishes between real server outages and scheduled maintenance:
-- **503 with a `Retry-After` header** (standard WordPress core & reputable plugins) → classified as **maintenance**.
-- **503 with WordPress maintenance markers in the response body** (e.g. `Briefly unavailable for scheduled maintenance`, `Scheduled Maintenance`, `Maintenance Mode`) → classified as **maintenance**.
-- **503 with a server-side `.maintenance` or maintenance configuration file** (detected via SSH by `UptimeDiagnostician` across SpinupWP, GridPane, and custom VPS) → classified as **maintenance**.
-- **Bare 503 without maintenance markers** → treated as down (FPM exhaustion, database timeout, or origin crash).
+Clockwork distinguishes between real server outages and scheduled maintenance. A 503 counts as **maintenance** only on evidence that the site itself is serving a maintenance page:
+- the page is the site's own maintenance response: WordPress core's `Briefly unavailable for scheduled maintenance` text, the Companion maintenance screen, a maintenance plugin's markup (e.g. `wp-maintenance-mode`, SeedProd), or a `<title>` naming maintenance (`UptimeProber::MAINTENANCE_SIGNATURES`); **or**
+- Control's own last successful maintenance-mode toggle for the site switched it on (the Site Maintenance module's switch on the site page, `POST /sites/{site}/maintenance-mode`, admin-only; `GET` on the same URL reads the current state).
+
+Everything else is **down**, including a 503 with only a `Retry-After` header, or with the words "maintenance mode" somewhere in a proxy's error body. A proxy or load balancer sends `Retry-After` with a plain 503 too, and calling that maintenance hid real outages (no alert, no page). (The SSH auto-diagnosis below still spots a SpinupWP `maintenance.conf` and says so in the down alert.)
 
 When a site is in maintenance mode:
 - Status pill shows 🔧 **"Maintenance"** (or `MAINT` on the status board).
 - Time in scheduled maintenance does **not** degrade rolling 24h / 7d / 30d uptime percentages.
 - Critical outage notifications and on-call SMS pages are suppressed; an informational chat notice is posted instead.
+- If the maintenance stretch started straight out of an alerted outage (down → maintenance → up), leaving maintenance also sends on-call the SMS **recovery**, with the downtime since the outage began, so whoever was paged hears it's over.
 - **Safety net**: If a site remains in maintenance mode for longer than 2 hours, `IssueCounter` flags it as a lingering maintenance issue to prevent forgotten maintenance windows.
 
 ## Per-site opt-out
@@ -194,6 +207,5 @@ This used to be a 30-minute SSH-and-grep session every time a site went down. Th
 
 ## Want more detail?
 
-- The technical deep-dive lives in `docs/claude/uptime-monitoring.md` (in the codebase) — covers the state machine, the storage decisions, why we don't store every probe.
-- The fleet-wide math (uptime % calculation, bulk computation) is in `docs/claude/monitoring.md`.
+- The state machine is `App\Services\Uptime\UptimeStateUpdater`; the fleet-wide math (uptime % calculation, bulk computation) is `UptimeStatsCalculator`.
 - Code: `app/Services/Uptime/`, `app/Console/Commands/CheckSiteUptime.php`, `app/Http/Controllers/MonitoringController.php`.

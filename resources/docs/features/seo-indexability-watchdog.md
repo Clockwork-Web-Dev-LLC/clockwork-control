@@ -2,10 +2,10 @@
 title: SEO indexability watchdog
 section: Features
 order: 66
-updated: 2026-09-06
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [seo, indexability, noindex, robots, watchdog, monitoring]
-tracks: [app/Services/Seo/**, app/Console/Commands/CheckRobotsTxt.php]
+tracks: [app/Services/Seo/**, app/Console/Commands/CheckRobotsTxt.php, app/Http/Controllers/Sites/SeoPreflightController.php]
 ---
 
 Continuous automated monitoring to prevent the accidental de-indexing of production sites. Detects stray `noindex` meta tags, `X-Robots-Tag` HTTP response headers, and blanket `Disallow: /` rules in `robots.txt` before search engine organic traffic is harmed.
@@ -33,7 +33,7 @@ The `/robots.txt` URL is fetched independently once daily via `clockwork:check-r
 
 Before promoting staging sites to production or after deploying changes, operators can run an immediate synchronous check across all three vectors:
 - Click **Pre-flight check** on the `/issues` page table row.
-- Or send an authenticated HTTP request: `POST /sites/{site}/seo/pre-flight-check`.
+- Or send an authenticated HTTP request: `POST /sites/{site}/seo/pre-flight-check` (`SeoPreflightController`, open to operators as well as admins — it only reads and refreshes the site's indexability state).
 
 The endpoint executes fresh live fetches of the homepage and `/robots.txt`, updates the site state, and returns a JSON summary:
 
@@ -58,7 +58,7 @@ Check `robots.txt` across the fleet:
 php artisan clockwork:check-robots-txt
 ```
 
-Single site:
+Single site (`--site` takes the numeric site ID only — a non-numeric value matches nothing rather than being cast to some unrelated ID):
 ```bash
 php artisan clockwork:check-robots-txt --site=42
 ```

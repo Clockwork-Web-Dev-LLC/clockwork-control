@@ -2,10 +2,10 @@
 title: Traffic + capacity
 section: Features
 order: 120
-updated: 2026-11-03
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [traffic, capacity, visits, analytics, pressable, eol, php]
-tracks: [app/Console/Commands/RollupTraffic.php, app/Http/Controllers/CapacityController.php, app/Services/Runtime/**, app/Console/Commands/RefreshRuntimeEol.php, app/Console/Commands/PressableTrafficReport.php, modules/Pressable/src/PressableClient.php]
+tracks: [app/Console/Commands/RollupTraffic.php, app/Http/Controllers/CapacityController.php, app/Services/Runtime/**, app/Console/Commands/RefreshRuntimeEol.php, app/Console/Commands/PressableTrafficReport.php, modules/Pressable/src/PressableClient.php, app/Services/Logs/NginxLogParser.php]
 ---
 
 Per-site daily traffic rollups (visits, unique IPs, requests, status codes) plus a fleet-wide Capacity dashboard for shared servers. Built from the nginx tail data — no external analytics provider.
@@ -79,7 +79,9 @@ php artisan clockwork:rollup-traffic --backfill=2
 php artisan clockwork:rollup-traffic --site=42 --backfill=30
 ```
 
-The rollup is idempotent on `(site_id, date)` — re-running for a day overwrites the row. Use this when you've changed the visit definition or fixed an upstream nginx parser bug.
+The rollup is idempotent on `(site_id, date)` — re-running for a day overwrites the row. Use this when you've changed the visit definition or fixed an upstream nginx parser bug. (One such fix landed in 2026-11: `NginxLogParser` used to drop any combined-format line whose `$remote_user` contained a space — a Basic-auth user name like `jane doe` — so those requests never reached `threat_logs`, the rollup or Exploit Shield. They're kept now; days before the fix can't be recovered once the raw logs are pruned.)
+
+`--site` takes a site ID or domain; it's compared with the ID only when the value is all digits, so a domain such as `12-web.example.com` can't match site 12 by accident.
 
 ## Retention
 

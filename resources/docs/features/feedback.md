@@ -2,7 +2,7 @@
 title: Visual Feedback & Collaboration
 section: Features
 order: 85
-updated: 2026-09-28
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [feedback, collaboration, annotations, claude, prompts, modules]
 tracks: [modules/Feedback/**]
@@ -32,10 +32,19 @@ When the Feedback module is enabled, an unobtrusive floating widget appears in t
 Every feedback item supports back-and-forth discussion threads:
 
 * Team members can reply to items to ask clarifying questions, propose alternative implementations, or confirm fixes.
-* **Approval State**: Operators can mark items as **Approved** with a single click (`POST /feedback/{id}/approve`) without full page reloads via asynchronous JSON requests. Approved items are queued for the next Claude/AI implementation batch.
+* **Approval State**: Admins can mark items as **Approved** with a single click (`POST /feedback/{id}/approve`, admin-only) without full page reloads via asynchronous JSON requests. Approved items are queued for the next Claude/AI implementation batch.
 * Status tracking: Items transition between **Open**, **Approved**, **In Progress**, **Resolved**, and **Dismissed**.
+
+#### Who can review (admins only)
+
+Approved text gets compiled verbatim into a prompt that an AI coding agent treats as team-approved work, so reviewing is an admin decision:
+
+* **Approve, change status, batch transitions** — admin-only. The approve route and both batch routes (`/feedback/prompt/mark-in-progress`, `/feedback/prompt/mark-resolved`) sit behind the `admin` middleware, and `PATCH /feedback/{id}` refuses a status change from a non-admin with a 403. Operators don't see the Approve/Resolve buttons, the status dropdown, or the Batch Actions menu — they just see the current status.
+* **Reviewed items are frozen** — once an item has left **Open**, only an admin can edit its text or add to its discussion thread. Operators see "This item has been reviewed. Only administrators can add to its discussion." instead of the reply box.
+* **Deleting** — admins can delete anything; everyone else can only withdraw their *own* item while it's still open.
+* **Honest batch prompts** — the batch prompt only says "reviewed and Approved by the team" when every item in it really was reviewed (approved, in progress or resolved). If you generate a prompt for open items, it says plainly that not all of them were reviewed and tells the agent not to implement unapproved items without an admin's confirmation.
 * **Automatic Pin Removal on Resolve**: As soon as an item is marked **Resolved** or **Dismissed** (via the live pin drawer, the backlog card, the batch resolver, or CLI), the pin badge immediately disappears from the live screen overlay. Pins only render for active, unresolved items.
-* Operators can mark feedback resolved directly from the live page overlay drawer, the central triage dashboard (`/feedback`), or via the batch action bar.
+* Admins can mark feedback resolved directly from the live page overlay drawer, the central triage dashboard (`/feedback`), or via the batch action bar.
 
 ### 3. Central Working List (`/feedback`)
 
@@ -45,7 +54,7 @@ The working list at **`/feedback`** aggregates all feedback across the applicati
 * Filterable by status pills (All, Open, Approved, In Progress, Resolved) and by page/route category.
 * Direct link back to the target page to view the pin in its live context.
 * Detail view with full threaded discussion history.
-* **Streamlined Card Footers**: A clean 2-sided action bar with thread toggle and View Pin link on the left, and 1-click **Approve** (for open items), status selector dropdown, **Copy Prompt**, and delete on the right.
+* **Streamlined Card Footers**: A clean 2-sided action bar with thread toggle and View Pin link on the left, and 1-click **Approve** (for open items, admins only), status selector dropdown (admins only), **Copy Prompt**, and delete on the right (admins, or the author of a still-open item).
 * **Automatic Overlay Suppression**: The floating bottom-right feedback widget is suppressed on `/feedback` itself to avoid obscuring card controls and filters.
 
 ### 4. Claude / AI Batch Prompt Generator & Scheduled Exports
@@ -54,8 +63,8 @@ Each feedback item includes a **Copy Prompt** button in its card footer. Further
 
 * **One-Click Generate & Copy**: Generate the complete master prompt for all approved items directly from the header action button.
 * **Direct File Download (`.md`)**: Download `clockwork-claude-approved-prompt-YYYY-MM-DD.md` straight from the header actions (or download an individual item's markdown file).
-* **Batch State Advancement**: Clicking "Mark in Progress" immediately moves all approved items to `in_progress` once handed off to Claude.
-* **Scheduled Generation (`clockwork:feedback-prompt`)**: The scheduler automatically runs `clockwork:feedback-prompt` daily at 09:00 UTC, compiling all approved items into `storage/app/prompts/latest-feedback-prompt.md`.
+* **Batch State Advancement**: Clicking "Mark in Progress" (admin-only) immediately moves all approved items to `in_progress` once handed off to Claude.
+* **Scheduled Generation (`clockwork:feedback-prompt`)**: The scheduler automatically runs `clockwork:feedback-prompt` daily at 09:00 (app timezone, UTC by default) while the module is enabled, compiling all approved items into `storage/app/prompts/latest-feedback-prompt.md`.
 
 ```markdown
 # Task: Implement Approved Feedback & Feature Requests
@@ -88,5 +97,5 @@ For operators and automated CI/CD deployment pipelines:
 Feedback is a self-contained module located in `modules/Feedback/` that can be toggled on or off at will:
 
 * **Settings Hub**: Accessible via **Settings → Integrations & Alerts → Feedback** (`/settings/feedback`) or **Settings → Module Directory** (`/settings/modules`).
-* **Live Toggle Switch**: Flipping the toggle switch sends `POST /settings/modules/toggle` (or updates `clockwork.feedback.enabled` setting), immediately turning the module on or off without command-line intervention.
+* **Live Toggle Switch**: Flipping the toggle switch sends `POST /settings/modules/toggle` (or updates `clockwork.feedback.enabled` setting), (admin-only) immediately turning the module on or off without command-line intervention.
 * **Zero Overhead When Disabled**: When disabled, no feedback script tags, overlays, or stylesheets are injected into the page layout, ensuring zero performance overhead for production environments.

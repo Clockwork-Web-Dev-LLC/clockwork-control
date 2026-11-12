@@ -2,7 +2,7 @@
 title: Updates
 section: Features
 order: 35
-updated: 2026-11-06
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [updates, plugins, themes, wp-core, translations, care-plan, pressable]
 tracks: [app/Services/Updates/UpdateGrouping.php, app/Services/Updates/UpdateFailureStreakRecorder.php, app/Services/Updates/ThemeIdentityGuard.php, app/Services/Updates/ObservedUpdateRecorder.php, app/Http/Controllers/UpdatesController.php, app/Http/Controllers/MaintenanceHistoryController.php, app/Http/Controllers/SitesController.php, app/Jobs/**, app/Models/PluginUpdateJob.php, app/Models/PluginUpdateIgnore.php, app/Models/PluginUpdateFailureStreak.php, app/Console/Commands/RunNightlyPluginUpdates.php, app/Console/Commands/PushUpdateExceptions.php, app/Console/Commands/NightlyUpdateSummary.php, app/Console/Commands/RefreshCompanionSnapshot.php, app/Console/Commands/DetectStuckCompanionState.php, app/Console/Commands/ReapStaleUpdateJobs.php, app/Services/Companion/ClockworkCompanionClient.php, app/Services/Companion/CompanionInstaller.php, modules/Pressable/src/PressableCompanionInstaller.php, database/migrations/**add_state_to_plugin_update_jobs*, database/migrations/**plugin_update_failure_streaks*, database/migrations/**add_failure_tracking_to_plugin_update_ignores_table*]
@@ -14,7 +14,7 @@ Not to be confused with [Features → System updates](/docs/features/system-upda
 
 ## What it shows
 
-Four tabs, four stat cards. Numbers come from each site's cached Companion snapshot — refreshed nightly at 01:30 ET via `clockwork:refresh-companion-snapshot`, and immediately after any update batch finishes (so post-update versions show up on the page within seconds of the worker completing).
+Four tabs, four stat cards. Numbers come from each site's cached Companion snapshot — refreshed nightly at 01:30 ET via `clockwork:refresh-companion-snapshot` (in the background, so it doesn't hold up other jobs due that minute), plus a pending-updates-only pass at 03:50, and immediately after any update batch finishes (so post-update versions show up on the page within seconds of the worker completing).
 
 | Tab | Grouping | Source |
 |---|---|---|
@@ -24,7 +24,7 @@ Four tabs, four stat cards. Numbers come from each site's cached Companion snaps
 | *(Core tab, before→after version)* | — | `UpdateGrouping::siteRow()` reads `$item['version'] ?? $item['current_version']` for the "current" column to display before and after versions (e.g. 7.0.4 → 7.1). |
 | **Translations** | flat per-site list | `companion_snapshot.translations.count` |
 
-Themes / Core / Translations require **Companion mu-plugin v1.15.0+** to surface data. Earlier versions don't include those keys in `/snapshot`, so those tabs show 0.
+Themes / Core / Translations require **Companion v1.15.0+** to surface data. Earlier versions don't include those keys in `/snapshot`, so those tabs show 0.
 
 This page is host-agnostic by construction — it reads Companion's snapshot, not a hosting-provider API, so Pressable sites show real pending-update data here exactly like SpinupWP sites do. (Pressable's own native update API exists but isn't used for this — Companion/wp-cli already covers it.) The one place hosting provider leaks through is the per-site Overview tab, where the SpinupWP-inventory update pills (`wp_core_update` etc., a different data source from this page) are hidden for Pressable sites rather than shown permanently false.
 
@@ -62,7 +62,7 @@ plugin_update_jobs (status=pending, batch_id=uuid)
     ↓
 queue:work --queue=plugin-updates  (4 parallel workers under supervisor)
     ↓
-Cache::lock(site_update:{id}, 300)   ← per-site serialization
+Cache::lock(site_update:{id})   ← per-site serialization, owned by the job row
     ↓
 ClockworkCompanionClient::updatePlugin()  /etc.
     ↓
@@ -72,11 +72,15 @@ when last live row in batch finishes → dispatch RefreshCompanionSnapshot
                                        per affected site
 ```
 
-**Per-site lock**: only one update can run against a given site at a time. If you bulk-select 5 plugin updates on the same site, they execute serially (the Cache::lock ensures it). Two different sites = parallel. Lock TTL is 300s — bounded so a crashed worker can't strand the site forever.
+**Per-site lock**: only one update can run against a given site at a time. If you bulk-select 5 plugin updates on the same site, they execute serially (the Cache::lock ensures it). Two different sites = parallel. A job that finds the lock taken waits and tries again every 15 seconds, up to 120 times (30 minutes); waiting is **not** a failure. A job that never got the lock is marked "Did not run" (nothing changed on the site; queue it again) rather than "timed out". The lock is owned by the job row, so a job's `failed()` only ever releases its own lock, never one another worker is using. The lock TTL is bounded (200s, renewed by the running job) so a crashed worker can't strand the site forever.
 
-**No retries.** `tries=1`. WP file replacement is partially-idempotent at best; auto-retry on a partial failure usually makes things worse. Failed rows surface in the page; manually re-queue if you want to retry.
+**No retries.** The upgrade itself is never retried: `maxExceptions=1` plus `failOnTimeout` (the `tries` budget only counts lock waits). WP file replacement is partially-idempotent at best; auto-retry on a partial failure usually makes things worse. Failed rows surface in the page; manually re-queue if you want to retry.
 
-**Stale-job reaper.** If a worker dies mid-update, `clockwork:reap-stale-update-jobs` (hourly) flips rows stuck `running` >10 min to `failed`. Belt-and-suspenders for OOM-kill / host reboot.
+**Stale-job reaper.** If a worker dies mid-update, `clockwork:reap-stale-update-jobs` (hourly) flips rows stuck `running` >10 min to `failed`. Belt-and-suspenders for OOM-kill / host reboot. A row still `pending` after 60 minutes is reaped only when the update queue has made no progress (no row started or finished) for `CLOCKWORK_UPDATES_STALLED_QUEUE_MINUTES` (default 30), or the database queue holds no job for it, so the tail of a long serial nightly batch isn't failed (with a failure ping each) while it's simply waiting its turn. The reaper doesn't touch site locks: they belong to their job and expire on their own.
+
+**Per-site Updates tab.** Updating one plugin from the site page goes through the same job (`RunPluginUpdate`, with a `plugin_update_jobs` row), so it gets the site lock, the ignore list, stalled/no-op and upgrader-error detection and post-update verification. It refuses an ignored plugin (422) or one already queued, and answers 409 when another update holds the site lock.
+
+**wp-admin fallback.** When an update has to go through a wp-admin login (SSO) instead of Companion's update route, Control only logs in as an account on the configured **Agency Primary Hub Domain**, and says why when the site has none, instead of picking an arbitrary administrator (which could be a client's account). The SSO URL the site returns is validated and rebuilt (no backslashes, credentials, other hosts or non-default ports) before anyone is sent to it.
 
 ## Care plan UX
 
@@ -179,23 +183,33 @@ The `plugin_update_jobs` table is the **live** progress substrate — once a bat
 
 ## Nightly care-plan auto-updates
 
-Plugins-only, opt-in per site, runs every night between 02:00 and 06:00 ET. The operator enables it per site; it's off by default.
+Plugins and themes, opt-in per site, runs every night right after the 01:30 ET snapshot refresh. The operator enables it per site; it's off by default.
 
 ### How it works
 
-1. `clockwork:run-nightly-plugin-updates` (02:00 ET) discovers every care-plan site with `auto_updates_paused = false` and `companion_installed = true`, queries its Companion snapshot for pending plugin updates, dedupes against existing `plugin_update_jobs` rows and `plugin_update_ignores`, and queues one `PluginUpdateJob` per plugin with `batch_id = "nightly-YYYY-MM-DD-..."` (the America/New_York date; a `--site` run uses `nightly-YYYY-MM-DD-site-...`). The fleet-wide run happens at most once per local date: if a fleet-wide nightly batch was already queued today (as on the DST fall-back night, when 01:30 happens twice), it logs and skips. `--force` overrides that, and `--site` runs are neither blocked nor counted. The run reuses the same `plugin-updates` Supervisor queue as manual batches. At the end of every run — whether or not any jobs were queued — the loop stamps `auto_updates_last_run_at` on **all eligible** care-plan sites. This gives a daily heartbeat: "3 hours ago" means the loop ran and found nothing to do; a stale or null timestamp means the loop stopped firing, not that the site was up to date.
+1. `clockwork:run-nightly-plugin-updates` (chained after the 01:30 ET snapshot refresh finishes) discovers every care-plan site with `auto_updates_paused = false` and `companion_installed = true`, queries its Companion snapshot for pending plugin updates, dedupes against existing `plugin_update_jobs` rows and `plugin_update_ignores`, and queues one `PluginUpdateJob` per plugin with `batch_id = "nightly-YYYY-MM-DD-..."` (the America/New_York date; a `--site` run uses `nightly-YYYY-MM-DD-site-...`). The fleet-wide run happens at most once per local date: if a fleet-wide nightly batch was already queued today (as on the DST fall-back night, when 01:30 happens twice), it logs and skips. `--force` overrides that, and `--site` runs are neither blocked nor counted. The run reuses the same `plugin-updates` Supervisor queue as manual batches. At the end of every run — whether or not any jobs were queued — the loop stamps `auto_updates_last_run_at` on **all eligible** care-plan sites. This gives a daily heartbeat: "3 hours ago" means the loop ran and found nothing to do; a stale or null timestamp means the loop stopped firing, not that the site was up to date.
+   It **skips sites that aren't ready**: the uptime monitor has them down or in maintenance, or their Companion snapshot is older than `CLOCKWORK_UPDATES_MAX_SNAPSHOT_AGE_HOURS` (default 6, i.e. tonight's refresh didn't reach them). Each skipped item is recorded once as a `skipped` row with `reason_code = site_not_ready` in tonight's batch, so the summary email lists it. Before, such a site had the same stale list queued and failed every night without ever auto-pausing (transport errors don't count toward the streak).
 2. Vulnerable plugins (matched by `PluginVulnerabilityMatcher` on the plugin's directory, the part of the snapshot's `dir/file.php` slug before the slash) are sorted first so security patches land before cosmetic updates.
 3. `clockwork:nightly-update-summary` (06:15 ET) reads every job whose `batch_id` starts with `nightly-` since the last summary run and emails the operator a success/failure breakdown. No jobs → no email.
 4. If any job ends in `failed` and its `batch_id` is a nightly batch, `AbstractRunUpdate` fires a Mattermost `pluginUpdateFailed()` ping immediately — manual bulk failures stay quiet since the operator is watching the page.
+5. `clockwork:push-update-exceptions` (06:30 ET, after the summary) pushes the night's pause list to wp-admin. It used to run at 06:45 UTC, which in New York is before or during the nightly chain it is meant to follow.
 
-### Theme slug collisions
+Version comparisons for vulnerability ranges, patched-in versions and the security-fix retry normalise trailing `.0` segments first, so `3.1.0` equals `3.1` (and `1.2.0-beta1` equals `1.2-beta1`).
 
-WordPress asks wordpress.org about every installed theme by folder name. A custom theme whose folder shares its name with an unrelated directory theme is offered that theme's releases as updates, and applying one replaces the custom theme wholesale — the custom code is gone and the site can fatal-error. Before queueing a theme, the nightly loop asks `App\Services\Updates\ThemeIdentityGuard`:
+### Theme and plugin slug collisions
+
+WordPress asks wordpress.org about every installed theme (and plugin) by folder name. A custom theme whose folder shares its name with an unrelated directory theme is offered that theme's releases as updates, and applying one replaces the custom theme wholesale — the custom code is gone and the site can fatal-error. Before queueing a theme, the nightly loop asks `App\Services\Updates\ThemeIdentityGuard`:
 
 1. If wordpress.org lists a theme for that folder (`api.wordpress.org/themes/info/1.2/`, one request per folder per run), the installed theme's name must match the listed name (case, punctuation, HTML entities and a trailing "Theme" ignored). A different name means a different theme.
-2. If the folder isn't listed (a premium theme's own updater makes the offer) or the directory can't be reached, a child theme is refused: a snapshot `template`/`parent` field naming another theme, or — since today's snapshots carry no such field — the word "child" in the theme's name. Anything else is queued as before.
+2. A child theme never gets updates of its own, so one is always refused: a snapshot `template`/`parent` field naming another theme, or — since today's snapshots carry no such field — the word "child" in the theme's name.
+3. Not listed (a premium theme's own updater makes the offer): queued.
+4. **The directory can't be reached** (timeout, rate limit, error): **held for tonight** (`reason_code = identity_unverified`, no standing ignore, no chat) and tried again the next night. This used to let the update through, which is how a custom theme got overwritten. After a few unreachable answers in a row the directory is treated as down for the rest of the run, so a wordpress.org outage can't stall the run on hundreds of timeouts.
 
-A held-back theme is recorded once: a `skipped` `plugin_update_jobs` row with `reason_code = identity_mismatch` in that night's batch (so the 06:15 summary email lists it with the reason), an ignore with `source = identity_mismatch` (so later nights and the Updates page's bulk actions leave it alone), a local-only `theme_update_refused` action log, and one chat message. It never counts toward a failure streak or an auto-pause. If the theme really is the one on offer, unignore it on the site's Updates tab and update it by hand; the nightly loop holds it again the next time an update is offered. Plugins are not checked: the snapshot has nothing comparable for them, and wordpress.org plugin names carry taglines and edition names, so a name comparison would hold back legitimate updates. Manual updates from `/updates` are not checked either, but they skip any ignored theme.
+A held-back theme is recorded once: a `skipped` `plugin_update_jobs` row with `reason_code = identity_mismatch` in that night's batch (so the 06:15 summary email lists it with the reason), an ignore with `source = identity_mismatch` (so later nights and the Updates page's bulk actions leave it alone), a local-only `theme_update_refused` action log, and one chat message. It never counts toward a failure streak or an auto-pause. If the theme really is the one on offer, unignore it on the site's Updates tab and update it by hand; the nightly loop holds it again the next time an update is offered.
+
+**Plugins** get the equivalent check (on by default, `CLOCKWORK_UPDATES_PLUGIN_IDENTITY_CHECK`), but only on strong evidence, since the snapshot has less to go on and wordpress.org plugin names carry taglines and edition words: the folder is listed on wordpress.org, the version on offer is exactly the directory's current release (so the offer really comes from the directory, not the plugin's own updater), and the two names share no significant word. Such a plugin is held like a mismatched theme; unreachable directory = held for tonight; not listed = allowed.
+
+**The `/updates` bulk action runs the same check** for themes and plugins: anything that doesn't look like the item on offer, or couldn't be verified, is held back and the flash message says how many (with the first reason in full). Update those from the site page if you're sure. Bulk updates also skip any ignored item.
 
 ### Opt-in toggle
 
@@ -302,11 +316,11 @@ When Companion reports the failure itself (`ok: false`), its own error text is k
 
 **"Queued N updates" but nothing seems to happen.** Worker isn't running. Check `supervisorctl status clockwork-plugin-updates`, or for local dev: `ps -ef | grep "queue:work"`.
 
-**Job stuck `running` for hours.** The reaper will flip it to `failed` within an hour. Or run manually: `php artisan clockwork:reap-stale-update-jobs`.
+**Job stuck `running` for hours.** The reaper will flip it to `failed` within an hour. A job "Did not run" only waited 30 minutes behind another update on the same site; queue it again. Or run manually: `php artisan clockwork:reap-stale-update-jobs`.
 
-**Plugin update returns 404 from Companion.** Companion < 1.14 doesn't have the endpoint. Roll out current version: `php artisan clockwork:rotate-companion-secret --all` (bundles the latest mu-plugin).
+**Plugin update returns 404 from Companion.** Companion < 1.14 doesn't have the endpoint. Roll out the current version: `php artisan clockwork:install-companion --site=domain.com`.
 
-**Theme/core/translation updates show 0 across the fleet.** Companion v1.15.0+ required for those. Check fleet versions: `php artisan clockwork:companion-health --all`.
+**Theme/core/translation updates show 0 across the fleet.** Companion v1.15.0+ required for those. Refresh the fleet's recorded versions with `php artisan clockwork:refresh-companion-capabilities`, which stores each site's `companion_version` from its `/health`.
 
 **Same-version entries in the update queue ("1.185.0 → 1.185.0").** WordPress's `update_plugins` transient can retain a slug in `response[]` after the site was already updated to that version. Companion 1.30.3+ filters these out — `update_available` is only set when `new_version` is strictly greater than the installed version (`version_compare`). If you still see same-version entries, force a snapshot refresh: `php artisan clockwork:refresh-companion-snapshot --site=domain.com`. Sites on Companion < 1.30.3 will still produce phantom entries until upgraded.
 

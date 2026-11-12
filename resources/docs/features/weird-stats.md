@@ -2,7 +2,7 @@
 title: Weird Stats
 section: Features
 order: 140
-updated: 2026-10-04
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [stats, analytics, security, traffic, dashboard]
 tracks: [app/Http/Controllers/WeirdStatsController.php, app/Services/Stats/WeirdStatsAggregator.php, app/Console/Commands/WarmWeirdStats.php, resources/views/settings/weird-stats.blade.php, resources/views/settings/weird-stats/**]
@@ -20,7 +20,7 @@ Everything else in Clockwork is scoped to a site, a server, or a single issue. W
 
 | Method | Block | Window |
 |---|---|---|
-| `summaryTiles()` | Total sites, attacks (7d), active bans, unprotected-site count | 7d / live |
+| `summaryTiles()` | Total sites, attacks (7d), active bans (only bans still in force: never unbanned *and* not past their fail2ban `expires_at` — `BlockedIp::active()`), unprotected-site count | 7d / live |
 | `settlingPointStats()` | Four sub-stats below (CF reduction, auto-ban speedup, tier density, self-ban prevention) | mixed |
 | `pluginCoverageMatrix()` | Gatekeeper/LLAR/Wordfence coverage broken down by Cloudflare state (LLAR is a detected-state count only — Control no longer installs it) | live |
 | `topSitesByVisits()` | Top 10 sites by visits, with concentration framing (top-10 % of fleet, 1st:10th ratio) | 30d |

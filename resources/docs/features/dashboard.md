@@ -2,10 +2,10 @@
 title: Dashboard
 section: Features
 order: 10
-updated: 2026-10-04
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [dashboard, fleet, monitoring]
-tracks: [app/Http/Controllers/DashboardController.php, resources/views/dashboard/**]
+tracks: [app/Http/Controllers/DashboardController.php, app/Http/Controllers/SearchController.php, app/Http/Controllers/IssuesController.php, app/Support/IssueCategoryConfig.php, resources/views/dashboard/**]
 ---
 
 The home page (`/`) is the fleet view — of servers. One card per server, sorted with anything-needing-attention on top. If the dashboard is green and the Issues page is empty, you can close the tab.
@@ -45,7 +45,7 @@ The palette serves as both an instant keyboard navigator and a dynamic global se
   - `GF` or `G F`: Feedback Backlog & Notes (`/feedback`)
   - `GC` or `G C`: Clients Directory (`/clients`)
   - `GJ` or `G J`: Scheduled Jobs & Heartbeat (`/settings/scheduled-jobs`)
-  - `GQ` or `G Q`: Security Review Queue (`/review-queue`)
+  - `GQ` or `G Q`: Security Review Queue (`/review`, which redirects to `/bans/queue`)
   - `GD` or `G D`: Documentation & Runbooks (`/docs`)
 - **Rich Synonym & Keyword Matching**: Destinations match common aliases, operations, and modules in real-time. For example:
   - Searching `airemedy`, `shadow mode`, `spike`, or `auto-heal` matches AiRemedy.
@@ -75,7 +75,7 @@ Each server gets a card with:
 - Cloud and control panel provider badges (DigitalOcean, Hetzner, Vultr, Azure, GridPane, SpinupWP).
 - Inline status pills for SSL state, Cloudflare state, and recent ban activity.
 - Gray tag pills for whatever tags the server carries (color comes from the tag itself, rendered low-contrast so it doesn't compete with the health pill). A server tagged **staging** additionally gets a "Not monitored" pill — see below.
-- Per-server action buttons: View detail, Test SSH, Provision fail2ban (when not yet provisioned), Toggle ignore.
+- Per-server action buttons: View detail, Test SSH, Provision fail2ban (when not yet provisioned), Toggle ignore. Test SSH, Provision fail2ban and Toggle ignore are admin-only routes, so operators only see View detail (see [Architecture → Security model](/docs/architecture/security-model) for the admin/operator boundary).
 
 Sort order is "worst first" — red cards float to the top, then yellow, then green. Within each color tier, more-recent transitions sort higher.
 
@@ -121,7 +121,8 @@ Clockwork Control provides two integrated search flows:
 ## What's NOT on the dashboard
 
 - Detailed metric charts — go to the per-server page (`/servers/{id}/stats`).
-- The review queue — that's `/bans/queue`.
+- The review queue — that's `/bans/queue` (the `GQ` jump code and the nav link take you there).
+- Ban counts — the nav active-bans badge counts only bans still in force (never unbanned and not past their fail2ban `expires_at`), not every row that was never explicitly unbanned.
 - Site-level health — sites surface on the per-server page or via Search.
 - Anything historical beyond the sparklines — see `/maintenance-history` for the long view.
 
@@ -131,12 +132,14 @@ Several feature areas surface on the `/issues` page rather than the main dashboa
 
 - **WordPress-Style Screen Options Drawer**: A pull-down drawer accessible via the top-right header actions bar allows operators to customize which category sections to display on screen. Grouped into 3 columns (*Critical & Security*, *Infrastructure & Health*, *Routine Maintenance*) with quick presets (**Show All**, **Critical Only**, **Hide Routine**, **Reset**), persisted in browser `localStorage`.
 - **Compact "Jump to Issue" Dropdown**: Replaces multiple rows of header status pills with a single jump menu showing all active issue categories and counts, featuring smooth scrolling and an animated brand ring highlight.
-- **3-Tier Priority Hierarchy & Fleet Defaults**: Alert categories support three granular urgency tiers: **Emergency** (Critical alerts), **Pressing** (Urgent alerts), and **Not Pressing** (Routine maintenance), plus the ability to turn a category **Off** fleet-wide.
+- **3-Tier Priority Hierarchy & Fleet Defaults**: Alert categories support three granular urgency tiers: **Emergency** (Critical alerts), **Pressing** (Urgent alerts), and **Not Pressing** (Routine maintenance), plus the ability to turn a category **Off** fleet-wide. Changing a category's level is admin-only.
 - **Unified Control Strip**: Tier filter tabs (`All Issues`, `Critical & Security`, `Infrastructure`, `Routine`) and Urgency filter pills (`All Active`, `Emergency`, `Pressing`, `Routine`, `Muted`) are organized in a balanced, single toolbar row alongside global section collapse/expand controls.
-- **Patches Available** rows now include a **Reboot now** button. Clicking it triggers the same confirm-then-POST reboot flow as the server detail page without needing to scroll down to the Reboot Required section. Useful when `reboot_required` hasn't flipped on the row yet but you know an apt upgrade just ran.
-- **Orphaned sites** (sites with no SpinupWP record and not archived) now have a **Remove** button with an "Are you sure" confirmation — archives the site row rather than hard-deleting it.
-- **SSH credentials** — servers missing SSH credentials surface on the Issues page. Each row has an inline action: **Test SSH** (AJAX, fires `POST /servers/{id}/test`, shows pass/fail inline without a page reload) if a password is already stored, or **Add password** (links to the credentials edit page) if none is on record yet.
-- **Ignored issues workflow** — operators can suppress a specific alert (e.g. an intentional `noindex` flagged by SEO Indexability) by clicking **Ignore** and optionally recording a reason in a modal. The card moves to an **Ignored** tab with a one-click **Resume monitoring** action, and the suppressed site is excluded from `IssueCounter`'s total so it stops inflating the header nav badge. See [Architecture → Data model](/docs/architecture/data-model) for the `ignored_issues` table this is backed by.
+- **Patches Available** rows now include a **Reboot now** button. Clicking it (admins only) triggers the same confirm-then-POST reboot flow as the server detail page without needing to scroll down to the Reboot Required section. Useful when `reboot_required` hasn't flipped on the row yet but you know an apt upgrade just ran.
+- **Orphaned sites** (sites with no SpinupWP record and not archived) now have a **Remove** button (admins only) with an "Are you sure" confirmation — archives the site row rather than hard-deleting it.
+- **SSH credentials** — servers missing SSH credentials surface on the Issues page. Each row has an inline action (admins only): **Test SSH** (AJAX, fires `POST /servers/{id}/test`, shows pass/fail inline without a page reload) if a password is already stored, or **Add password** (links to the credentials edit page) if none is on record yet.
+- **Instance Not Running** (critical, default **Emergency**) — servers whose cloud provider reports the instance as off, suspended or locked (`servers.provider_state`, set by `clockwork:poll-servers`). A box suspended over an unpaid invoice looks exactly like an outage from the outside; this row tells you to check the provider console, not the server.
+- **Login Protection Lost** (critical, default **Pressing**) — sites where Control means to run Gatekeeper (per-site override or the fleet default on a Companion site) but the plugin no longer advertises the `gatekeeper` capability *and* no other login limiter (LLAR, Wordfence, …) is active. The same check backs the daily `clockwork:detect-login-protection-loss` chat alert. Empty while the Gatekeeper module is off. See [Features → Gatekeeper](/docs/features/gatekeeper).
+- **Ignored issues workflow** — admins can suppress a specific alert (e.g. an intentional `noindex` flagged by SEO Indexability) by clicking **Ignore** and optionally recording a reason in a modal. The card moves to an **Ignored** tab with a one-click **Resume monitoring** action, and the suppressed site is excluded from `IssueCounter`'s total so it stops inflating the header nav badge. See [Architecture → Data model](/docs/architecture/data-model) for the `ignored_issues` table this is backed by.
 
 ## Capacity Dashboard & Per-site CPU collection toggle
 

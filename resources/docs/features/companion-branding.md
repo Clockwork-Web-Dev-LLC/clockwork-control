@@ -2,7 +2,7 @@
 title: Companion & White Label
 section: Features
 order: 93
-updated: 2026-10-14
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [companion, branding, white-label, agency, wordpress]
 tracks: [app/Http/Controllers/CompanionSettingsController.php, app/Services/Companion/CompanionBrandingManager.php, app/Jobs/PushCompanionBrandingJob.php, app/Console/Commands/PushCompanionBranding.php, resources/views/settings/companion.blade.php, resources/views/settings/companion-preview.blade.php, resources/views/components/color-picker.blade.php]
@@ -60,6 +60,8 @@ A client-side segmented control (`activeTab` Alpine state) switches between the 
 ## Logo upload & storage management
 
 - `POST /settings/companion/logo` accepts `png`, `jpg`, `jpeg`, or `webp` up to 2MB (SVG files are intentionally rejected to mitigate stored script injection risks). Stored on the `public` disk under `branding/` and referenced by its public URL in `logo_url`.
+- The stored file's extension comes from the file's detected MIME type (`jpg`, `webp`, otherwise `png`), never from the uploaded file name, so a renamed file can't land on disk as something else.
+- A typed **logo URL** must be empty, an uploaded branding path (`/storage/branding/...`, or the same under `APP_URL`), or a public `http(s)` URL — `localhost` and private-network hosts are rejected, since every Companion site would otherwise be told to load the logo from somewhere only Control can reach.
 - Uploading a replacement logo, entering an external logo URL, or resetting branding cleanly deletes previously uploaded logo files from disk storage.
 - The uploaded logo is shared across all three tabs — Client Reports and email branding fall back to it when they don't specify their own.
 
@@ -87,6 +89,8 @@ Local wp-admin branding customization (`admin.php?page=clockwork-branding`) was 
 
 ## Routes
 
+The two `GET` routes are open to everyone (operators see the page read-only); every save, upload, sync, reset and test-email route is admin-only.
+
 - `GET /settings/companion` (`settings.companion.index`) — the settings + preview page; accepts `?tab=companion|reports|email`.
 - `GET /settings/companion/preview` (`settings.companion.preview`) — isolated full-page endpoint rendering the live WordPress admin chrome preview.
 - `PATCH|POST /settings/companion` (`settings.companion.update`) — save branding for whichever tab was submitted (`tab=companion|reports|email|master`), including `unlock_hub_domain`, optionally cascading colors or queuing a fleet push.
@@ -95,5 +99,6 @@ Local wp-admin branding customization (`admin.php?page=clockwork-branding`) was 
 - `POST /settings/companion/reset` (`settings.companion.reset`) — revert Companion (wp-admin) tab fields back to Clockwork Control defaults and purge stored logo.
 - `POST /settings/companion/reset-reports` (`settings.companion.reset-reports`) — revert Client Reports branding to shared defaults.
 - `POST /settings/companion/reset-email` (`settings.companion.reset-email`) — revert Plugin Notification Email branding to defaults.
+- `POST /settings/companion/reset-renegade` (`settings.companion.reset-renegade`) — revert Renegade branding to defaults.
 - `POST /settings/companion/test-email` (`settings.companion.test-email`) — send a real test vulnerability-alert email (fabricated demo CVE data) to an operator-supplied address, styled with the current Plugin Notification Email branding.
 

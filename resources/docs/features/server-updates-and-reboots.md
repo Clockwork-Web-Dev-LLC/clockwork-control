@@ -2,7 +2,7 @@
 title: Server updates + reboots
 section: Features
 order: 110
-updated: 2026-09-28
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [updates, reboot, ssh, ops, fleet, tags]
 tracks: [app/Http/Controllers/IssuesController.php, resources/views/dashboard/issues.blade.php, app/Http/Controllers/ServerUpdateController.php, app/Http/Controllers/OperationsUpdatesController.php, app/Http/Controllers/TagsController.php, app/Console/Commands/ProcessServerUpdates.php, app/Console/Commands/PollSystemUpdates.php, app/Console/Commands/ReapStaleServerUpdates.php, app/Services/Servers/ServerUpdater.php]
@@ -10,7 +10,7 @@ tracks: [app/Http/Controllers/IssuesController.php, resources/views/dashboard/is
 
 The server detail page → Updates tab handles `apt-get` upgrades and reboots one server at a time. **For multi-server work, use the fleet view at `/operations/server-updates`** — that page exposes bulk selection ("Select all with packages", "Security only") plus a single button that queues every selected server at once. Both surfaces share the same backend pipeline: `clockwork:process-server-updates` drains the queue once per minute, one server per tick.
 
-Both go over SSH (we don't use the DO API for power actions). Both queue rather than run synchronously, so a click doesn't block the request for ten minutes.
+Both go over SSH (we don't use the DO API for power actions). Both queue rather than run synchronously, so a click doesn't block the request for ten minutes. Queueing updates and rebooting are **admin-only**; operators see the state but not the buttons.
 
 ## Updates tab
 
@@ -27,20 +27,22 @@ Both go over SSH (we don't use the DO API for power actions). Both queue rather 
 
 Click **Run updates now**. The form POSTs to `/servers/{id}/update/queue`, sets `update_status='queued'`, and returns immediately. The actual upgrade runs asynchronously via `clockwork:process-server-updates` (executing every minute, one server per tick).
 
-The runner connects via SSH and executes:
+The runner connects via SSH and starts the upgrade as a **detached, root-owned job** (a transient systemd unit, or `setsid`/`nohup` where `systemd-run` is missing) that writes a log and an exit-status file:
 ```bash
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get -y dist-upgrade
 apt-get -y autoremove
 ```
+Control then polls for the status file every `CLOCKWORK_SERVER_UPDATE_POLL_SECONDS` (default 15) for up to `CLOCKWORK_SERVER_UPDATE_MAX_MINUTES` (default 45). A job still running at that point is reported as **not finished**, never as success. Before, apt ran in the foreground of an SSH exec capped at 600 s, so a long (5–30 minute) upgrade lost its output and had its session closed mid-dpkg. apt's exit status is captured explicitly rather than relied on through `set -e`. The sudo password goes to the remote process on stdin, never on its command line.
 
 ### Auto-Reboot Behavior After Updates
 - **No reboot needed**: If the installed packages do not touch the kernel or core C libraries, the server does not restart.
 - **Kernel / Libc update installed (`/var/run/reboot-required` exists)**:
-  - *If a time was entered in "Optional deferred reboot" (e.g. `03:00`)*: The reboot is scheduled for that server-local hour (`shutdown -r 03:00`).
-  - *If left blank*: The server automatically reboots in +1 minute (`shutdown -r +1`), allowing SSH to exit cleanly while ensuring the new kernel is applied immediately.
+  - *If a time was entered in "Optional deferred reboot" (e.g. `03:00`)*: The reboot is scheduled for that time on the **server's own clock** (`shutdown -r 03:00`). The time must be a real `00:00`–`23:59` value on every path (single server, bulk, Issues page); `99:99` is refused instead of reaching `shutdown`. The confirmation no longer labels it UTC. If the window has already passed by the time the processor reaches the server, it's still passed as `HH:MM`, so `shutdown` takes the **next** occurrence: a passed window never turns into an immediate reboot.
+  - *If left blank*: The server automatically reboots in +1 minute (`shutdown -r +1`), allowing SSH to exit cleanly while ensuring the new kernel is applied immediately. The Operations page's explicit "reboot immediately" works this way too.
+- A reboot is only scheduled after a **successful** upgrade, and a failed update keeps `upgrade_required` / `reboot_required` as they were.
 
-After the upgrade, `ServerUpdater` also validates Nginx's service state (`systemctl is-active nginx`) and self-heals by restarting Nginx if a major version bump stalled it.
+After the upgrade, `ServerUpdater` **always** checks Nginx's service state (`systemctl is-active nginx`) and self-heals by restarting Nginx if it stalled, even when apt failed part-way (`set -e` used to abort before the nginx block, so a half-failed upgrade that stopped nginx got no restart).
 
 Cancel a queued update with the **Cancel** button before it picks up. Once running, it must complete.
 
@@ -85,7 +87,7 @@ The controller (`OperationsUpdatesController::queueBulk`) is defensive — even 
 
 ### Stale-running reaper
 
-`clockwork:reap-stale-server-updates` runs hourly and flips any row stuck in `update_status='running'` for **more than 2 hours** back to `failed` so it can be re-queued. Real apt-upgrades top out at ~30 minutes on the heaviest server; 2h is comfortably past the worst-case real path. Each reap writes an `action_logs` entry (`server_update_reaped`) so when you see a row in `failed` state after the fact, the trail's there.
+`clockwork:reap-stale-server-updates` runs hourly and flips any row stuck in `update_status='running'` for **more than 2 hours** back to `failed` so it can be re-queued. Real apt-upgrades top out at ~30 minutes on the heaviest server, and the runner itself gives up waiting after 45 minutes; 2h is comfortably past the worst-case real path. Each reap writes an `action_logs` entry (`server_update_reaped`) so when you see a row in `failed` state after the fact, the trail's there.
 
 The 2h threshold is the `STALE_THRESHOLD_MINUTES` constant on `ReapStaleServerUpdates` — bump it if you ever genuinely have an upgrade that legitimately takes longer.
 
@@ -100,7 +102,7 @@ Click **Reboot server**:
 
 **Why `+1`, not `now`:** `shutdown -r now` would kill the SSH session mid-command, leaving us guessing whether the schedule was even accepted. The 1-minute delay lets the SSH command return cleanly so we get confirmation.
 
-**Default behavior when no `reboot_at` is specified on a bulk upgrade**: if `/var/run/reboot-required` exists after the upgrade, `ServerUpdater` defaults to `shutdown -r +1` (same 1-minute grace as the manual reboot button). Previously a blank `reboot_at` silently skipped the reboot step and the kernel update sat un-applied until somebody noticed and clicked the manual button — defeating the point of bulk-patching for security. Set `reboot_at=HH:MM` explicitly if you want to schedule for a maintenance window instead.
+**Default behavior when no `reboot_at` is specified on a bulk upgrade**: if `/var/run/reboot-required` exists after a successful upgrade, `ServerUpdater` defaults to `shutdown -r +1` (same 1-minute grace as the manual reboot button). Previously a blank `reboot_at` silently skipped the reboot step and the kernel update sat un-applied until somebody noticed and clicked the manual button — defeating the point of bulk-patching for security. Set `reboot_at=HH:MM` explicitly if you want to schedule for a maintenance window instead.
 
 **Why not the DO API:** DO's reboot endpoint is a hard hypervisor reboot — can corrupt InnoDB. We always use OS-level shutdown so filesystems flush cleanly.
 
@@ -130,9 +132,10 @@ The most common cause: the scheduler isn't running. `clockwork:process-server-up
 
 ## What this isn't
 
-- **Not WordPress core / plugin updates.** That's [WordPress plugin inventory](/docs/features/wordpress-plugin-inventory).
-- **Not provisioning.** Servers are provisioned by SpinupWP. We don't create or destroy them.
-- **Not a security update tracker.** `clockwork:composer-audit` (weekly Mon 06:00 UTC) audits **this app's** Composer dependencies. The `clockwork:security-check` command at 06:30 runs system-side checks. Per-server CVE tracking is on the backlog.
+- **Not WordPress core / plugin updates.** That's [Updates](/docs/features/updates) (and the [WordPress plugin inventory](/docs/features/wordpress-plugin-inventory)).
+- **Not provisioning.** Servers are provisioned by SpinupWP (or your cloud panel). We don't create or destroy them.
+- **Not the provider's power state.** A server that's off, suspended or locked at the cloud provider shows on `/issues` under **Instance Not Running** — see [Features → Servers](/docs/features/servers#instance-off-suspended-or-locked-at-the-provider).
+- **Not a security update tracker.** `clockwork:composer-audit` (weekly Mon 06:00 UTC) audits **this app's** Composer dependencies. The `clockwork:security-check --ssh` command (weekly Mon 06:30 UTC) runs system-side checks. Per-server CVE tracking is on the backlog.
 
 ## Gotchas
 
