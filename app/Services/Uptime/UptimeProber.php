@@ -34,6 +34,40 @@ use Throwable;
  */
 class UptimeProber
 {
+    private const MAINTENANCE_SAMPLE_CHARS = 8000;
+
+    /**
+     * Markers a site's own maintenance page carries, matched
+     * case-insensitively:
+     *   - WordPress core's wp_maintenance() text (also the Companion
+     *     maintenance screen's default title);
+     *   - the WP Maintenance Mode / LightStart plugin's markup;
+     *   - SeedProd's coming-soon/maintenance page markup;
+     *   - the Companion maintenance screen's own styling, which stays the
+     *     same when its title and message are customised.
+     * A <title> mentioning maintenance is matched separately below.
+     */
+    public const MAINTENANCE_SIGNATURES = [
+        'Briefly unavailable for scheduled maintenance',
+        'wp-maintenance-mode',
+        'seedprod',
+        'background: rgba(20, 86, 240, 0.15)',
+    ];
+
+    public static function hasMaintenanceSignature(string $sample): bool
+    {
+        foreach (self::MAINTENANCE_SIGNATURES as $signature) {
+            if (stripos($sample, $signature) !== false) {
+                return true;
+            }
+        }
+
+        // The page's own title saying "maintenance" (most maintenance
+        // plugins and custom maintenance.php pages). A proxy's stock error
+        // page is titled "503 Service Unavailable" or similar.
+        return preg_match('#<title[^>]*>[^<]*\bmaintenance\b[^<]*</title>#i', $sample) === 1;
+    }
+
     public static function userAgent(): string
     {
         $contactEmail = config('clockwork.operator.contact_email');
@@ -115,29 +149,28 @@ class UptimeProber
             return UptimeProbeResult::blocked($status, $elapsed, $reason, $retryAfter, $body, $xRobotsTag);
         }
 
-        // Scheduled maintenance mode (RFC 7231 §6.6.4): WordPress core and
-        // reputable maintenance plugins (SeedProd, Kadence, WP Maintenance Mode)
-        // emit 503 + Retry-After (or recognizable maintenance copy) for SEO
-        // protection. The origin is alive and intentionally in scheduled maintenance.
+        // Scheduled maintenance: only on evidence that the site itself is
+        // serving a maintenance page (WordPress core's .maintenance response,
+        // the Companion's maintenance screen, or a maintenance plugin's
+        // page). Retry-After alone proves nothing: reverse proxies and load
+        // balancers answer "503 + Retry-After" for a dead backend, and
+        // calling that maintenance would hide a real outage (no alert,
+        // counted as uptime, an open outage closed). A 503 Control knows it
+        // put the site into maintenance for is handled by the state updater.
         if ($status === 503) {
             $rawRetry = $response->header('Retry-After');
             $cleanRetry = $rawRetry !== '' ? trim((string) preg_replace('/[\x00-\x1F\x7F]+/', ' ', $rawRetry)) : '';
             $retryAfter = $cleanRetry !== '' ? mb_substr($cleanRetry, 0, 64) : null;
-            $bodySample = mb_substr($body, 0, 4000);
 
-            $hasRetryAfter = $retryAfter !== null;
-            $hasMaintenanceSignature = str_contains($bodySample, 'Briefly unavailable for scheduled maintenance')
-                || str_contains($bodySample, 'Scheduled Maintenance')
-                || str_contains($bodySample, 'scheduled maintenance')
-                || str_contains($bodySample, 'Maintenance Mode')
-                || str_contains($bodySample, 'maintenance mode')
-                || str_contains($bodySample, 'undergoing scheduled maintenance');
-
-            if ($hasRetryAfter || $hasMaintenanceSignature) {
-                $reason = 'HTTP 503 (scheduled maintenance'.($hasRetryAfter ? " · Retry-After: {$retryAfter}" : '').')';
+            if (self::hasMaintenanceSignature(mb_substr($body, 0, self::MAINTENANCE_SAMPLE_CHARS))) {
+                $reason = 'HTTP 503 (scheduled maintenance'.($retryAfter !== null ? " · Retry-After: {$retryAfter}" : '').')';
 
                 return UptimeProbeResult::maintenance($status, $elapsed, $reason, $retryAfter, $body, $xRobotsTag);
             }
+
+            $reason = 'HTTP 503'.($retryAfter !== null ? " (Retry-After: {$retryAfter})" : '');
+
+            return new UptimeProbeResult(false, $status, $elapsed, $reason, $body, $xRobotsTag, retryAfter: $retryAfter);
         }
 
         return UptimeProbeResult::badStatus($status, $elapsed, "HTTP {$status}", $body, $xRobotsTag);

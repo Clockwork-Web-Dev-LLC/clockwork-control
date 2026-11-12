@@ -77,6 +77,20 @@ class UptimeStateUpdater
         $now = Carbon::now();
         $previousState = $site->uptime_state ?? 'unknown';
 
+        // A 503 the prober couldn't attribute to a maintenance page is still
+        // maintenance when Control itself switched the site's maintenance
+        // mode on and hasn't switched it off since.
+        if (! $probe->succeeded && $probe->statusCode === 503 && $this->controlEnabledMaintenance($site)) {
+            $probe = UptimeProbeResult::maintenance(
+                503,
+                (int) $probe->responseTimeMs,
+                'HTTP 503 (maintenance mode enabled from Clockwork)',
+                $probe->retryAfter,
+                $probe->body,
+                $probe->xRobotsTagHeader,
+            );
+        }
+
         if ($probe->isProbeBlocked) {
             $this->handleBlocked($site, $probe, $previousState, $now);
         } elseif ($probe->isMaintenance) {
@@ -171,6 +185,23 @@ class UptimeStateUpdater
         }
 
         $this->maybeNotifyProbeBlocked($site, $probe, $blockedSince, $now);
+    }
+
+    /**
+     * Did the latest successful maintenance-mode toggle Control sent to this
+     * site switch it on?
+     */
+    private function controlEnabledMaintenance(Site $site): bool
+    {
+        $last = ActionLog::query()
+            ->where('site_id', $site->id)
+            ->where('action_type', ActionLog::TYPE_MAINTENANCE_MODE_TOGGLED)
+            ->where('ok', true)
+            ->orderByDesc('ran_at')
+            ->orderByDesc('id')
+            ->first();
+
+        return $last !== null && $last->target === 'enabled';
     }
 
     /** Consecutive failures (and, before probe_blocked, 429s) it takes to change state. */

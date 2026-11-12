@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Uptime;
 
+use App\Models\ActionLog;
 use App\Models\Site;
 use App\Models\SiteUptimeEvent;
 use App\Services\Chat\ChatNotifier;
@@ -487,5 +488,22 @@ describe('CheckSiteUptime command (uptime_monitoring_enabled gate)', function ()
         // inside UptimeStateUpdater.
         expect($disabled->uptime_last_checked_at)->toBeNull()
             ->and($disabled->uptime_state)->toBe('unknown');
+    });
+
+    it('treats a plain 503 as maintenance when Control switched maintenance mode on and has not switched it off', function () {
+        $site = Site::factory()->create(['uptime_state' => 'up', 'uptime_consecutive_failures' => 1]);
+        ActionLog::create([
+            'site_id' => $site->id, 'action_type' => ActionLog::TYPE_MAINTENANCE_MODE_TOGGLED,
+            'target' => 'enabled', 'summary' => 'Maintenance mode enabled', 'ok' => true, 'actor' => 'manual', 'ran_at' => now()->subMinutes(10),
+        ]);
+
+        $chat = $this->mock(ChatNotifier::class);
+        $chat->shouldReceive('siteEnteredMaintenance')->once()->andReturn(true);
+        $chat->shouldNotReceive('siteWentDown');
+        $this->mock(SmsNotifier::class)->shouldNotReceive('siteWentDown');
+
+        app(UptimeStateUpdater::class)->update($site, UptimeProbeResult::badStatus(503, 90, 'HTTP 503'));
+
+        expect($site->refresh()->uptime_state)->toBe('maintenance');
     });
 });
