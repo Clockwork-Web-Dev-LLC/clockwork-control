@@ -28,6 +28,19 @@ function atomicEnvCleanup(string $dir): void
     @rmdir($dir);
 }
 
+// Both writers also update the running process (putenv, $_ENV, $_SERVER and
+// config) so the change is live at once. Laravel's env() reads $_SERVER and
+// $_ENV before getenv(), so clearing only putenv() left a Hetzner token
+// visible to every later test in the same process, which then made real
+// requests to the Hetzner API.
+afterEach(function () {
+    foreach (['CLOCKWORK_HETZNER_TOKEN', 'A', 'APP_NAME'] as $key) {
+        putenv($key);
+        unset($_ENV[$key], $_SERVER[$key]);
+    }
+    config(['clockwork.hetzner.token' => null]);
+});
+
 it('replaces .env with a new file instead of truncating it in place, for both writers', function (string $writer) {
     $dir = atomicEnvTempDir();
     $path = $dir.'/.env';

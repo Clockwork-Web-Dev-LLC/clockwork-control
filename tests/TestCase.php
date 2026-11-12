@@ -9,8 +9,19 @@ use Illuminate\Support\Facades\Process;
 
 abstract class TestCase extends BaseTestCase
 {
+    /** @var array{env: array<string, mixed>, server: array<string, mixed>, getenv: array<string, string>} */
+    private array $processEnvironment;
+
     protected function setUp(): void
     {
+        // The installer and credential writers update the running process
+        // (putenv, $_ENV, $_SERVER) so a saved value is live at once. In a
+        // test that leaks into every later test in the same worker: a
+        // written APP_URL=https://… made unrelated requests "secure", and a
+        // written Hetzner token made unrelated imports call the real API.
+        // Put the process environment back exactly as it was after each test.
+        $this->processEnvironment = ['env' => $_ENV, 'server' => $_SERVER, 'getenv' => getenv()];
+
         parent::setUp();
 
         // Every outbound domain/IP fetch this app makes (RDAP lookups, SEO
@@ -35,5 +46,26 @@ abstract class TestCase extends BaseTestCase
         {
             public function run(string $command): void {}
         });
+    }
+
+    protected function tearDown(): void
+    {
+        parent::tearDown();
+
+        $before = $this->processEnvironment['getenv'];
+        foreach (getenv() as $key => $value) {
+            if (! array_key_exists($key, $before)) {
+                putenv((string) $key);
+            } elseif ($before[$key] !== $value) {
+                putenv($key.'='.$before[$key]);
+            }
+        }
+        foreach ($before as $key => $value) {
+            if (getenv((string) $key) === false) {
+                putenv($key.'='.$value);
+            }
+        }
+        $_ENV = $this->processEnvironment['env'];
+        $_SERVER = $this->processEnvironment['server'];
     }
 }
