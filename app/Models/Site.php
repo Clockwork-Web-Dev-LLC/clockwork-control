@@ -1181,6 +1181,9 @@ class Site extends Model
         return $this->hasMany(NginxLogCursor::class);
     }
 
+    /**
+     * @return HasMany<BlockedIp, $this>
+     */
     public function blockedIps(): HasMany
     {
         return $this->hasMany(BlockedIp::class);
