@@ -2,7 +2,7 @@
 title: Contact form testing
 section: Features
 order: 70
-updated: 2026-11-03
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [contact-forms, companion, testing, care-plan, slack, modules]
 tracks: [modules/ContactForms/src/Commands/{TestContactForms,DetectContactForms,SyncCompanionFormSubscriptions}.php, modules/ContactForms/src/ContactFormsServiceProvider.php, modules/ContactForms/src/ContactFormTester.php, modules/ContactForms/src/FormsController.php, app/Http/Controllers/FormsController.php, app/Models/ContactFormTest.php, resources/views/dashboard/forms/index.blade.php]
@@ -39,7 +39,7 @@ Client reports follow the same split: lab runs are shown as "accepted N of M" an
 
 - **`/forms`** — fleet-wide table of every configured form-test across every care-plan site (top-nav). Its search box filters instantly as you type, no need to hit Enter — same client-side pattern as [Features → Sites (fleet view)](/docs/features/sites-fleet-view#what-you-see); see that page for how it works and its "current page only" limitation.
 - **`/sites/{id}` → Forms tab** — per-site cards (one per configured form), state, history, Test-now button.
-- **Companion → Tools → Clockwork → Forms** (separate codebase) — client-visible state.
+- **Companion's Clockwork → Forms admin page** (top-level Clockwork menu in wp-admin; separate codebase) — client-visible state.
 - **Chat alerts** — operators get failure / recovery pings on Mattermost and/or Slack (no email; the failure case might be a broken mail path). If the client has configured a Slack webhook in their own wp-admin, they get a plain-English version of the same two events too — see [Integrations → Slack](/docs/integrations/slack).
 
 ## Setup per site
@@ -49,7 +49,7 @@ Per-site Forms tab:
 1. Make sure the site is on a care plan (Settings → Billing card).
 2. Click **Install Companion** on the Settings tab if not already.
 3. **Detect contact forms** runs daily — Companion scans for active form plugins and caches what it finds.
-4. On the Forms tab, **+ Add form**: pick a form ID from the dropdown (or paste one), URL optional, frequency = Weekly.
+4. On the Forms tab, **+ Add form**: pick a form ID from the dropdown (or paste one), URL optional, frequency = Weekly. Each form ID can only be tested once per site — renaming a test onto a form ID another test on the same site already uses is refused with a validation message (it used to hit the unique index and 500).
 5. **Test now** to confirm the form accepts a submission before relying on the schedule (a lab run, so no email is sent).
 
 Repeat for up to 3 forms. If a client needs more than 3 or a daily cadence, they contact support — daily is exposed via the `?admin=1` query string on the Forms tab.
@@ -71,9 +71,9 @@ Email used to be a secondary channel but was removed — if the form's own mail 
 
 ## Companion install
 
-Form testing requires the Companion mu-plugin. Per-site install button on Settings (one-click; runs `php artisan clockwork:install-companion --site=<id>` under the hood). Companion install is **not** scheduled fleet-wide. See [Architecture → Companion plugin](/docs/architecture/companion-plugin).
+Form testing requires the Companion plugin (a regular WordPress plugin, not an mu-plugin). Per-site install button on Settings (admin-only; one-click, the same installer `php artisan clockwork:install-companion --site=<id>` uses). Companion install is **not** scheduled fleet-wide. See [Architecture → Companion plugin](/docs/architecture/companion-plugin).
 
-The HMAC secret can be rotated from the Settings tab too — useful when offboarding a contractor or replacing the laptop.
+The HMAC secret can be rotated from the Settings tab too (admin-only) — useful when offboarding a contractor or replacing the laptop.
 
 ## Why this is care-plan-only
 
@@ -81,9 +81,24 @@ Form testing is non-trivial to run reliably (Companion install per site, HMAC ro
 
 ## What off-plan clients see (Companion 1.21.5+)
 
-Off-plan clients still see the **Forms** admin page in their `Tools → Clockwork` menu — it's a deliberate sales surface. Detection runs for everyone, so they can see Clockwork already inventoried their contact forms. The Monitor toggles are visually present but locked with a "Care plan" pill; the upsell banner at the top names the specific features they'd get (weekly test submissions, the Mattermost ping when a form stops accepting them). The banner text lives in Companion; it must not promise email-delivery verification, which the scheduled tests don't do. Re-detect still works so they can demo it. If the site previously had a care plan and has subscriptions, those render as "Forms you were monitoring" with a "Care plan paused" pill — Stop-monitoring still works for cleanup, Test-now is gated.
+Off-plan clients still see the **Forms** admin page under Companion's top-level **Clockwork** menu — it's a deliberate sales surface. Detection runs for everyone, so they can see Clockwork already inventoried their contact forms. The Monitor toggles are visually present but locked with a "Care plan" pill; the upsell banner at the top names the specific features they'd get (weekly test submissions, the Mattermost ping when a form stops accepting them). The banner text lives in Companion; it must not promise email-delivery verification, which the scheduled tests don't do. Re-detect still works so they can demo it. If the site previously had a care plan and has subscriptions, those render as "Forms you were monitoring" with a "Care plan paused" pill — Stop-monitoring still works for cleanup, Test-now is gated.
 
-This is the same upsell pattern Performance / Security / Backups use — see [decision #27 in the architecture notes](/docs/architecture/clockwork-decisions) for the underlying principle ("show what they're missing, don't hide the feature"). Defense-in-depth: the `wp_ajax_clockwork_companion_subscribe_form` and `wp_ajax_clockwork_companion_test_form_now` endpoints refuse with `403 + error: care_plan_required` when off-plan, so a clever admin can't bypass the disabled UI.
+This is the same upsell pattern Performance / Security / Backups use — the underlying principle is "show what they're missing, don't hide the feature". Defense-in-depth: the `wp_ajax_clockwork_companion_subscribe_form` and `wp_ajax_clockwork_companion_test_form_now` endpoints refuse with `403 + error: care_plan_required` when off-plan, so a clever admin can't bypass the disabled UI.
+
+## Manual run
+
+```bash
+# Everything that's due (what the scheduler runs):
+php artisan clockwork:test-contact-forms
+
+# One site (ID or domain; bypasses the care-plan filter), even if not due:
+php artisan clockwork:test-contact-forms --site=42 --force
+
+# One form-test row by its contact_form_tests.id, with the real email going out:
+php artisan clockwork:test-contact-forms --form=7 --mode=live
+```
+
+`--form` takes a `contact_form_tests.id` (all digits; anything else matches nothing) and bypasses the care-plan filter like `--site` does. `--site` compares with the site ID only when the value is numeric and otherwise matches the domain, so a value like `12-web` can't hit site 12 by accident.
 
 ## Gotchas
 

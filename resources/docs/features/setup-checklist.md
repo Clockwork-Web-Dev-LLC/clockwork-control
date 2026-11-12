@@ -2,13 +2,13 @@
 title: Fleet Integrations Setup
 section: Features
 order: 5
-updated: 2026-10-03
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [setup, onboarding, first-run, modularization, env, credentials, rate-limits]
-tracks: [app/Http/Controllers/SetupController.php, app/Http/Controllers/ServiceApiLimitsController.php, app/Support/EnvCredentialManager.php, app/Support/ServiceRateLimitRegistry.php, resources/views/setup/**]
+tracks: [app/Http/Controllers/SetupController.php, app/Http/Controllers/ServiceApiLimitsController.php, app/Support/EnvCredentialManager.php, app/Support/EnvFileWriter.php, app/Support/ServiceRateLimitRegistry.php, resources/views/setup/**]
 ---
 
-Lives at **`/setup`** (gear menu → Setup). The interactive onboarding and integration configuration dashboard for Clockwork Control. It allows operators to discover, toggle, and configure fleet integrations, customize connection tunables, and save API credentials directly to the root `.env` file without database storage or multi-step wizard friction.
+Lives at **`/setup`** (gear menu → Setup, admin-only — operators don't see it, and an operator on a brand-new empty install gets the dashboard with a note instead of a redirect here). The interactive onboarding and integration configuration dashboard for Clockwork Control. It allows admins to discover, toggle, and configure fleet integrations, customize connection tunables, and save API credentials directly to the root `.env` file without database storage or multi-step wizard friction.
 
 ## Why it exists
 
@@ -48,6 +48,7 @@ Every service card includes a gear icon that opens the Alpine.js settings modal 
 1. **Direct `.env` Credential Storage**:
    - API keys are pasted directly into the modal and saved immediately to the root `.env` file via `App\Support\EnvCredentialManager`.
    - **Never stored in the database**: Enforces single-source-of-truth configuration and purges legacy DB records.
+   - **Atomic writes**: every `.env` change goes through `App\Support\EnvFileWriter` — the read-modify-write runs under an exclusive lock on `.env.lock`, the new contents go to a `0600` temp file in the same directory, get fsynced, and are renamed over `.env` (through a symlinked `.env` to the shared file). Two saves at once no longer lose one update, a request booting mid-write never reads a half-written `.env`, and a full disk can't leave it truncated. The runtime env/config are only updated when the write actually succeeded.
    - **Runtime Process Reflection**: Updates the *current request's* process memory (`putenv`, `$_ENV`, `$_SERVER`, and Laravel `config`) immediately, and calls `php artisan queue:restart` so the long-running queue daemon picks up the new value on its next job — see [Features → Integrations settings](/docs/features/integrations#root-env-credential-architecture-envcredentialmanager) for what this does and doesn't reach.
    - **Masked Previews & Visibility Toggle**: Sensitive keys are masked (e.g. `••••••••7654`) with interactive eye toggles to inspect plain text.
    - **1-Click "Remove from .env" Button**: Clears the credential from the `.env` file asynchronously and transitions the card state immediately.

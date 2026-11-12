@@ -2,7 +2,7 @@
 title: Azure
 section: Integrations
 order: 12
-updated: 2026-09-28
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [integrations, azure, monitoring]
 tracks: [modules/Azure/src/**, app/Console/Commands/{PollServers,ReconcileProvider,AzureTest}.php, app/Models/Server.php]
@@ -50,7 +50,7 @@ Authenticates, prints the resolved subscription name, and lists VMs + public IPs
 
 ## Auth
 
-OAuth 2.0 client-credentials against `login.microsoftonline.com/{tenant}/oauth2/v2.0/token`, scope `https://management.azure.com/.default`. `Modules\Azure\AzureClient` handles token acquisition and caching; every ARM/Monitor call goes out with `Authorization: Bearer <token>`.
+OAuth 2.0 client-credentials against `login.microsoftonline.com/{tenant}/oauth2/v2.0/token`, scope `https://management.azure.com/.default`. `Modules\Azure\AzureClient` handles token acquisition and caching; every ARM/Monitor call goes out with `Authorization: Bearer <token>`. The token is cached in memory **and** in the app cache (encrypted, keyed by a hash of the credentials, until a minute before it expires), so every client instance shares it — previously each server polled requested a fresh token, because the container builds a new client per resolve.
 
 ## Endpoints we call
 
@@ -60,7 +60,7 @@ Base URL `https://management.azure.com` (`CLOCKWORK_AZURE_BASE_URL`); auth again
 |---|---|---|
 | POST | `/{tenant}/oauth2/v2.0/token` | Client-credentials token acquisition. |
 | GET | `/subscriptions/{id}` | Auth probe for `clockwork:azure-test`. |
-| GET | `/subscriptions/{id}/providers/Microsoft.Compute/virtualMachines` | List VMs — resource ID (used as `provider_id`), name, location, `vmSize`, NIC references. Paginated via `nextLink`. |
+| GET | `/subscriptions/{id}/providers/Microsoft.Compute/virtualMachines` | List VMs — resource ID (used as `provider_id`), name, location, `vmSize`, NIC references. Paginated via `nextLink` — the `nextLink` URL is followed with its own query string intact (`api-version`, `$skiptoken`). An earlier bug replaced that query string, so anything past the first page came back wrong or empty. |
 | GET | `/subscriptions/{id}/providers/Microsoft.Network/publicIPAddresses` | List public IPs, for `ReconcileProvider`'s IP→VM matching. |
 | GET | `{vmResourceId}/providers/microsoft.insights/metrics` | Azure Monitor metrics — `Percentage CPU` + `Available Memory Bytes`, 1-minute intervals, `Average` aggregation, over the same window (`CLOCKWORK_METRICS_WINDOW_MINUTES`) DO and Hetzner use. |
 
@@ -71,7 +71,7 @@ Base URL `https://management.azure.com` (`CLOCKWORK_AZURE_BASE_URL`); auth again
 - `modules/Azure/src/AzureCloudProvider.php` — the `CloudProvider` adapter.
 - `modules/Azure/src/AzureServiceProvider.php` — registers the client binding, `CloudProvider`, and diagnostics check with the module registry.
 - `app/Console/Commands/PollServers.php` — branches on `Server::provider`, calls the matching client. Azure is a third parallel branch alongside DO and Hetzner.
-- `app/Console/Commands/ReconcileProvider.php` — Azure IP matching via public IP → NIC name → VM resource ID.
+- `app/Console/Commands/ReconcileProvider.php` — Azure IP matching via public IP → NIC → VM. VMs are keyed by **resource group + name**, since VM names are only unique within a resource group; a bare-name match is used only as a fallback (NIC in a different group than its VM) and only when that name is unique across the subscription. Same-named VMs in different resource groups used to collide.
 - `app/Console/Commands/AzureTest.php` — connectivity check.
 - Config: `config/clockwork.php` → `azure` key.
 
@@ -80,7 +80,7 @@ Base URL `https://management.azure.com` (`CLOCKWORK_AZURE_BASE_URL`); auth again
 | Cadence | Command |
 |---|---|
 | every 5 min | `clockwork:poll-servers` — same job as DO/Hetzner; one tick per server, branched by provider. |
-| daily 03:45 | `clockwork:reconcile-provider` — matches `provider_id`-less servers against DO droplets, Hetzner servers, and now Azure VMs. |
+| daily 03:45 UTC | `clockwork:reconcile-provider` — matches `provider_id`-less servers against the configured cloud providers' instances, Azure VMs included. Once linked, the hourly SpinupWP import leaves the Azure link alone (it used to wipe it every hour, since that import can't cross-reference Azure). |
 
 ## Why we don't use the Azure API for power actions
 
@@ -90,6 +90,6 @@ Same reasoning as DO and Hetzner — a hard VM restart via the ARM API risks fil
 
 - **No disk or load metrics.** Only CPU and memory. The server detail page's disk/load panels stay "no data" for Azure VMs, same story as Hetzner's missing panels.
 - **NIC-name-matching is a convention, not an API guarantee.** If an Azure VM's NIC isn't named after the VM (a manually-provisioned box, a non-standard deployment), `ReconcileProvider` won't link it automatically — check `--dry-run` output and link manually if a server stays unmatched.
-- **VM deletion isn't detected.** Unlike DO/Hetzner, a decommissioned Azure VM doesn't get flagged during `poll-servers` — its `provider_id` just starts erroring on the next metrics call. Worth building the existence check if this bites in practice.
+- **VM deletion and power state aren't detected.** Unlike DO/Hetzner/Vultr/Linode/Cloudways, Azure doesn't implement the instance-state check, so a deallocated or deleted VM isn't flagged as off/suspended (no **Instance Not Running** issue) — its `provider_id` just starts erroring on the next metrics call. Worth building if this bites in practice.
 - **Client secret expires.** Azure app-registration secrets have a mandatory expiry (max 2 years, often shorter by org policy) — set a calendar reminder, unlike DO/Hetzner's non-expiring tokens.
 - **`isConfigured()` requires all four values.** Tenant ID, client ID, client secret, and subscription ID all need to be set — a partial config (e.g. secret rotated but subscription ID typo'd) makes the whole Azure branch silently skip, same "no-op until fully configured" pattern as every other integration here.

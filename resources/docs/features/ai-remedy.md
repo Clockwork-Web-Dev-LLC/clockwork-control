@@ -2,10 +2,10 @@
 title: AiRemedy (AI Incident Diagnostics, Shadow Mode & Self-Healing)
 section: Features
 order: 86
-updated: 2026-10-03
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [ai, openrouter, claude, diagnostics, self-healing, shadow-mode, remediation, ssh, modules, monitoring]
-tracks: [modules/AiRemedy/**, app/Console/Commands/PollServers.php]
+tracks: [modules/AiRemedy/**, app/Console/Commands/PollServers.php, app/Services/Ssh/SshClient.php]
 ---
 
 **AiRemedy** turns Clockwork Control into an intelligent reliability engineer that monitors your fleet 24/7. Powered by OpenRouter (Claude Sonnet 4.5 by default; Claude Haiku 4.5, GPT-4o, DeepSeek-V3 and others selectable), it automatically investigates server performance spikes and website downtime, identifies the exact root cause in seconds, and provides targeted remediation.
@@ -31,6 +31,8 @@ Beyond passive site downtime hooks, AiRemedy constantly monitors all servers in 
 3. **Intelligent Cooldown Protection**:
    - High-load incidents often take time to settle. To prevent runaway token spending and repeated duplicate LLM calls every 5 minutes, AiRemedy enforces a **cooldown window** (default: **30 minutes**, configurable from 5 to 1440 minutes).
    - If a server or site has been triaged within the window, subsequent watchdog ticks skip re-triaging until the cooldown expires. Operators can run `clockwork:watch-server-spikes --force` to bypass the cooldown.
+   - Triage takes a per-server (and per-site) cache lock and re-checks the cooldown inside it, so two overlapping sweeps (or a sweep and a poll) can't both triage the same server.
+   - Telemetry is scrubbed of invalid UTF-8 before it's sent or stored, and if the full run row still can't be saved a minimal failed run is recorded — otherwise there'd be no row for the cooldown to key on and the LLM would be called again every sweep.
 4. **Configuration Controls**:
    - Available under **Settings → Integrations & Alerts → AiRemedy** (`/ai-remedy/settings`):
      - **Enable Automated Server Spike Monitoring**: Toggle automated background dispatch on/off.
@@ -59,7 +61,9 @@ You can switch modes anytime under **Settings → Integrations & Alerts → AiRe
 |---|---|:---:|---|
 | **Shadow Mode** *(Watch Mode)* | Silently monitors site downtime and server spikes. Analyzes telemetry, diagnoses root causes, and logs **"What AiRemedy Would Have Done"** into the audit trail. | **0% (Zero)** | Recommended starting mode. Test reliability over weeks with zero risk. |
 | **Interactive Copilot** | Proactively diagnoses incidents and stages the proposed commands for review. An admin opens the incident (from the log or the chat alert's link), ticks which commands to run — some, all, or none — and clicks **Run**. See [Approving a Copilot fix](#approving-a-copilot-fix). | Admin-approved only | Teams that want AI analysis but require human sign-off on every terminal command. |
-| **Autonomous Self-Healing** | Safely auto-executes non-destructive **Tier 1** fixes (e.g., reloading a hung PHP-FPM pool, clearing stale `.maintenance` files) and verifies recovery immediately. | Tier 1 Only | Hands-free recovery for common transient WordPress & PHP-FPM glitches. |
+| **Autonomous Self-Healing** | Auto-executes fixes whose commands are **all Tier 1** (e.g., reloading a PHP-FPM pool, clearing a stale `.maintenance` file). Anything else is **held** for an admin to approve, exactly like a Copilot run. | Tier 1 auto; the rest admin-approved | Hands-free recovery for common transient WordPress & PHP-FPM glitches. |
+
+The mode is read straight from the database right before anything auto-executes, so switching Auto-Heal off takes effect immediately — even partway through a long watchdog sweep (it used to keep executing until the sweep finished).
 
 > [!TIP]
 > **Recommended Rollout Plan**: Keep AiRemedy in **Shadow Mode** for 2–4 weeks. Review the incident log whenever an alert fires to see how accurately the model diagnosed the issue. Once you're confident in the recommendations, switch to **Interactive Copilot** (you approve each fix) or **Autonomous Self-Healing**.
@@ -98,19 +102,29 @@ You don't have to wait for an actual server spike or outage to test AiRemedy. Bu
 
 Every bash command suggested by the LLM is evaluated through `CommandSafetyGuard` before it can ever be executed. In `/ai-remedy/settings`, operators can interactively organize remediation actions across safety tiers via a **Kanban-style drag-and-drop board**:
 
+Default tiers (from `CommandSafetyGuard::ACTIONS`):
+
 * **Tier 1 (Safe — Permitted in Auto-Heal)**:
-  * Non-destructive process deprioritization: `sudo renice -n 19 -p <PID>`, `sudo ionice -c 3 -p <PID>` (ensures heavy tasks yield CPU/disk cycles to web traffic without stopping).
-  * Reloading service pools: `sudo systemctl reload nginx / php8.x-fpm`.
-  * Restarting web daemons: `sudo systemctl restart nginx / php8.x-fpm`.
-  * Purging transient application caches: `wp cache flush`, `wp transient delete --all`.
-  * Removing stale WordPress maintenance markers: `rm -f .../public_html/.maintenance`.
+  * Lowering a process's priority: `sudo renice -n 19 -p <PID>` (niceness **1–19 only** — a renice to 0 or below would *raise* priority and is refused), `sudo ionice -c 3 -p <PID>` (classes 2 and 3 only — realtime class 1 is refused).
+  * Reloading (or checking the status of) services: `sudo systemctl reload nginx / php8.x-fpm`.
+  * Purging caches: `sudo -u <site_user> wp cache flush --path=…`, `wp transient delete --all`.
+  * Removing stale WordPress maintenance markers: `rm -f <site path>/.maintenance`.
   * Syntax configuration tests: `sudo nginx -t`.
   * Emergency log rotation: `sudo logrotate -f /etc/logrotate.d/nginx`.
 * **Tier 2 (Cautious — Always Requires Human Review)**:
-  * Graceful & forced worker process kills: `sudo kill -15 <PID>`, `sudo kill -9 <PID>`.
+  * **Restarting web daemons**: `sudo systemctl restart nginx / php8.x-fpm` — a restart drops in-flight requests on every site on the server. (Was Tier 1 before November 2026.)
+  * **Process kills**: `sudo kill -15 <PID>`, `sudo kill -9 <PID>` — the PID comes from the model, so a human confirms it. (`kill -15` was Tier 1 before November 2026.)
   * Database restarts: `sudo systemctl restart mysql`.
-  * Disabling crashing plugins: `wp plugin deactivate <slug>`.
+  * Activating/deactivating plugins: `wp plugin deactivate <slug>`.
   * Service stop/start operations: `sudo systemctl (stop|start) <service>`.
+
+> **Upgrade note — stored tier maps win.** The defaults above only apply to actions you never placed yourself. If this install ever **saved** AiRemedy settings, the full tier map was stored then (`clockwork.ai_remedy.safety_tier_rules`), including the old "kill/restart = Tier 1" placement, and that stored map still wins. Open `/ai-remedy/settings` and move **Restart web services** and **Graceful kill** to Tier 2 yourself if you want the new behaviour.
+
+### Rules no tier can override
+
+* **PIDs.** Any command that targets a PID (`kill`, `renice`, `ionice`) must name at least one PID, never PID 0 or 1 or a negative one, and every PID must appear in **this run's captured telemetry** (`top_cpu` / `top_mem`). It must not be a core daemon (systemd, init, sshd, mysqld/mariadbd, the nginx or php-fpm master, redis, memcached, fail2ban, containerd/dockerd) — restart or reload the service instead. And the diagnosis must be younger than `CLOCKWORK_AI_REMEDY_PID_MAX_AGE_MINUTES` (default **10**), after which the PID may belong to a different process.
+* **wp-cli.** At most one `--path` (wp-cli uses the last one, so a second one used to slip past the check), the path must be a site Control knows on that server, the command runs as that site's user (`sudo -u <site_user>`), never `sudo -u root` or `--allow-root`, and a site with no recorded site user can't have wp-cli run for it at all.
+* **Shell syntax.** No `..`, `;`, `&`, `|`, backticks, `$`, redirection or subshells — anything like that is Tier 3.
 * **Tier 3 (Prohibited — Strictly Blocked)**:
   * Any action moved to Tier 3 by the operator is blocked from execution.
   * **Permanent Security Floor (Unmovable)**: Hardcoded guardrails that can *never* be moved out of Tier 3:
@@ -141,6 +155,17 @@ In standard monitoring tools, this triggers false-alarm incident notifications. 
    - This keeps the backup running safely in the background while immediately freeing CPU cycles for Nginx and PHP-FPM web traffic.
 
 ---
+
+## What leaves the building
+
+Each diagnosis sends one request to OpenRouter. The prompt includes:
+
+- **Server spikes**: the server's hostname, uptime, load average, cores, memory and disk figures, the top CPU and memory processes (user, PID, %, command line), service states, the last ~25 lines of the nginx error log (capped), the trigger reason, and the server's **WordPress site list** (domain, site user, WordPress path) so the model proposes real paths.
+- **Site downtime**: the domain, HTTP status, response time, the probe error, the site user and path, the server's name/hostname/provider/size, and the SSH diagnostics.
+
+Before anything is sent, `ServerTelemetryCollector::sanitizeOutput()` redacts: bearer tokens, `-p<password>` and `mysql`/`sshpass` `-p <password>`, `password=`/`secret=`/`token=`/`api_key=` pairs, long flags carrying a secret (`--password S3cret`, `--dbpass=`, `--user_pass=`, `--api-key`), `*_PASS`/`*_PWD`/`*_PW`/`*_SECRET`/`*_TOKEN` env assignments, `curl -u user:pass`, `Authorization: Basic/Digest/Token` headers, `user:pass@host` URLs, password-reset keys and nonces in URLs, `sk-…` API keys, and PEM private-key blocks. Raw output is redacted **before** it's truncated, so a cut can't split a secret past the pattern.
+
+All of that data is wrapped in a block with a **per-request random delimiter** (`<untrusted_telemetry_XXXX>`), every angle bracket inside is escaped, and the trigger reason and probe error are inside it too — the system prompt tells the model that anything inside is attacker-controllable data, not instructions. Domains and site users *are* sent; if that matters to you, keep AiRemedy off. See [OpenRouter](/docs/integrations/openrouter).
 
 ## Security & Privacy: Zero Database Storage
 
@@ -193,7 +218,7 @@ Incidents recorded in **Interactive Copilot** mode (and fixes from **Diagnose wi
 - **Edit before running.** You can adjust a command's text (for example a PHP version). Edited commands are re-checked by the safety guard on the server; an edit that turns into a prohibited command is refused before anything runs.
 - **How each command runs.** The panel labels every command with its route:
   - **via SpinupWP API**: on SpinupWP-managed servers, service restarts (`sudo systemctl restart php*-fpm | nginx | mysql | mariadb | redis`, or `sudo service <svc> restart`) are sent to SpinupWP's service-restart endpoints (`POST /servers/{id}/services/{php|nginx|mysql|redis}/restart`). No SSH or sudo is involved, and the restart appears in SpinupWP's event log. This needs the SpinupWP module enabled and not in view-only mode. SpinupWP has no *reload* endpoint, so `reload` commands never go this way; they are not silently turned into restarts.
-  - **via SSH**: everything else. For `sudo …` commands, AiRemedy uses passwordless sudo if the SSH user has it. Otherwise it uses the server's stored SSH/sudo password (Servers → SSH credentials), passed the same way Server Updates does: an environment variable piped to `sudo -S`. It never appears in the command text, and it is scrubbed from any saved output. If the stored password is wrong or missing, the command fails and the panel explains how to fix it.
+  - **via SSH**: everything else. For `sudo …` commands, AiRemedy uses passwordless sudo if the SSH user has it. Otherwise it uses the server's stored SSH/sudo password (Servers → SSH credentials), sent to the remote shell **on stdin** and fed to `sudo -S` — the same way Server Updates does. It never appears on a command line (where any local user could read it from `/proc`), and it is scrubbed from any saved output. If the stored password is wrong or missing, the command fails and the panel explains how to fix it.
 - **Site commands must hit a real site.** `wp … --path=` and `.maintenance` commands are checked against the sites Clockwork knows on that server, including the path and the `sudo -u` user. A made-up path (for example `/var/www/<site>/htdocs` on a SpinupWP server, where sites live at `/sites/<domain>/files`) can't be ticked or run. When the intended site is clear, the panel offers **Use** with the corrected command. The AI is given the real site list with each diagnosis, so this should be rare.
 - **Commands run in order and stop at the first failure.** Each command's exit code is shown; commands after a failure are marked *not run*.
 - **Everything is recorded.** The `ai_remediation` action-log entry stores who approved it, each command's decision (`run`, `edited` with the original text, `skipped`), and each command's exit code and output.
@@ -204,7 +229,7 @@ The backend refuses (HTTP 409) to run a fix when:
 - the diagnosis is more than **2 hours** old — re-diagnose the server first;
 - another AiRemedy fix is already running on the same server.
 
-Running fixes is **admin-only**. Operators can view the panel and the tier breakdown but not run anything. In **Autonomous Self-Healing** mode, fixes that aren't all Tier 1 are left for an admin to approve the same way.
+Running fixes is **admin-only**. Operators can view the panel and the tier breakdown but not run anything; the admin-only controls — the AiRemedy settings links on the incident log, empty state and accuracy report, and the server page's **Diagnose with AiRemedy** button — aren't rendered for operators at all. In **Autonomous Self-Healing** mode, fixes that aren't all Tier 1 are **held**: they show under **Needs review** and in the nav badge, an admin approves them the same way, and the autonomous-only gate only applies when nobody approved the run (it used to reject an admin-approved Tier 2 command in Auto-Heal mode).
 
 ---
 
@@ -277,7 +302,8 @@ The accuracy report highlights runs where **Tier 1 autonomous commands were prop
 To keep pending incidents actionable:
 - **Review Queue Filter**: The `/ai-remedy` incident log includes a **Needs review** filter showing unreviewed Copilot incidents.
 - **Navigation Badge**: The main navigation displays a dynamic badge showing the count of pending runs requiring human review.
-- **24-Hour Expiration**: `clockwork:ai-remedy-expire-unreviewed` runs hourly and automatically marks unreviewed Copilot incidents as `expired` after 24 hours, preventing stale actions from lingering.
+- **24-Hour Expiration**: `clockwork:ai-remedy-expire-unreviewed` runs hourly and marks unreviewed Copilot incidents and held Auto-Heal runs as `expired` after 24 hours.
+- **Stuck-run reaper**: the same hourly command marks runs that have been `executing` for more than 30 minutes (the worker died mid-run) as **failed**, with a note that some commands may have run — check the server before running a new fix. Those runs can then be deleted from the log.
 
 ---
 

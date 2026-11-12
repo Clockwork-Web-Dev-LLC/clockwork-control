@@ -2,10 +2,10 @@
 title: Performance scans
 section: Features
 order: 50
-updated: 2026-11-03
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [performance, lighthouse, gtmetrix, psi, care-plan, pressable]
-tracks: [app/Services/Performance/**, app/Console/Commands/RunPerformanceScans.php, modules/Pressable/src/PressableLighthouseClient.php, modules/Pressable/src/PressableClient.php]
+tracks: [app/Services/Performance/**, app/Console/Commands/RunPerformanceScans.php, modules/GTmetrix/src/GtmetrixClient.php, modules/Pressable/src/PressableLighthouseClient.php, modules/Pressable/src/PressableClient.php]
 ---
 
 A weekly Lighthouse score per care-plan site (via a nightly 1/7th-of-fleet rotation), via GTmetrix's REST API v2 (primary) with Google PageSpeed Insights as a fallback. Pressable sites aren't in the rotation: Pressable's own report is read nightly instead (see "Pressable sites" below). Stored in `site_performance_scans`, mirrored to Companion's Performance admin page so the client sees the same numbers.
@@ -36,7 +36,7 @@ CLS is stored as `cls_x1000` (CLS × 1000 as integer) to avoid float drift in My
 
 - **`/sites/{id}/overview` Performance card** — latest mobile and desktop scores.
 - **`/sites/{id}/performance` tab** — 30-day score trend chart plus scan history.
-- **Companion → Tools → Clockwork → Performance** — the client view. Hero cards, full Core Web Vitals breakdown, scan history table.
+- **Companion's Clockwork → Performance admin page** (top-level Clockwork menu in wp-admin) — the client view. Hero cards, full Core Web Vitals breakdown, scan history table.
 
 ## Cadence
 
@@ -54,7 +54,7 @@ It's one scan per site per run, not two. GTmetrix's tier doesn't expose device e
 
 The scheduled command keeps `--strategy=mobile` purely so new rows line up with pre-cutover PSI rows in historical analysis — the flag is display-only on this tier. If GTmetrix unlocks mobile device emulation on a higher tier, add a desktop `--weekly-rotation` scheduler entry and restore per-strategy attributes in `GtmetrixClient::submitTest`.
 
-Gated on `Settings('performance_scans.enabled')` and on the per-site `care_plan_enabled` flag. Hosting-tier sites are skipped — they see "what care plan would add" upsell copy on the Companion Performance page.
+Gated on `Settings('performance_scans.enabled')` and on the per-site `care_plan_enabled` flag. Disabling the GTmetrix or PageSpeed Insights module in the [Module Directory](/docs/features/module-directory) really stops that engine: a disabled engine is treated as unconfigured (so GTmetrix credits stop being spent), and forcing it with `--engine` fails. With both disabled, the GTmetrix/PSI runs have no engine and exit with an error; the Pressable `--host-reports` runs carry on. Hosting-tier sites are skipped — they see "what care plan would add" upsell copy on the Companion Performance page.
 
 ## Test region
 
@@ -94,7 +94,7 @@ One row per site per run either way. `psi-fallback` rows should be rare — if t
 
 ## What "failed" means
 
-A GTmetrix test submits instantly, then runs 15-60s while we poll (5s interval, 180s ceiling). A failed scan writes a row with `status=failed` and an `error` string carrying GTmetrix's verbatim error detail — so you can tell "invalid location" from "quota hit" from "URL unreachable from the test region." The next day's run usually succeeds.
+A GTmetrix test submits instantly, then runs 15-60s while we poll (5s interval, 36 attempts, so a 180s ceiling — `CLOCKWORK_GTMETRIX_POLL_INTERVAL` / `CLOCKWORK_GTMETRIX_POLL_MAX_ATTEMPTS`). A permanent HTTP error while polling (a non-retryable 4xx) ends the poll at once with `GTmetrix poll failed: HTTP <status>` as the scan error; 429s, 5xx and dropped connections are still waited out. (Before 2026-11 every HTTP error was treated as "still running" and polled until the ceiling.) A failed scan writes a row with `status=failed` and an `error` string carrying GTmetrix's verbatim error detail — so you can tell "invalid location" from "quota hit" from "URL unreachable from the test region." The next day's run usually succeeds.
 
 ## Circuit-breaker
 

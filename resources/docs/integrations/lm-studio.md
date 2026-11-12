@@ -1,67 +1,33 @@
 ---
-title: LM Studio (local LLM)
+title: LM Studio (local LLM) — not implemented
 section: Integrations
 order: 110
-updated: 2026-05-04
+updated: 2026-11-12
 author: Aaron Reimann
-tags: [integrations, ai, llm, local, lm-studio]
+tags: [integrations, ai, llm, local, lm-studio, not-implemented]
 ---
 
-LM Studio runs a local OpenAI-compatible LLM endpoint on `http://localhost:1234`. We use it for nginx-log threat analysis. Critical property: **no data leaves the box.** The model runs on the operator's own hardware against logs that contain real visitor data.
+> **Status: not implemented.** There is no LM Studio integration in Control today. Nothing calls a local LLM, and there is no nginx-log threat analyzer. This page exists so nobody goes looking for one.
 
-## Why we use it
+## What actually exists
 
-Sending raw nginx access logs to an external API would mean shipping IPs, request paths, query strings, user agents — much of it personally identifiable in aggregate — to a third-party AI provider. That's a non-starter for an agency that handles client data. LM Studio gives us a model running on local hardware over loopback, with the same OpenAI-compatible API shape so we can swap models without touching app code.
+Only four config keys in `config/clockwork.php` under `lm_studio`, read from `.env`:
 
-## Setup
+| Env var | Default |
+|---|---|
+| `CLOCKWORK_LM_STUDIO_BASE_URL` | `http://localhost:1234/v1` |
+| `CLOCKWORK_LM_STUDIO_MODEL` | `meta-llama-3-8b-instruct` |
+| `CLOCKWORK_LM_STUDIO_API_KEY` | `lm-studio` |
+| `CLOCKWORK_LM_STUDIO_TIMEOUT` | `120` |
 
-1. Install LM Studio (`lmstudio.ai`).
-2. Download a quantized instruction-tuned model. Recommended: Llama 3 8B Instruct or Mistral 7B v0.2 Instruct (Q4_K_M is the sweet spot on Apple Silicon).
-3. In LM Studio: Local Server tab → Start Server. Default port 1234.
-4. Set in `.env` (defaults work if you didn't change anything):
+No code reads them. Setting them changes nothing.
 
-   ```
-   CLOCKWORK_LM_STUDIO_BASE_URL=http://localhost:1234/v1
-   CLOCKWORK_LM_STUDIO_MODEL=meta-llama-3-8b-instruct
-   CLOCKWORK_LM_STUDIO_API_KEY=lm-studio
-   CLOCKWORK_LM_STUDIO_TIMEOUT=120
-   ```
+## What earlier docs described
 
-5. Verify the server is up:
+Older versions of this page (and a few others) described an analyzer that sent batches of nginx access-log lines to a local LM Studio server to score them as malicious/suspicious/benign, with the verdict landing in the review queue. That analyzer was planned but never built:
 
-```bash
-curl http://localhost:1234/v1/models
-```
+- nginx log lines go into `threat_logs` (`clockwork:tail-nginx-logs`) and through [Exploit Shield](/docs/features/exploit-shield)'s fixed signatures — no LLM involved.
+- The `llm_verdict` / `llm_reasoning` columns on bans and queue entries are only ever filled in by Exploit Shield (a fixed "malicious / auto-banned" note) or left empty by the lockout pulls.
+- The only LLM Control talks to is [OpenRouter](/docs/integrations/openrouter), and only for [AiRemedy](/docs/features/ai-remedy) server/site diagnoses — a cloud API, not a local model.
 
-Should return a JSON list with the loaded model.
-
-## Auth
-
-The OpenAI-compatible spec requires an `Authorization: Bearer` header. LM Studio doesn't actually enforce it (loopback only), but keep something there — `lm-studio` is fine — so the SDK doesn't complain.
-
-## Endpoints we call
-
-Standard OpenAI Chat Completions:
-
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/v1/models` | Verify model is loaded. |
-| POST | `/v1/chat/completions` | Score a batch of nginx log entries. |
-
-## Files
-
-- `config/clockwork.php` → `lm_studio` key (base URL, model, key, timeout).
-- The analyzer service that calls it lives alongside the ingest commands and is invoked from the threat-classification path.
-
-## Operational notes
-
-- **Loopback only.** Never expose port 1234 beyond localhost. There's no auth and the model can produce sensitive content from the log data you feed it.
-- **Models are pluggable.** As long as the model is OpenAI-compatible, just change `CLOCKWORK_LM_STUDIO_MODEL`. We've used Llama 3 8B and Mistral 7B v0.2 Instruct without code changes.
-- **Timeouts can be long.** Cold-start on a small model is ~10s; a batch of 50 log entries can be 30–60s on a Mac mini. The default 120s timeout has plenty of headroom.
-- **Quantization quality matters.** Q4_K_M is the practical sweet spot — smaller variants (Q3 etc.) hallucinate verdicts more often. Q8/full precision are slower without meaningfully better classification.
-
-## Gotchas
-
-- **LM Studio's Local Server stops when you close the app.** If the analyzer is failing with connection refused, check that the server tab is running.
-- **Model loaded ≠ model in your env var.** LM Studio might have a different model loaded than `CLOCKWORK_LM_STUDIO_MODEL` claims. The first response will tell you.
-- **No streaming.** Our analyzer uses synchronous calls. Large batches block the PHP process for the duration of the call. Batch size matters.
+The idea (keep raw visitor logs on your own hardware, use an OpenAI-compatible local endpoint) is still sound; see `plans/llm-auto-heal.md` for where it was last discussed. If it ever gets built, this page gets rewritten.

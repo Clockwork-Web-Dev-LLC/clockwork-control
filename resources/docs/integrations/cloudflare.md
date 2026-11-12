@@ -2,7 +2,7 @@
 title: Cloudflare
 section: Integrations
 order: 30
-updated: 2026-09-11
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [integrations, cloudflare, dns, waf, security]
 tracks: [app/Services/Cloudflare/**, app/Console/Commands/CheckCloudflare.php, app/Console/Commands/CloudflareRules.php, app/Console/Commands/RefreshCloudflareRealIp.php, app/Console/Commands/SweepCfBans.php, app/Console/Commands/AddCloudflareRateLimit.php]
@@ -64,7 +64,7 @@ Base URL `https://api.cloudflare.com/client/v4`.
 - `app/Console/Commands/CheckCloudflare.php` — weekly per-site state detection.
 - `app/Console/Commands/CloudflareRules.php` — diagnostic dump (`clockwork:cf-rules`).
 - `app/Console/Commands/AddCloudflareRateLimit.php` — add/list/remove a rate-limiting rule (`clockwork:cf-rate-limit`). Needs the write token's `Zone.Firewall Services: Edit` scope.
-- `app/Console/Commands/RefreshCloudflareRealIp.php` — pushes the nginx CF-real-IP snippet to every server and bridges it into `sites-enabled/` (see below).
+- `app/Console/Commands/RefreshCloudflareRealIp.php` — pushes the nginx CF-real-IP snippet to every server (or one, `--server=`; `--dry-run` to preview) and bridges it into `sites-enabled/` (see below).
 - `app/Console/Commands/SweepCfBans.php` — one-shot mass-unban of any historical misattributed CF-edge IPs.
 - Config: `config/clockwork.php` → `cloudflare` key.
 
@@ -77,6 +77,8 @@ Base URL `https://api.cloudflare.com/client/v4`.
 Safety and idempotency details:
 
 - **`nginx -t` gates every reload** and reverts both the file and a newly-created bridge on failure — a bad snippet never reaches a running nginx.
+- **The backup is taken fresh on every run that changes the file.** If this run replaces an existing snippet, it's copied to `.bak` first, and a failed `nginx -t` restores *that* — the version that was live a minute ago. If the file didn't exist before this run, a failure simply removes it. (Older builds used `cp -n`, which made the `.bak` once, ever, so a failed test "reverted" to the very first snippet ever written.)
+- **The sudo password never appears on a command line.** The script runs through `SshClient::execPrivileged()`, which feeds the password to `sudo` on stdin rather than putting it in the remote process's argv or environment.
 - **Unchanged content + present bridge = no reload.** Most weekly runs are cheap no-ops.
 - **Pre-existing real-IP setups are respected.** Some servers already load real-IP another way (an older include-style bridge, or a SpinupWP per-site `before/` include). Adding our symlink there would load the directives twice — nginx fails with "real_ip_header duplicate". The command checks `nginx -T` for an active `real_ip_header` first and skips the bridge if real-IP is already live, only refreshing conf.d content if the CF ranges changed.
 
@@ -84,9 +86,9 @@ Safety and idempotency details:
 
 | Cadence | Command |
 |---|---|
-| daily 05:00 | `clockwork:check-cloudflare` — per-site state detection. (Promoted from weekly — CF state changes too often.) |
-| Sun 05:30 | `clockwork:refresh-fail2ban-ignoreip` — pushes CF v4+v6 + fleet IPs into every jail's `ignoreip`. |
-| Sun 05:45 | `clockwork:refresh-cloudflare-real-ip` — pushes the `set_real_ip_from` nginx snippet + sites-enabled bridge. |
+| daily 05:00 UTC | `clockwork:check-cloudflare` — per-site state detection. (Promoted from weekly — CF state changes too often.) |
+| Sun 05:30 UTC | `clockwork:refresh-fail2ban-ignoreip` — pushes CF v4+v6 + fleet IPs into every jail's `ignoreip`. |
+| Sun 05:45 UTC | `clockwork:refresh-cloudflare-real-ip` — pushes the `set_real_ip_from` nginx snippet + sites-enabled bridge. |
 
 ## Real-world story
 
@@ -98,7 +100,7 @@ Safety and idempotency details:
 (your-condition) and not starts_with(http.request.uri.path, "/.well-known/acme-challenge/")
 ```
 
-`clockwork:cf-rules <domain>` exists to find these without clicking through every dashboard panel.
+`clockwork:cf-rules <domain>` (optionally `--filter=`) exists to find these without clicking through every dashboard panel.
 
 ## Gotchas
 

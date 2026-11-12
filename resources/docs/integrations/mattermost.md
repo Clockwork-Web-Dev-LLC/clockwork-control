@@ -2,10 +2,10 @@
 title: Mattermost
 section: Integrations
 order: 60
-updated: 2026-11-03
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [integrations, mattermost, notifications, alerts, slack]
-tracks: [modules/Mattermost/src/**, app/Console/Commands/MattermostTest.php, app/Services/Chat/**]
+tracks: [modules/Mattermost/**, modules/Core/src/Support/WebhookChatNotifier.php, modules/Core/src/Support/SecretUrlRedactor.php, app/Console/Commands/MattermostTest.php, app/Services/Chat/**]
 ---
 
 Mattermost is where our real-time alerts land — uptime transitions, IP blocks, SSL state changes, Companion install/upgrade events. One channel, all signals. Posted via incoming webhook.
@@ -43,7 +43,7 @@ $this->app->singleton(ChatNotifier::class, fn ($app) => new ChatNotifierDispatch
 
 (The tag array was a single hardcoded literal in `AppServiceProvider` before Phase 7 of the modularization roadmap — now each module's own service provider contributes its channel by tagging itself the same way it contributes a `CloudProvider` or `DiagnosticCheck`. An agency that doesn't want Mattermost at all can simply not require `clockwork/mattermost` in `composer.json` — no code to comment out, no dead settings page.)
 
-`ChatNotifier::EVENTS` is the canonical registry of notification types (site down/up, uptime probe blocked (HTTP 429), SSL state changed, plugin update failed, IP blocked, contact form failed/recovered, Companion unreachable/recovered, malware finding detected, new PHP file in uploads, backup relay silent/recovered, server update failed, queue worker restart failed, scheduler stale/recovered) — both `MattermostNotifier` and `SlackNotifier` implement the full set and gate each method on its own per-event setting. `companion_unreachable`/`companion_reachable` have two independent callers: `ContactFormTester` (form testing enabled but no response) and the daily `clockwork:detect-stuck-companion-state` sweep (a failed install never retried, or an installed Companion gone silent for days) — see [Reference → Scheduled jobs](/docs/reference/scheduled-jobs). Fleet-level events with no `Site` involved: `backup_relay_stale`/`backup_relay_recovered`, `queue_worker_restart_failed`, `scheduler_stale`/`scheduler_recovered`. `ClientSlackNotifier` implements the interface too but only actually sends for a handful of client-relevant events (see [Integrations → Slack](/docs/integrations/slack)); everything else is a silent no-op for that channel. Each channel independently no-ops when unconfigured, so having all three registered is always safe — a channel with no webhook URL simply never sends.
+`ChatNotifier::EVENTS` is the canonical registry of notification types (site down/up, maintenance entered/exited, uptime probe blocked (HTTP 429 or a plain 403), SSL state changed, domain-expiration state changed, SEO indexability blocked/recovered, plugin update failed/auto-ignored, IP blocked, contact form failed/recovered, Companion unreachable/recovered, login protection lost/restored, malware finding detected, new PHP file in uploads, backup relay silent/recovered, server update failed, server red/recovered, AiRemedy triaged/executed, email-auth degraded, queue worker restart failed, scheduler stale/recovered) — both `MattermostNotifier` and `SlackNotifier` implement the full set and gate each method on its own per-event setting. `companion_unreachable`/`companion_reachable` have two independent callers: `ContactFormTester` (form testing enabled but no response) and the daily `clockwork:detect-stuck-companion-state` sweep (a failed install never retried, or an installed Companion gone silent for days) — see [Reference → Scheduled jobs](/docs/reference/scheduled-jobs). Fleet-level events with no `Site` involved: `backup_relay_stale`/`backup_relay_recovered`, `queue_worker_restart_failed`, `scheduler_stale`/`scheduler_recovered`. `ClientSlackNotifier` implements the interface too but only actually sends for a handful of client-relevant events (see [Integrations → Slack](/docs/integrations/slack)); everything else is a silent no-op for that channel. Each channel independently no-ops when unconfigured, so having all three registered is always safe — a channel with no webhook URL simply never sends.
 
 Adding a fourth channel means: implement `ChatNotifier`, gate each method with an `isEventEnabled()`-style check, and tag the class `clockwork.notifiers` (in `AppServiceProvider`, or in a module's own service provider). Callers never change.
 
@@ -61,7 +61,7 @@ Adding a fourth channel means: implement `ChatNotifier`, gate each method with a
    CLOCKWORK_MATTERMOST_ICON_EMOJI=:lock:
    ```
 
-4. Configure per-event toggles at **Settings → Mattermost** (`/settings/mattermost`). All events default to ON; turn off any you don't want in chat.
+4. Configure per-event toggles at **Settings → Mattermost** (`/settings/mattermost`; anyone can view it, flipping a toggle is admin-only). All events default to ON; turn off any you don't want in chat.
 5. Test:
 
 ```bash
@@ -93,11 +93,12 @@ Standard Mattermost incoming-webhook payload:
 - `send($text, $attachments = [])` — generic.
 - `siteWentDown(Site, status, detail)` — formatted down alert.
 - `siteWentUp(Site, downtimeMinutes)` — formatted recovery.
-- `uptimeProbeBlocked(Site, blockedSec, statusCode, retryAfter)` — the uptime monitor has been rate-limited (HTTP 429) for longer than the hours set on Monitoring → Settings (default 6). This is not an outage and the time is never counted as downtime. One notice per blocked stretch. Ignored sites stay silent, inactive sites are skipped, and it never pages SMS or client Slack. See [Features → Uptime monitoring](/docs/features/uptime-monitoring).
+- `uptimeProbeBlocked(Site, blockedSec, statusCode, retryAfter)` — the uptime monitor has been refused (HTTP 429, or a plain web-server 403 — the notice names which status it saw) for longer than the hours set on Monitoring → Settings (default 6). This is not an outage and the time is never counted as downtime. One notice per blocked stretch. Ignored sites stay silent, inactive sites are skipped, and it never pages SMS or client Slack. See [Features → Uptime monitoring](/docs/features/uptime-monitoring).
 - `serverWentRed(Server, reason, cpuPct)` — formatted server alert when a node spikes over threshold into critical status.
 - `serverRecovered(Server)` — formatted notification when a previously red server recovers to normal green telemetry.
 - `aiRemedyTriaged(AiRemedyRun)` — delivers root cause and proposed remediation commands upon completing incident triage.
-- `aiRemedyExecuted(AiRemedyRun)` — broadcasts execution outcome (resolved/failed), mode, cost, and executed commands.
+- `aiRemedyExecuted(AiRemedyRun)` — broadcasts execution outcome (resolved/failed), mode, cost, and executed commands. Falls back to the site domain when the run's target has no server row (it used to throw).
+- `loginProtectionLost(Site, reason)` / `loginProtectionRestored(Site, reason, lostForSeconds)` — a site that should be running Gatekeeper has no login limiter at all (sent once when it starts), and its recovery. Fired by the daily `clockwork:detect-login-protection-loss`. Not gated on `is_inactive` — an inactive site is still reachable by password guessing. See [Features → Gatekeeper](/docs/features/gatekeeper).
 - `ipBlocked(BlockedIp)` — manual or auto-approved ban.
 - `sslStateChanged(Site, fromState, toState)` — cert state transition.
 - `contactFormFailed(ContactFormTest)` / `contactFormRecovered(ContactFormTest)` — form test alert/recovery.
@@ -112,11 +113,17 @@ Standard Mattermost incoming-webhook payload:
 
 Each event type has a toggle in **Settings → Mattermost**. The setting is stored in the `app_settings` table under the key `notifications.mattermost.events` (JSON object). When `CLOCKWORK_MATTERMOST_ENABLED=false` all toggles are moot — no messages fire regardless.
 
-When `CLOCKWORK_MATTERMOST_ENABLED=false` the notifier is a no-op (no HTTP call). Failures are logged at warning level — they never break the action that triggered the notification.
+When `CLOCKWORK_MATTERMOST_ENABLED=false` the notifier is a no-op (no HTTP call). Failures are logged at warning level — they never break the action that triggered the notification, and `ChatNotifierDispatcher` wraps every channel in its own `try/catch`, so a Mattermost failure no longer stops Slack or client Slack from getting the same event (it used to abort the rest of the fan-out).
+
+### Untrusted text and secrets
+
+Anything that came from the monitored site — plugin names, wp-cli errors, SEO snippets, form failure reasons, `Retry-After` headers, error-log tails — goes through `WebhookChatNotifier::untrusted()` before it's posted: control characters stripped, length capped, `<`/`>`/backticks replaced with look-alikes, and a zero-width space inserted after `@` in `@channel`/`@here`/`@all`/`@everyone` and inside `](`. A site can't ping the whole channel, plant a disguised link or break out of a code block.
+
+The webhook URL *is* the credential, so it's kept out of logs and stored errors: the notifier and `MattermostCheck` run error messages through `SecretUrlRedactor`, which swaps the URL for `scheme://host/[redacted]`.
 
 ## Settings page (`/settings/mattermost`, `Modules\Mattermost\MattermostSettingsController`)
 
-Auto-discovers its checkbox list straight from `ChatNotifier::EVENTS` — adding a new event type to the interface makes it show up here with zero UI changes needed. `index()` reads the stored `notifications.mattermost.events` Settings JSON, falling back to each event's own `default` (currently `true` for everything) when a key hasn't been explicitly saved yet. `update()` treats any event key missing from the submitted form as unchecked (an HTML checkbox quirk — unchecked boxes don't appear in the POST body at all), so an all-off submit works without a hidden field per event. Every toggle flip is logged at `Log::info` level (`mattermost.notifications_settings_updated`) with a before/after diff, so "when did we silence `ssl_state_changed`" is answerable from the Laravel log without a dedicated audit UI.
+Auto-discovers its checkbox list straight from `ChatNotifier::EVENTS` — adding a new event type to the interface makes it show up here with zero UI changes needed. `index()` reads the stored `notifications.mattermost.events` Settings JSON, falling back to each event's own `default` (currently `true` for everything) when a key hasn't been explicitly saved yet. Toggles auto-save one at a time: each checkbox sends `PATCH /settings/mattermost/events/{key}` (admin-only), which rehydrates the full event map with the same defaults and flips just that key — there's no separate Save button. Every toggle flip is logged at `Log::info` level (`mattermost.notifications_settings_updated`) with a before/after diff, so "when did we silence `ssl_state_changed`" is answerable from the Laravel log without a dedicated audit UI.
 
 ## Files
 

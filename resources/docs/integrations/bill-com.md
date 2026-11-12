@@ -2,10 +2,10 @@
 title: Bill.com
 section: Integrations
 order: 40
-updated: 2026-09-01
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [integrations, billing, bill-com, care-plan]
-tracks: [app/Services/BillCom/**, app/Console/Commands/SyncBill*.php, app/Console/Commands/BillComTest.php, app/Http/Controllers/BillComSettingsController.php]
+tracks: [modules/BillCom/**, app/Support/DomainNormalizer.php]
 ---
 
 Read-only sync against Bill.com. Two daily commands link sites to customers (via domain extraction from invoice line items) and flip `care_plan_enabled` based on whether the customer has a recent invoice with a care-plan line item.
@@ -19,7 +19,7 @@ Bill.com is the source of truth for who's actually paying for what. The sync mak
 ## Setup
 
 1. Generate a developer key at `developer.bill.com`.
-2. Set in `.env`:
+2. Either save the credentials under **Settings → Integrations** (admin-only; stored encrypted in the database), or set them in `.env`. The database wins when both are set — the client, the nav, the `/settings/bill-com` page and the nightly scheduler gate all read through the same `CredentialResolver` (database first, `.env` fallback). Older builds had the settings page and scheduler reading `.env` only, so UI-saved credentials made "Run sync now" claim "not configured" and the nightly syncs never ran.
 
    ```
    CLOCKWORK_BILL_COM_ENABLED=true
@@ -35,7 +35,7 @@ Bill.com is the source of truth for who's actually paying for what. The sync mak
 php artisan clockwork:bill-com-test
 ```
 
-Verifies credentials, lists first 5 customers + items.
+Verifies credentials, lists first 5 customers + items. (`clockwork:sync-bill-customers` and `clockwork:sync-bill-care-plans` can also be run by hand regardless of the toggle; both take `--dry-run`.)
 
 ## Auth
 
@@ -58,24 +58,45 @@ We never write to Bill.com.
 
 ## Files
 
-- `app/Services/BillCom/BillComClient.php` — HMAC + session client; generators for `customers()`, `items()`, `invoicesSince()` so callers don't materialise the full result set.
-- `app/Services/BillCom/InvoiceDomainExtractor.php` — pure-function regex extractor. Recognises a fixed TLD list (com / org / net / io / co / us / gov / edu) plus every TLD a non-archived site uses (passed in per sync).
-- `SiteDomainIndex` — normalized lookup of sites by domain, built once per sync (see "Domain matching" below).
+Everything lives in the `modules/BillCom/` module (package `clockwork/bill-com`):
+
+- `modules/BillCom/src/BillComClient.php` — session client; generators for `customers()`, `items()`, `invoicesSince()` so callers don't materialise the full result set.
+- `modules/BillCom/src/InvoiceDomainExtractor.php` — pure-function regex extractor. Recognises a fixed TLD list (com / org / net / io / co / us / gov / edu) plus every TLD a non-archived site uses (passed in per sync).
+- `modules/BillCom/src/SiteDomainIndex.php` — normalized lookup of sites by domain, built once per sync (see "Domain matching" below).
 - `app/Support/DomainNormalizer.php` — shared domain normalizer (lowercase; strips scheme, path, query, port, trailing dot and a leading `www.`).
-- `app/Services/BillCom/CustomerSyncService.php` — pulls customers + invoices, links sites by domain.
-- `app/Services/BillCom/CarePlanSyncService.php` — classifies items via regex, walks invoices, sets `care_plan_enabled`.
-- `app/Console/Commands/{BillComTest,SyncBillCustomers,SyncBillCarePlans}.php`
-- `app/Http/Controllers/BillComSettingsController.php` + `resources/views/settings/bill-com.blade.php`
+- `modules/BillCom/src/CustomerSyncService.php` — pulls customers + invoices, links sites by domain.
+- `modules/BillCom/src/CarePlanSyncService.php` — classifies items via regex, walks invoices, sets `care_plan_enabled`. Throws `CarePlanSyncAborted` when the answer looks incomplete (see below).
+- `modules/BillCom/src/Console/{BillComTest,SyncBillCustomers,SyncBillCarePlans}.php`
+- `modules/BillCom/src/BillComSettingsController.php` + `modules/BillCom/routes/web.php` (the `/settings/bill-com` page)
+- `modules/BillCom/src/BillComCheck.php` — the `/settings/diagnostics` probe.
 - Config: `config/clockwork.php` → `bill_com` key.
 
 ## Scheduled jobs that depend on it
 
 | Cadence | Command |
 |---|---|
-| daily 01:00 | `clockwork:sync-bill-customers` — pull customers + invoices in window, extract domains, link sites. Picks the most-recent invoice when a site appears in multiple. |
-| daily 01:30 | `clockwork:sync-bill-care-plans` — classify items, walk invoices, set `care_plan_enabled` on linked sites whose `care_plan_override IS NULL`. |
+| daily 01:00 UTC | `clockwork:sync-bill-customers` — pull customers + invoices in window, extract domains, link sites. Picks the most-recent invoice when a site appears in multiple. |
+| daily 01:30 UTC | `clockwork:sync-bill-care-plans` — classify items, walk invoices, set `care_plan_enabled` on linked sites whose `care_plan_override IS NULL`. |
 
-Both gated on `CLOCKWORK_BILL_COM_ENABLED`. Both write `bill_com_sync` rows to `action_logs` so runs surface on `/maintenance-history`.
+Both gated on the Bill.com **enabled** switch (database first, `CLOCKWORK_BILL_COM_ENABLED` fallback). Both write `bill_com_sync` rows to `action_logs` so runs surface on `/maintenance-history`.
+
+## Safety rails on the care-plan sync
+
+A successful-but-empty answer from Bill.com once switched `care_plan_enabled` off on every linked site; the next day they all flipped back on, and those toggles landed inside the new reporting period, so every client report that month got held. The care-plan sync now **writes nothing** (neither items nor sites) and fails — logged as a failed `bill_com_sync` run — when:
+
+- Bill.com returns **no items**,
+- no item matches the care-plan pattern (`CLOCKWORK_BILL_COM_CARE_PLAN_ITEM_REGEX`) — every site would otherwise be switched off,
+- Bill.com returns **no invoices** in the window, or
+- more sites would switch **off** in one run than the larger of `CLOCKWORK_BILL_COM_CARE_PLAN_MAX_OFF_COUNT` (default **3**) and `CLOCKWORK_BILL_COM_CARE_PLAN_MAX_OFF_SHARE` (default **0.25**, i.e. 25%) of the sites currently on a plan.
+
+If a big drop really is right (a client with many sites cancelled), check it with `--dry-run`, then apply it once from the CLI:
+
+```bash
+php artisan clockwork:sync-bill-care-plans --dry-run
+php artisan clockwork:sync-bill-care-plans --allow-mass-off
+```
+
+The **Run care-plan sync now** button on `/settings/bill-com` never passes `--allow-mass-off`; it shows the abort message instead.
 
 ## How linking actually works
 
@@ -100,21 +121,21 @@ What the run report (console output and the `bill_com_sync` action-log details) 
 
 ## `/settings/bill-com` — control panel (`BillComSettingsController`)
 
-The fleet-wide status page for this integration. Everything on it is read from either `config('clockwork.bill_com')` or already-synced local tables — the page never calls the Bill.com API itself except when you click a run button.
+The fleet-wide status page for this integration. Everything on it is read from the resolved credentials or already-synced local tables — the page never calls the Bill.com API itself except when you click a run button.
 
 What it shows:
 
-- **Configured?** — `credentialsConfigured()` checks all four `CLOCKWORK_BILL_COM_*` values (username, password, org ID, dev key) are non-empty. Credentials themselves are never displayed, only the boolean.
-- **Enabled?** — the separate `CLOCKWORK_BILL_COM_ENABLED` flag. You can have valid credentials configured but sync disabled (e.g. mid-migration to another accounting system).
+- **Configured?** — `credentialsConfigured()` checks all four values (username, password, org ID, dev key) are non-empty, reading the database first and `.env` second. Credentials themselves are never displayed, only the boolean.
+- **Enabled?** — the separate enabled switch (database or `CLOCKWORK_BILL_COM_ENABLED`). You can have valid credentials configured but sync disabled (e.g. mid-migration to another accounting system).
 - **Last 10 sync runs** — `ActionLog` rows where `action_type = 'bill_com_sync'`, newest first. Same table `/maintenance-history` reads, so this page and that page never disagree about run history.
 - **Linked-site count** — `Site::whereNotNull('bill_com_customer_id')->count()` against the total site count, so you can eyeball how much of the fleet has a Bill.com match.
 - **Cached customer count** — size of the local `bill_com_customers` mirror table.
 - **Care-plan items** — every row from `bill_com_care_plan_items` where `is_care_plan = true`: the cached, classified Bill.com product/service catalog. Each Item is classified by the `CLOCKWORK_BILL_COM_CARE_PLAN_ITEM_REGEX` regex at sync time (`regex_set = true`), but a human can flip `is_care_plan` by hand for one Item without touching the regex — when `regex_set` is false, the sync won't re-classify that Item on the next run. The page shows the regex string alongside the list so you can see why each Item did or didn't match.
 
-Two buttons, each gated on `credentialsConfigured()` returning true (otherwise a flash error tells you to set `.env` first):
+Two buttons, both **admin-only**, each gated on `credentialsConfigured()` returning true (otherwise a flash error tells you to save credentials first):
 
 - **Run customer sync now** (`POST /settings/bill-com/run-customer-sync`) — runs `CustomerSyncService::sync()` synchronously, in-request, using the configured `customer_link_window_days`. Flashes a summary: customers cached, sites linked, unmatched-domain count.
-- **Run care-plan sync now** (`POST /settings/bill-com/run-care-plan-sync`) — runs `CarePlanSyncService::sync()` synchronously using `care_plan_window_days` + the classification regex. Flashes: sites flipped on, sites flipped off, sites skipped due to a manual `care_plan_override`.
+- **Run care-plan sync now** (`POST /settings/bill-com/run-care-plan-sync`) — runs `CarePlanSyncService::sync()` synchronously using `care_plan_window_days` + the classification regex. Flashes: sites flipped on, sites flipped off, sites skipped due to a manual `care_plan_override` — or the abort reason when a safety rail tripped.
 
 Both run inline rather than queued — at fleet scale (~150 sites, ~50 customers, low hundreds of invoices/year) a full sync finishes in well under a minute, so there's no need for a job + polling UI.
 
@@ -135,6 +156,9 @@ UI: Settings → Billing on the per-site page. "Mark on/off care plan" sets the 
 |---|---|---|
 | `CLOCKWORK_BILL_COM_CUSTOMER_LINK_WINDOW_DAYS` | `1095` | 3 years of invoice history walked for site↔customer linking. |
 | `CLOCKWORK_BILL_COM_CARE_PLAN_WINDOW_DAYS` | `400` | Catches both monthly and annual invoicing. A yearly invoice from 13 months ago still flags the customer. |
+| `CLOCKWORK_BILL_COM_CARE_PLAN_MAX_OFF_COUNT` | `3` | Mass switch-off guard: the sync aborts if more sites would go off than the larger of this… |
+| `CLOCKWORK_BILL_COM_CARE_PLAN_MAX_OFF_SHARE` | `0.25` | …and this share of the sites currently on a plan. Override once with `--allow-mass-off`. |
+| `CLOCKWORK_BILL_COM_TIMEOUT` | `30` | HTTP timeout (seconds) for Bill.com API calls. |
 
 ## Gotchas
 

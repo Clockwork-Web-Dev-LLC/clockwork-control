@@ -2,10 +2,10 @@
 title: Linode (Akamai)
 section: Integrations
 order: 14
-updated: 2026-09-28
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [integrations, linode, akamai, monitoring]
-tracks: [modules/Linode/src/**, app/Console/Commands/PollServers.php, app/Console/Commands/ReconcileProvider.php]
+tracks: [modules/Core/src/Contracts/ReportsInstanceStates.php, modules/Linode/src/**, app/Console/Commands/PollServers.php, app/Console/Commands/ReconcileProvider.php]
 ---
 
 The fifth cloud provider Clockwork polls, alongside [DigitalOcean](/docs/integrations/digitalocean), [Hetzner](/docs/integrations/hetzner), [Azure](/docs/integrations/azure), and [Vultr](/docs/integrations/vultr). Same role: read-only, monitoring-only, never used for power actions. Linode (branded Akamai Cloud Computing) is the one cloud provider here with a real CPU metrics endpoint, closer to Hetzner's shape than DO's.
@@ -32,7 +32,7 @@ Linode does have a real Font Awesome brand icon (`fa-brands fa-linode`), unlike 
 2. Set `CLOCKWORK_LINODE_TOKEN` in `.env` (or `/settings/integrations`).
 3. Test at `/settings/diagnostics` — the Linode check hits `GET /v4/account` and reports the authenticated account's email/company.
 
-There's no dedicated `clockwork:linode-test` artisan command (unlike DO/Hetzner/Azure, which predate the diagnostics-check pattern) — the `/settings/diagnostics` page is the only connectivity check, same as WP Engine/Kinsta/Cloudways/Vultr.
+There's no dedicated `clockwork:linode-test` artisan command (unlike DO/Hetzner/Azure, which predate the diagnostics-check pattern) — the `/settings/diagnostics` page is the only connectivity check, same as Vultr. (WP Engine, Kinsta and Cloudways do have test commands.)
 
 ## Auth
 
@@ -65,7 +65,13 @@ Like every `CloudProvider` here, metrics are fetched per-server, not fleet-wide 
 | Cadence | Command |
 |---|---|
 | every 5 min | `clockwork:poll-servers` — pulls CPU%, evaluates green/yellow/red (CPU-only, per the vCPU-normalization gotcha above). Needs `provider_id` already set, so this has nothing to poll until reconcile-provider has run at least once for a given server. |
-| daily 03:45 | `clockwork:reconcile-provider` — the only step that actually fills in `provider_id`/`size_slug`/`vcpus`/`memory_mb`/`disk_gb` for Linode servers. `clockwork:import-spinupwp` (03:30) creates the row tagged `provider=linode` from SpinupWP's `provider_name` field but has no Linode cross-reference of its own (`ImportSpinupWp::upsertServer()` only branches DO/Hetzner) — it leaves `provider_id` null, and reconcile-provider picks up that unlinked row 15 minutes later and matches it against the live `/linode/instances` list by IP. |
+| daily 03:45 UTC | `clockwork:reconcile-provider` — the only step that actually fills in `provider_id`/`size_slug`/`vcpus`/`memory_mb`/`disk_gb` for Linode servers. `clockwork:import-spinupwp` (hourly at :30) creates the row tagged `provider=linode` from SpinupWP's `provider_name` field but has no Linode cross-reference of its own (it only cross-references DigitalOcean, Hetzner and Vultr) — it leaves `provider_id` null, and reconcile-provider matches that unlinked row against the live `/linode/instances` list by IP. Once linked, the hourly SpinupWP import leaves the link alone (it used to null it every hour). |
+
+## Off, suspended or locked instances
+
+`clockwork:poll-servers` also reads each instance's state from the provider listing (status `offline` or `stopped` → off; `running` → running). When an instance is **off**, **suspended** or **locked**, the server is set to `unknown`, metrics polling is skipped, the state is recorded in `servers.provider_state`, and one chat alert goes out per change of state (suspensions add a "check the billing on the provider account" hint). The server also shows up on `/issues` under **Instance Not Running** (emergency priority by default). When the instance is running again the column is cleared and a recovery message is sent. Transitional states (booting, resizing) change nothing.
+
+Before this, a suspended or powered-off instance still counted as alive: its metrics just failed and it quietly went `unknown` with no alert. An empty instance listing from an HTTP 200 is treated as "can't judge this run", not as every server deleted.
 
 ## Why we don't use the Linode API for power actions
 

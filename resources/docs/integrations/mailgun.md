@@ -2,33 +2,29 @@
 title: Mailgun
 section: Integrations
 order: 70
-updated: 2026-09-12
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [integrations, mailgun, email, notifications]
-tracks: [config/mail.php, app/Mail/**, app/Console/Commands/EmailFormTestSummaries.php]
+tracks: [config/mail.php, config/services.php, app/Mail/**, modules/ClientReports/src/Mail/**, modules/EmailAuth/src/Mail/**]
 ---
 
-Mailgun handles outbound email — contact-form failure / recovery alerts to the operator and monthly summary receipts to clients. Default driver in dev is `log` (writes to `storage/logs/laravel.log`); production flips to `mailgun`.
+Mailgun handles outbound email. Default driver in dev is `log` (writes to `storage/logs/laravel.log`); production flips to `mailgun`. Nothing in Control is Mailgun-specific — every mail goes through Laravel's mail facade, so any Laravel mailer (SMTP, SES, …) works too; Mailgun is just what we run.
 
-## Why we use it
+## What sends email
 
-The contact-form testing add-on ($9/mo) needs to email two audiences:
+- **Client reports** — the monthly client report (`Modules\ClientReports\Mail\ClientReportMail`). See [Features → Client reports](/docs/features/client-reports).
+- **Email-auth notices** — `Modules\EmailAuth\Mail\EmailAuthClientNotice`, sent as **one message per recipient** (not one message with everybody on it). See [Features → Email auth](/docs/features/email-auth).
+- **Client alert contacts** — `SiteDownClientMail` / `SiteUpClientMail` for subscribers with email alerts on. See [Integrations → Twilio](/docs/integrations/twilio).
+- **Operator alerts mailbox** (`CLOCKWORK_ALERTS_EMAIL`) — the nightly update summary (`NightlyUpdateSummaryMail`), the SMS on-call fallback, and pages withheld by the SMS storm breaker.
+- **Vulnerability reports** — `SiteVulnerabilityReportMail`.
 
-- The operator when a form goes silent (real time, so they can investigate).
-- The client at month-end with a summary of "your forms were tested N times, all worked." This is the receipt that justifies the subscription on quiet months.
-
-Mailgun is fast, has a clean API, and the EU region matches some clients' compliance needs. SES would also work; Mailgun was chosen because the operator already has an account.
+Contact-form alerts are chat-only (see [Features → Contact form testing](/docs/features/contact-form-testing)); the old contact-form mailables and the monthly "forms were tested N times" summary command are gone.
 
 ## Setup
 
 1. In Mailgun: Sending → Domains. Use a real subdomain (`mg.your-domain.com`), not the sandbox.
 2. **Set SPF + DKIM on the sending domain BEFORE going live.** Bounces from a fresh sender will tank deliverability fleet-wide.
-3. Composer pull (Symfony Mailgun transport isn't installed by default):
-
-   ```bash
-   composer require symfony/mailgun-mailer symfony/http-client
-   ```
-
+3. The Symfony Mailgun transport (`symfony/mailgun-mailer` + `symfony/http-client`) is already in `composer.json` — nothing extra to install.
 4. Set in `.env`:
 
    ```
@@ -40,7 +36,7 @@ Mailgun is fast, has a clean API, and the EU region matches some clients' compli
    MAIL_FROM_NAME=Clockwork
    ```
 
-5. Test by triggering any remaining mailable from tinker.
+5. Test by triggering any mailable from tinker, or send a client report preview to yourself.
 
 ## Auth
 
@@ -50,21 +46,15 @@ Mailgun API key (`MAILGUN_SECRET`). Used by Symfony's Mailgun transport via Lara
 
 The Symfony transport handles the wire format. We don't open-code Mailgun calls anywhere.
 
-## Mailables
-
-Contact-form alerts moved to Mattermost-only (see [Features → Contact form testing](/docs/features/contact-form-testing)). The three contact-form mailables that used to live in `app/Mail/` are gone. Other features (SiteVulnerabilityReportMail, etc.) still use this transport.
-
 ## Files
 
 - `config/mail.php` — driver + from address.
-- `app/Mail/*.php` — remaining mailable classes.
+- `config/services.php` → `mailgun` — domain, secret, endpoint.
+- `app/Mail/*.php`, `modules/ClientReports/src/Mail/`, `modules/EmailAuth/src/Mail/` — the mailable classes listed above.
 
-## Scheduled jobs that depend on it
+## Scheduled jobs that send mail
 
-| Cadence | Command |
-|---|---|
-| daily 06:00 | `clockwork:test-contact-forms` — runs the per-site form tests; fires failure/recovery mail on transitions. |
-| 1st of month 08:00 | `clockwork:email-form-test-summaries` — per-client monthly summaries for the calendar month that just ended. |
+Nothing is scheduled *for* Mailgun; mail is a side effect of other jobs — mainly the monthly client-report run (see [Reference → Scheduled jobs](/docs/reference/scheduled-jobs)), the weekly email-auth check (Mondays 04:00 UTC), and the nightly update summary (06:15 ET).
 
 ## Dev mode
 
@@ -74,5 +64,4 @@ Contact-form alerts moved to Mattermost-only (see [Features → Contact form tes
 
 - **No SPF/DKIM = bounces tank fleet deliverability.** Configure both before flipping `MAIL_MAILER=mailgun`.
 - **EU vs US Mailgun region** — `MAILGUN_ENDPOINT` differs (`api.eu.mailgun.net` vs `api.mailgun.net`). Match the region the domain was created in or every send 401s.
-- **Symfony transport isn't installed by default.** First production deploy needs the `composer require` step.
 - **`MAIL_FROM_ADDRESS` must be on a domain Mailgun controls.** A bare `gmail.com` from address gets rejected — even with valid Mailgun creds.

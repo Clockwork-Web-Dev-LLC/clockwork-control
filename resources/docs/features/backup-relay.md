@@ -2,10 +2,10 @@
 title: Backup relay (Multi-Provider → S3 Glacier)
 section: Features
 order: 130
-updated: 2026-10-15
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [pressable, spinupwp, backups, s3, glacier, backup-relay]
-tracks: [modules/BackupRelay/**, app/Console/Commands/PushBackupRelayTargets.php, app/Console/Commands/PullBackupRelayReport.php, app/Console/Commands/BackupRestoreCommand.php, app/Models/BackupRelayRun.php, app/Http/Controllers/Settings/BackupRelaySettingsController.php, app/Http/Controllers/SitesController.php, resources/views/dashboard/site/widgets/_widget-backups.blade.php]
+tracks: [modules/BackupRelay/**, app/Console/Commands/PushBackupRelayTargets.php, app/Console/Commands/PullBackupRelayReport.php, app/Console/Commands/BackupRestoreCommand.php, app/Models/BackupRelayRun.php, app/Http/Controllers/Settings/BackupRelaySettingsController.php, app/Http/Controllers/SitesController.php, resources/views/dashboard/site/widgets/_widget-backups.blade.php, modules/SpinupWp/src/SpinupWpBackupRelayAdapter.php, modules/SpinupWp/src/Support/BackupRunTarStream.php]
 ---
 
 Archives off-host snapshots across supported hosting providers (Pressable, SpinupWP, and any provider implementing `HostingProvider::CAP_BACKUP_RELAY`) directly to S3 Glacier Instant Retrieval. Provides long-term off-host disaster recovery beyond host-limited retention windows.
@@ -24,6 +24,7 @@ In-repo mode runs natively within Clockwork Control with zero external server de
 - **Provider Adapters**: Queries each provider adapter (`BackupRelayAdapter`) for `latestBackupRef()`.
 - **Deduplication**: Verifies that the backup hasn't already been uploaded to S3 or already recorded in `sites.backup_relay_last_archived_at`. Companion/direct-to-S3 archives use a stable daily key (`archives/{domain}/{Y-m-d}.zip`); if the object already exists (HMAC timed out after the PUT), the job treats that as success and records `backup_relay_last_archived_at` rather than minting a second key.
 - **Direct Streaming**: Streams the backup payload directly into S3 using `Modules\BackupRelay\Services\GlacierUploader` with the `GLACIER_IR` storage class. Standalone Companion sites mint a presigned PUT URL and never buffer the zip on Clockwork; Companion must send the signed `x-amz-storage-class: GLACIER_IR` header.
+- **Verification before recording**: An archive is recorded (`markArchived()`, `backup_relay_last_archived_at`, and so a `site_backups` row and the client report) only after the object is confirmed in S3, non-empty and, where the source states an exact size, the same size. That covers every branch: host streams, Companion's direct-to-S3 PUT (an `ok: true` from the plugin is no longer enough), and the "already exists" paths. A bad object is deleted so the next run uploads again, an empty leftover at the destination is removed and re-uploaded instead of counted, and the stored size is the object's real size. A host download that stalls past the stream timeout is caught by the size comparison. Only SpinupWP gives an exact size (its S3 listing); Pressable's is parsed from a rounded title, so it isn't compared.
 - **Run Tracking**: Writes execution summaries directly to the `backup_relay_runs` table.
 
 ### 2. External Agent Mode (`external_agent`)
@@ -166,7 +167,7 @@ Backup relay is not hardcoded to Pressable. Any hosting provider module in `modu
 
 Built-in provider adapters:
 - **Pressable**: Queries Pressable's backups API for the newest filesystem and database snapshots.
-- **SpinupWP**: Inspects DigitalOcean Spaces backup objects via `SpacesClient` to stream the newest archive run.
+- **SpinupWP**: Inspects DigitalOcean Spaces backup objects via `SpacesClient`. A SpinupWP backup run is a `.sql.gz` and a files `.tar.gz` written about 30 seconds apart, so the adapter groups objects by the run's timestamp token, prefers the newest **complete** run, and streams both into one uncompressed tar (`BackupRunTarStream`, sized exactly so the truncation check still applies). Before this, each off-site copy had only the newest object, so it lacked either the database or the files. Reads use the same resolved Spaces credentials as the listings (a key saved in Settings works), and a listing failure is reported instead of reading as "no backups".
 - **Custom / unhosted**: `CompanionBackupRelayAdapter`, a `DirectS3BackupRelayAdapter` — Companion PUTs the zip straight to S3 via a presigned URL Control mints (see below). Sites using it are left out of `targets.json` and handled by `--direct-only` in `external_agent` mode.
 
 ## Dedicated Per-Site Enablement
@@ -207,6 +208,8 @@ For custom unhosted sites, Clockwork provides a safe two-step restore flow direc
 4. **Audit Logging & Orchestration**:
    - Control runs the restore via `BackgroundArtisan` running `clockwork:backup-restore {--site=} {--phase=} {--key=} {--actor=}`.
    - Every stage, apply, and failure records an `ActionLog` entry (`backup_restore_staged`, `backup_restore_applied`, `backup_restore_failed`) visible in the site's Activity history.
+   - A synchronous 4xx from Companion on stage or apply (`archive_mismatch`, `not_staged`, a hash mismatch) fails the phase straight away, without the maintenance-left-on warning since nothing ran (it used to be swallowed as a gateway timeout and followed by a ten-minute poll). The status poll keeps the site's own archive key (`remote_archive_key`) and only accepts a terminal status for **this** archive (and, when applying, this `staged_id`), so a staged state left over from an earlier archive is never taken for the new one.
+   - The whole restore flow (precheck, stage, status, apply, discard) is **admin-only**; operators don't see the controls.
 
 #### IAM requirements for restore
 
@@ -257,8 +260,8 @@ CLOCKWORK_BACKUP_RELAY_ARCHIVE_PREFIX=archives
 
 The web UI provides full visibility and control:
 - **Operational Mode Badge**: Shows whether in-repo native archiving or external droplet handoff is active.
-- **Run Relay Now** (`in_repo` mode only; refused with a warning in `external_agent` mode): Launches `clockwork:backup-relay-run` in the background (`BackgroundArtisan`, 2-hour lock). The request returns immediately — a full archive + Glacier upload per site cannot finish in-request.
-- **Site Relay Targets**: Domain list with provider badges, adapter capability status, last archived timestamp, and instant toggle switches. Each row is expandable — see [Viewing & Downloading Historical Archives](#viewing--downloading-historical-archives) below.
+- **Run Relay Now** (admin-only; `in_repo` mode only; refused with a warning in `external_agent` mode): Launches `clockwork:backup-relay-run` in the background (`BackgroundArtisan`, 2-hour lock). The request returns immediately — a full archive + Glacier upload per site cannot finish in-request.
+- **Site Relay Targets**: Domain list with provider badges, adapter capability status, last archived timestamp, and toggle switches (changing settings or a site's relay switch is admin-only). Each row is expandable — see [Viewing & Downloading Historical Archives](#viewing--downloading-historical-archives) below.
 - **Run History**: Table of recent runs displaying archived, skipped, failed counts, durations, and error details.
 
 ## Viewing & Downloading Historical Archives

@@ -2,10 +2,10 @@
 title: TurnkeyWP
 section: Integrations
 order: 26
-updated: 2026-10-14
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [integrations, turnkeywp, hosting, control-panel, wordpress, migration]
-tracks: [modules/TurnkeyWp/**, app/Console/Commands/ImportSpinupWp.php]
+tracks: [modules/TurnkeyWp/**, app/Console/Commands/ImportSpinupWp.php, app/Console/Commands/Concerns/GuardsImportSweeps.php]
 ---
 
 TurnkeyWP is Clockwork's own self-hosted WordPress hosting control plane (`app.turnkeywp.com`). Our servers and sites are moving to it from SpinupWP over time. Like SpinupWP, it runs **real Ubuntu servers** with one Linux user, PHP-FPM pool and database per site, and the same on-disk layout: each site lives in `/sites/<domain>/`, with its webroot at `/sites/<domain>/files`.
@@ -39,7 +39,9 @@ TURNKEYWP_BASE_URL=https://app.turnkeywp.com/api/v1
 TURNKEYWP_VIEW_ONLY=false
 ```
 
-or in the app under **Settings → Integrations → TurnkeyWP**.
+or in the app under **Settings → Integrations → TurnkeyWP** (saving credentials is admin-only).
+
+The base URL must start with `https://` and resolve to a public address — the client and the diagnostics check refuse anything else (and don't follow redirects), so a typo can't send the token in clear text or at an internal host.
 
 ### 3. Check the connection
 
@@ -91,6 +93,7 @@ Certificates are tracked by the live TLS probe (`cert_source = live_probe`). Tur
 - **Sites still installing or failed.** They're picked up once TurnkeyWP reports them as deployed.
 - **Servers without an IP yet** (still being created).
 - **Domains dropped from ingest** (`site_ingest_exclusions`).
+- **Rows that don't look valid.** A server IP that isn't a real IP address, a domain that isn't a valid hostname, an out-of-range SSH port (falls back to 22), or an `ssh_user` / `site_user` / table prefix with unexpected characters (the field is left alone, or `ssh_user` falls back to `turnkey`). Those values end up in SSH commands and SQL, so the import doesn't take them on trust.
 
 **Deletions**
 
@@ -107,7 +110,7 @@ TurnkeyWP filters its listings by the token's team role, and the API doesn't say
 
 During the migration the same server or domain can be listed by both SpinupWP and TurnkeyWP. Each row has a single owner:
 
-- **Sites.** The TurnkeyWP import never takes over a domain that another host still tracks (`spinupwp_id`, `pressable_site_id`, … set). It prints `still tracked by …` and moves on. Once the old copy is deleted from SpinupWP, the SpinupWP import (:30) clears its `spinupwp_id`, and the TurnkeyWP import (:32) adopts the same row with its history intact, before `clockwork:find-orphan-sites` (:35) could flag it.
+- **Sites.** The TurnkeyWP import never takes over a domain that another host still tracks (`spinupwp_id`, `pressable_site_id`, … set). It prints `still tracked by …` and moves on. Once the old copy is deleted from SpinupWP, the SpinupWP import (:30) clears its `spinupwp_id`, and the TurnkeyWP import (:32) adopts the same row with its history intact, before `clockwork:find-orphan-sites` (:35) could flag it. One catch when you delete a lot at once: the SpinupWP import refuses to detach more than `CLOCKWORK_IMPORT_SWEEP_MAX_FRACTION` (default 25%) of its tracked rows in one run (it treats that as a truncated listing), so after a big batch delete either use `--adopt` per domain or raise that value for one run. The SpinupWP import also no longer wipes a server's cloud provider link it can't cross-reference, so a migrated box keeps its Linode/Azure/custom `provider_id`.
 - **Moving a site at DNS cutover**, before you delete the old SpinupWP copy:
 
   ```bash

@@ -2,7 +2,7 @@
 title: Local dev setup
 section: Getting Started
 order: 20
-updated: 2026-09-12
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [getting-started, dev, setup, herd, mysql, linux]
 ---
@@ -82,9 +82,9 @@ For Vite. Use whatever Node version manager you have (asdf, mise, fnm, nvm). Nod
 node --version   # confirm
 ```
 
-### Optional: LM Studio
+### No local LLM needed
 
-Only needed if you're working on the nginx-log threat analyzer. Install from [lmstudio.ai](https://lmstudio.ai), download `meta-llama-3-8b-instruct` (Q4_K_M quant), start the local server. See [Integrations → LM Studio](/docs/integrations/lm-studio).
+Older versions of this page told you to install LM Studio for an "nginx-log threat analyzer". That analyzer was never built — no feature calls a local model. The only LLM feature is AiRemedy, which talks to OpenRouter (`OPENROUTER_API_KEY`); leave it off in dev unless you're working on it. See [Integrations → OpenRouter](/docs/integrations/openrouter).
 
 ## 2. Clone and bootstrap
 
@@ -120,20 +120,20 @@ APP_KEY=<generated above>
 DB_DATABASE=clockwork
 DB_USERNAME=root
 DB_PASSWORD=
-GOOGLE_CLIENT_ID=...
-GOOGLE_CLIENT_SECRET=...
-GOOGLE_REDIRECT_URI=http://localhost:8000/auth/google/callback
 ```
 
-For **Google OAuth in dev**, register `http://localhost:8000/auth/google/callback` as an Authorized redirect URI in [Google Cloud Console](https://console.cloud.google.com/apis/credentials). See [Integrations → Google OAuth](/docs/integrations/google-oauth).
+That's enough: local email/password login always works. Google, GitHub and Microsoft sign-in are optional modules. If you want **Google OAuth in dev**, add `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=http://localhost:8000/auth/google/callback` and register `http://localhost:8000/auth/google/callback` as an Authorized redirect URI in [Google Cloud Console](https://console.cloud.google.com/apis/credentials). See [Integrations → Google OAuth](/docs/integrations/google-oauth).
 
 ## 4. Add yourself to the allowlist
 
-Bootstrap your user (Google login won't work until you're on the list):
+Bootstrap your user (no login works until you're on the list). Users created here are admins by default:
 
 ```bash
 php artisan clockwork:add-user you@example.com --name="Your Name"
+php artisan clockwork:set-password you@example.com   # prompts for the password (min 8 characters)
 ```
+
+Skip `set-password` if you'll only sign in with OAuth or `/dev-login`. (`--password=` on `add-user` also works, but it leaves the password in your shell history.)
 
 ## 5. Run the dev server + scheduler
 
@@ -160,14 +160,21 @@ npm run dev
 
 ## 6. Visit the app
 
-`http://127.0.0.1:8000` → click **Sign in with Google** → land on the dashboard.
+`http://127.0.0.1:8000` → sign in with your email and password (or an OAuth button, if configured) → land on the dashboard.
 
-When `APP_ENV=local` and you hit the app on loopback, `http://127.0.0.1:8000/dev-login` signs in the first active allowlist user without a password. It 404s on any non-loopback host or if a reverse-proxy `X-Forwarded-*` header is present. Do not bookmark an off-box `?redirect=` — only same-origin paths starting with `/` are honoured.
+**Passwordless `/dev-login`.** Set both of these in `.env`:
+
+```
+APP_ENV=local
+CLOCKWORK_DEV_LOGIN_ENABLED=true
+```
+
+Then `http://127.0.0.1:8000/dev-login` signs in the first active allowlist user without a password. It 404s unless **both** are set, and also on any non-loopback host or when a reverse-proxy `X-Forwarded-*` header is present. `APP_ENV=local` alone is no longer enough, because a real install can run with `APP_ENV=local` behind a tunnel — never set the flag on anything but your own machine. Only same-origin `?redirect=` paths starting with `/` are honoured.
 
 Empty database? Of course — Clockwork has no inventory yet. Two options:
 
 - **Connect to your real fleet.** Set `CLOCKWORK_DIGITALOCEAN_TOKEN` and `CLOCKWORK_SPINUPWP_TOKEN` in `.env`, then run `php artisan clockwork:import-spinupwp`.
-- **Seed test data.** No factories yet (this is on the backlog) — manually create a few servers + sites in tinker for now.
+- **Seed test data.** Model factories exist (`database/factories/`), so `Server::factory()->count(3)->create()` and friends work in tinker.
 
 ## Common shell incantations
 
@@ -179,9 +186,10 @@ php artisan migrate:fresh        # drop + recreate (DESTROYS DATA — confirm)
 php artisan tinker               # REPL
 php artisan queue:work           # run queued jobs (less critical than schedule:work for dev)
 ./vendor/bin/pint                # code style
-./vendor/bin/phpunit             # tests
-./vendor/bin/phpunit --filter ServerPollerTest
-composer phpstan                 # static analysis (Larastan @ level 5)
+./vendor/bin/pest                # tests
+./vendor/bin/pest --filter ServerPollerTest
+composer phpstan                 # static analysis (Larastan)
+composer gate                    # check + full test suite, before a push
 ```
 
 Frontend:
@@ -214,12 +222,12 @@ Full list at [Reference → Artisan commands](/docs/reference/artisan-commands).
 ## Testing
 
 ```bash
-./vendor/bin/phpunit
-./vendor/bin/phpunit --filter <ClassName>
-./vendor/bin/phpunit tests/Unit/Services/Cloudflare/
+./vendor/bin/pest --parallel
+./vendor/bin/pest --filter <ClassName>
+./vendor/bin/pest tests/Feature/Docs
 ```
 
-Test DB is configured to use SQLite in-memory by default — no separate setup needed.
+The suite is Pest. `phpunit.xml` points the test DB at SQLite in-memory — no separate setup needed — and the process environment is restored after every test, so a test that writes `.env`-style values can't leak into the next.
 
 ## Gotchas worth knowing up front
 

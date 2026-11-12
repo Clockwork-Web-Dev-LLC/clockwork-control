@@ -1,16 +1,16 @@
 ---
-title: Clockwork Renegade (WordPress.org Plugin)
+title: Clockwork Renegade (Open-Source Plugin)
 section: Features
 order: 94
-updated: 2026-09-28
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [renegade, companion, wordpress, wporg, plugins, enrollment, gpl]
-tracks: [app/Models/Site.php, app/Services/Companion/ClockworkCompanionClient.php, app/Http/Controllers/SitesController.php, resources/views/dashboard/site/header.blade.php, resources/views/dashboard/sites.blade.php, tests/Feature/Sites/EnrollmentVariantDetectionTest.php, tests/Feature/SiteOverviewDashboardTest.php, tests/Feature/Models/SiteRelationshipsAndCastsTest.php]
+tracks: [app/Models/Site.php, app/Services/Companion/ClockworkCompanionClient.php, app/Services/Companion/CompanionTarballBuilder.php, app/Http/Controllers/CompanionDownloadController.php, app/Http/Controllers/SitesController.php, resources/views/dashboard/site/header.blade.php, resources/views/dashboard/sites.blade.php, tests/Feature/Sites/EnrollmentVariantDetectionTest.php, tests/Feature/SiteOverviewDashboardTest.php, tests/Feature/Models/SiteRelationshipsAndCastsTest.php]
 ---
 
-**Clockwork Renegade** is the official open-source, GPL-2.0-or-later edition of the Clockwork Companion plugin designed for distribution on the official [WordPress.org Plugin Directory](https://wordpress.org/plugins/).
+**Clockwork Renegade** is the open-source, GPL-2.0-or-later edition of the Clockwork Companion plugin, written to WordPress.org plugin-directory guidelines.
 
-While private Clockwork Companion is distributed via SSH tarball push or direct zip downloads for managed infrastructure, Clockwork Renegade provides WordPress site owners with a zero-friction, standard 1-click install directly from the WordPress plugin search directory.
+Companion is pushed to sites by Control (SSH tarball, or a verified release zip). Renegade is the one a site owner installs themselves and then pairs with Control using a Connection Key. Its releases are published as **GitHub Releases**; the plugin header's `Update URI` points there and its built-in self-updater feeds the normal WordPress updater from them (turn it off with `CLOCKWORK_RENEGADE_DISABLE_SELF_UPDATE`).
 
 ---
 
@@ -18,13 +18,14 @@ While private Clockwork Companion is distributed via SSH tarball push or direct 
 
 | Feature | Private Companion (`companion`) | Clockwork Renegade (`renegade`) |
 |---|---|---|
-| **Distribution** | Private zip / SSH mu-plugin push (`~/Projects/clockwork-companion`) | Official WordPress.org Plugin Directory (`~/Projects/clockwork-renegade`) |
+| **Distribution** | Pushed by Control as a regular plugin (SSH tarball or release zip) | Installed by the site owner; releases on GitHub |
 | **License** | Proprietary / Internal | GPL-2.0-or-later |
 | **REST Namespace** | `/wp-json/clockwork/v1/` | `/wp-json/clockwork-renegade/v1/` |
 | **Route Prefix & Nonce** | `clockwork_` | `clockwork_renegade_` |
 | **Arbitrary Remote Code (`eval`)** | Supported (`CodeSnippetRoute.php` for internal rescue operations) | **Completely Removed** (Strict WordPress.org Guideline compliance; zero `eval()` on remote payloads) |
-| **Plugin Updates** | Self-hosted release tarballs / SSH push | WordPress Core official updater via WordPress.org SVN repository |
-| **Pairing UI** | Tools → Clockwork Control (mu-plugin) | Clockwork → Connection (`admin.php?page=clockwork-connection`) |
+| **Plugin Updates** | Pushed by Control, or self-update from GitHub Releases | Self-update from GitHub Releases through the core updater (sha256-verified when the release publishes a `.zip.sha256`) |
+| **Pairing UI** | Clockwork → Connection (top-level **Clockwork** menu; agency users only) | Clockwork → Connection (`admin.php?page=clockwork-connection`) |
+| **Login lockouts** | Gatekeeper | Gatekeeper (same option/table names; trusted proxies via `CLOCKWORK_RENEGADE_TRUSTED_PROXIES`) |
 | **Update Exceptions & Transparency** | `/wp-json/clockwork/v1/update-exceptions` (`wp_options['clockwork_update_exceptions']`) | `/wp-json/clockwork-renegade/v1/update-exceptions` (identical option storage & wp-admin Update coverage submenu) |
 
 ---
@@ -39,10 +40,10 @@ Clockwork Renegade adheres to all WordPress.org plugin review requirements:
 2. **Affirmative Consent & 3rd-Party Service Disclosures (Guideline 6 & 7)**:
    - Full service terms, privacy policy links, and data handling explanations are documented in both `readme.txt` and `src/Admin/Pages/ConnectionPage.php`.
    - The plugin does not connect to Clockwork Control until the site administrator explicitly copies the Connection Key and connects their dashboard.
-3. **Core Updater Exclusivity (Guideline 8)**:
-   - Contains no external update checkers, background auto-installers, or remote tarball pulls. Updates are delivered exclusively via the official WordPress.org updater.
+3. **Updates**:
+   - Updates go through WordPress core's normal updater, sourced from the latest published GitHub Release (`update_plugins_github.com`). The package must be a `github.com/.../releases/download/` asset and is checked against the release's sha256 when one is published. `CLOCKWORK_RENEGADE_DISABLE_SELF_UPDATE` turns it off.
 4. **Clean Uninstallation (Guideline 9)**:
-   - Includes a comprehensive `uninstall.php` script that deletes all `clockwork_renegade_*` options, transients, and any custom action log or security sample tables upon deletion.
+   - `uninstall.php` removes the plugin's options, transients and tables — **except** data Clockwork Companion shares under the same names (Gatekeeper lockout table and policy, 2FA user meta, update exceptions, white-label options, the hourly resource table) while Companion is installed on the site, active or not.
 5. **Core Privacy Policy Guide**:
    - Integrates with WordPress core's `wp_add_privacy_policy_content()` to provide suggested privacy policy text for site administrators.
 
@@ -89,7 +90,8 @@ The `sites` table includes a `companion_variant` column:
   ```
   METHOD + "\n" + "/wp-json/" + routeNamespace + route + "\n" + timestamp + "\n" + body
   ```
-- Transparent retry mechanics re-sign with fresh timestamps to prevent replay detection failures.
+- Retries replace the signature headers with a freshly signed set. Only GETs are retried after an HTTP error or timeout; writes (POST/DELETE) are retried only when the request never got through (name didn't resolve, connection refused), because a resent write can run twice on the site. A 2xx whose body still holds recoverable JSON is used as is; the `?rest_route=` fallback only runs when the site answered with an HTML page, and never for secret rotation.
+- TLS certificates are verified by default; see [Security model](/docs/architecture/security-model).
 
 ### Dual-Variant Enrollment Handshake
 
@@ -107,7 +109,7 @@ Enrollment matches SpinupWP/Pressable imports for nightly plugin updates (`auto_
 
 ### Download Hub
 
-Operators can download the latest release `.zip` packages for both editions directly from Clockwork Control at **[Plugin Downloads](/downloads)** (`route('downloads.index')`). The hub is directly linked from:
+Operators can download the latest release `.zip` packages for both editions directly from Clockwork Control at **[Plugin Downloads](/downloads)** (`route('downloads.index')`). Release zips (from `CLOCKWORK_RENEGADE_RELEASE_ZIP_URL` / the Companion equivalent) are verified before use: against `CLOCKWORK_RENEGADE_RELEASE_ZIP_SHA256` when pinned, otherwise against the release's published `<zip>.sha256`. With neither available the download is refused unless `CLOCKWORK_RELEASE_ZIP_REQUIRE_CHECKSUM=false`. The hub is directly linked from:
 - **Sites List** (`/sites` header button)
 - **Add Site** (`/sites/create` connection banner)
 - **Global Settings Hub** (`/settings` Fleet Policies section)

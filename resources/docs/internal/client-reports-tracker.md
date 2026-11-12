@@ -2,7 +2,7 @@
 title: Client reports tracker
 section: Internal
 order: 30
-updated: 2026-11-06
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [client-reports, tracker, roadmap, known-issues]
 ---
@@ -15,6 +15,7 @@ The running to-do list for the Client Reports module. For how the feature works,
 - **Shipped:** PR #50 (the Nov 1 work) and PR #63 (Clients tab, report verification fixes, schema 7) are merged into `main` as **v1.12.1**. The Nov 1 run held every report as a first report, as planned.
 - **Every report now waits for approval (2026-11-06).** The Dec 1 run compiles and checks every report and **emails nothing**. Send them from the Reports tab: **Approve & send all ready** for the clean ones, then look at the held ones and send them one by one or ticked. The switch is on the Scheduling tab; turning it off would let Automatic schedules email clean reports by themselves again.
 - **2026-11-06 audit for Dec 1** (5 reviewers over the run path, every section, the emails and the operator screens; each finding checked against the code before fixing). The fixes are on `feature/client-reports`, **not merged or deployed yet**; see Done and the checklist below. What wasn't fixed is listed under Open issues (#23 on).
+- **2026-11 audit fix round** (branch `fix/audit-2026-11`, unreleased): reports are monthly only, unsent reports follow every recipient change, a **Check recipients** hold when a site's client changes, send/recompile race closed, bulk send skips sites no longer served, killed runs no longer block the retry, report page survives archived sites. See Done. Deploy needs `php artisan migrate` (weekly → monthly conversion, `recipients_changed_at`, `recipients_review_reason`, `client_reports.client_id` backfill).
 - The original plan, `plans/client-reports-templates-scheduling.md`, is fully shipped; this page is the source of truth.
 - **Decisions (2026-10-15):** reports are for **care-plan customers only**; after the first send, clean reports send themselves and flagged ones are held (**review only the exceptions**); unchecked sections are hidden from the client and flagged in the preview.
 
@@ -41,7 +42,6 @@ Numbers stay stable as items are fixed; fixed ones move to **Done**.
 
 | # | Issue | Why it matters | Where |
 |---|---|---|---|
-| 1 | **"Weekly" still exists.** Every run reports on the last calendar month; a weekly schedule re-checks it each week and never emails a month twice. The form no longer offers weekly for new schedules (2026-11-06), but wp-admin can still set it. | Decide: drop weekly everywhere (Control, Companion's wp-admin screen and the sync), or build a real weekly report. | `ScheduledReportRunner::run()`, `ReportRecipientsSyncService` |
 | 10 | **The work log is empty** (`site_work_logs` had 0 rows), but `work_log` is in the default template. | The section is hidden unless hours get logged, so ManageWP-style "extra work" never appears. | Data / process |
 | 11 | **⚠️ Off-site backups have stopped (operations).** Every backup-relay run since 2026-09-13 failed with S3 `403 Forbidden`; the production key returns `InvalidAccessKeyId`. | Unhosted sites aren't being backed up, and their reports are held. | `AWS_ACCESS_KEY_ID`, `modules/BackupRelay/` |
 | 12 | **Vulnerability count is "as of the snapshot", not the month.** It's labelled "(as of …)". | Acceptable. | `ClientReportCompiler::compileSecurity()` |
@@ -51,7 +51,6 @@ Numbers stay stable as items are fixed; fixed ones move to **Done**.
 | 18 | **Pressable can skip a month's speed test.** | That site's Speed section is hidden that month. Acceptable. | Pressable |
 | 19 | **Non-Pressable sites get desktop speed only** (GTmetrix plan). | No mobile score for ~17 sites. | `RunPerformanceScans` |
 | 21 | **The preview/PDF still differs from the email** in small ways: no blocklist row; raw ISO dates (updates, work log, "Checked …"); "1 scans"; "LCP: ms" when missing; downtime in minutes; "Not checked this period". | Cosmetic, but it's what prints as the PDF. | `reports/show.blade.php` |
-| 23 | **wp-admin recipient sync compares against the schedule's `updated_at`**, which every run and hand send bumps. A client's wp-admin edit made just before a run can be pushed back over. | A recipient change made in wp-admin around report day may be lost. | `ReportRecipientsSyncService::reconcileFromSnapshot()` |
 | 24 | **Re-enabling a paused schedule** whose `next_run_at` is in the past sends the missed month next morning (one click on the Paused pill, no confirm). | A stale month's report goes out. | `SchedulesController::toggle()` |
 | 25 | **The Reports list follows the newest period with any report**: a one-off generated with this month's dates switches the list and its badge to it. | November's held queue hides behind the period picker. | `ReportBrowser::periods()` |
 | 26 | **Deleting and recreating a schedule** resets it to "first report", and its old reports become one-offs that can't be recompiled. | Everything is held again. | `SchedulesController::destroy()` |
@@ -74,12 +73,20 @@ Numbers stay stable as items are fixed; fixed ones move to **Done**.
 - **A personal note per month** on the schedule (the field exists on manual reports only).
 - **Sent-email audit.** `sent_to` records *who* got each report, not *when* or *by whom*.
 - **A "preview the next batch" view.** What the next scheduled run would send, and to whom.
-- **Remove the public `/reports/view/{token}` route, or decide its purpose.** Clients can't reach it and the email doesn't link to it.
+- **Remove the public `/reports/view/{token}` route, or decide its purpose.** The email doesn't link to it, but Control is reachable through its public tunnel hostname, so anyone holding a token can open it.
 
 ## Done
 
 | Date | What | Ref |
 |---|---|---|
+| 2026-11-12 | **#1: reports are monthly only.** A migration converts weekly schedules (a future next run moves to the 1st of next month); the form and wp-admin's "weekly" are stored as monthly and Control pushes monthly back. | `2b28b597` |
+| 2026-11-12 | **#23: recipient sync orders edits by `recipients_changed_at`**, which only real changes move; a future-dated WordPress stamp is ignored, and a wp-admin edit with no usable time flags the schedule instead of being overwritten. | `a545d1f5`, `5887de11` |
+| 2026-11-12 | **Unsent reports follow every recipient change** (form, wp-admin, CSV import, an emptied list) via `UnsentReportRecipients::bringInLine()`. A site changing client, or its client's addresses changing, sets **Check recipients** and holds its reports until the schedule is saved. Client-page assign/unassign now saves. | `2f3f5607` |
+| 2026-11-12 | **Send vs Recompile race:** both share a lock per schedule and period; the sender refuses a report superseded while it waited. | `6871b2a5` |
+| 2026-11-12 | **Bulk send skips archived, inactive and no-care-plan sites**, with the reason per site. | `3263bf9b` |
+| 2026-11-12 | **A killed run no longer blocks the next day's** (overlap lock 3 h, was 24 h). | `27597b65` |
+| 2026-11-12 | **Report page survives an archived site** and loads only the app's built stylesheet (no Tailwind/Font Awesome CDN). | `7404e2af` |
+| 2026-11-12 | **Client pages show report history:** reports are stamped with their site's client (backfilled by a migration). | `5c585fad` |
 | 2026-11-06 | **Every report waits for approval** (on by default; switch on the Scheduling tab), with **Approve & send all ready** and **Send selected** on the Reports list. The confirm dialog now submits through the clicked button, so a button's `formaction` and value survive it. | `feature/client-reports` |
 | 2026-11-06 | **Audit for the first unattended run (Dec 1)**, 5 reviewers, every finding checked against the code. Below, from "Schedule form" to "Report schema 8". | `feature/client-reports` |
 | 2026-11-06 | **Schedule form:** unchecking **Enable** did nothing, and saving a paused schedule switched it back on (an unchecked box sends nothing; the controller read that as on). | `feature/client-reports` |

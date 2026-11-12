@@ -2,7 +2,7 @@
 title: Ingest pipeline
 section: Architecture
 order: 30
-updated: 2026-10-04
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [architecture, ingest, fail2ban, security, exclusions]
 tracks: [app/Services/Llar/**, app/Services/Wordfence/**, app/Services/Logs/**, app/Services/Fail2ban/**, app/Console/Commands/Pull*.php, app/Console/Commands/AutoApproveRepeats.php, app/Console/Commands/ProcessPendingBans.php, app/Http/Controllers/IngestSettingsController.php]
@@ -23,7 +23,8 @@ How a malicious IP gets from "hit a site once" to "blocked at the firewall on ev
    │ Gatekeeper   │──┤      ▲                         │
    │ (REST) /     │  │      │                         ▼
    │ DB fallback  │  │      │ auto-approve     ┌──────────────┐
-   └──────────────┘  │      │ (≥2 sightings)   │ fail2ban-    │
+   └──────────────┘  │      │ (≥2 distinct     │ fail2ban-    │
+                     │      │  lockouts)       │              │
    ┌──────────────┐  │      │                  │ client banip │
    │ Wordfence    │──┘      │                  │  via SSH     │
    │ DB pull      │         │                  │ (SpinupWP)   │
@@ -44,7 +45,8 @@ How a malicious IP gets from "hit a site once" to "blocked at the firewall on ev
 - Inode + offset state lives in `nginx_log_cursors`. This is what survives `logrotate`. Lose the cursor and you re-ingest from byte 0.
 - Caps each pass at 2 MB and trims to the last newline. Without that ceiling, a long quiet period followed by a 50 MB log file would OOM the PHP process.
 - Sites in `site_ingest_exclusions` or marked inactive are bypassed, avoiding wasted SSH cycles on decommissioned or unmonitored sites.
-- Parsed lines land in `threat_logs` (append-only). Nightly `clockwork:prune-threat-logs` drops rows older than the window set at `/settings/ingest` (default 30 days, minimum 7). On MySQL that is `DROP PARTITION` after `clockwork:rebuild-threat-logs-partitions`; otherwise chunked DELETE. Daily rollups in `site_traffic_daily` are kept.
+- The parser keeps lines whose `remote_user` field contains spaces (they used to be dropped, which could hide a probe).
+- Parsed lines land in `threat_logs` (append-only). Exploit Shield reads these for its probe signatures — see [Features → Exploit Shield](/docs/features/exploit-shield). Nightly `clockwork:prune-threat-logs` drops rows older than the window set at `/settings/ingest` (default 30 days, minimum 7). On MySQL that is `DROP PARTITION` after `clockwork:rebuild-threat-logs-partitions`; otherwise chunked DELETE. Daily rollups in `site_traffic_daily` are kept.
 - Per-site try/catch: one unreachable server does not fail the whole run. Errors are isolated per site so a temporary connectivity issue on one host does not block log processing for the rest of the fleet. Per-site failures log `tail_nginx_logs.site_failed` at warning level, and the command only reports overall failure when every site in the fleet fails.
 
 ### Gatekeeper REST / Wordfence pulls
@@ -70,7 +72,9 @@ The window/cadence/enable state all lives in `app_settings` under `ingest.schedu
 
 ### Filter at ingest
 
-`App\Services\Fail2ban\IgnoreIpMatcher` runs first on every candidate. It refuses anything that matches Cloudflare's published v4 + v6 ranges, every fleet server's own public IPv4, or loopback. These get dropped on the floor and counted as `filtered_protected` in the run summary — they never enter `review_queue`.
+Site-reported rows are cleaned first by `App\Services\Fail2ban\SiteReportedIpFilter`: sites aren't trusted input (an old plugin, a misconfigured proxy or a compromised site can report anything), so an `ip` must be a valid, **publicly routable** address — a private or reserved one is a proxy in front of the site, and banning it would cut the site off from its own front end — and at most `CLOCKWORK_BANS_MAX_LOCKOUTS_PER_SITE` rows (default 200) are accepted from one site per pull; the overflow is dropped and logged.
+
+Then `App\Services\Fail2ban\IgnoreIpMatcher` runs on every candidate. It refuses anything in the same list fail2ban's `ignoreip` gets (`IgnoreIpListBuilder`): Cloudflare's published v4 + v6 ranges, every fleet server's own public IP (servers recorded by **DNS name** are resolved, A + AAAA), **Control's own egress IPs** (`CLOCKWORK_CONTROL_EGRESS_IPS` — otherwise anyone who can trip a site's login limiter from Control's address could get Control banned on every port of every server), and loopback. These get dropped and counted as `filtered_protected` in the run summary — they never enter `review_queue`.
 
 This matters because nginx records REMOTE_ADDR, which is the CF edge IP for CF-proxied sites unless the `set_real_ip_from` snippet has been pushed. Without the matcher, we'd be banning Cloudflare and the fleet would 521-flap.
 
@@ -78,13 +82,13 @@ This matters because nginx records REMOTE_ADDR, which is the CF edge IP for CF-p
 
 Approved sightings land in `review_queue`. Operator goes to `/bans/queue`, scans the list, and clicks Approve or Dismiss. Approve writes the row to `queued_for_ban`.
 
-The auto-approve toggle on `/bans/queue` short-circuits the operator step for IPs that have been sighted 2+ times across the fleet. `clockwork:auto-approve-repeats` runs every minute and promotes any qualifying IP. Single-site-twice and cross-server-once both qualify. `Settings('auto_approve_repeats_enabled')` gates the command — disabling from the UI makes it a no-op without touching the schedule.
+The auto-approve toggle on `/bans/queue` short-circuits the operator step for IPs with 2+ **distinct lockout events** across the fleet (`ReviewQueueEntry::distinctLockoutEvents()` — the same still-active lockout re-reported on every pull no longer counts twice). `clockwork:auto-approve-repeats` runs every minute and promotes any qualifying IP. Entries are claimed atomically before a ban is issued, so two runs (or a run and an operator click) can't ban the same entry twice. `Settings('auto_approve_repeats_enabled')` gates the command — disabling from the UI makes it a no-op without touching the schedule.
 
 ## Executor
 
 `clockwork:process-pending-bans` runs every minute, drains `queued_for_ban` in small batches, and pushes each one via `sudo -n fail2ban-client set clockwork banip <ip>` over SSH. `IgnoreIpMatcher` is checked again — same protected list — so a poisoned queue can't ban CF or a fleet IP.
 
-The actual ban lives in fail2ban's iptables backend. Persistence + TTL + reload-survival are fail2ban's job, not ours. Our `blocked_ips` row mirrors the state for the UI and the audit trail.
+The actual ban lives in fail2ban's iptables backend. Persistence + TTL + reload-survival are fail2ban's job, not ours. Our `blocked_ips` row mirrors the state for the UI and the audit trail, and records the jail's expiry in `expires_at` on **every** ban — so an IP whose jail ban has lapsed is no longer counted as "already banned" and a returning attacker gets re-banned. Active-ban counts and badges exclude expired rows.
 
 Every real `BlockedIp::create()` — including this batch executor's — also fires `ChatNotifier::ipBlocked()` (Mattermost/Slack, rendering "Decided by: auto" vs. a reviewer name from `decided_by`). It's excluded from the site's `is_inactive` notification gate since a firewall-level block is treated as an active-incident signal, not a routine nag.
 
@@ -106,6 +110,6 @@ All three layers are active across the provisioned fleet. See [Integrations → 
 
 ### Provisioning is one-time per server
 
-A server can't ban anything until the "Provision fail2ban" button has been clicked once. The provisioner installs fail2ban, writes a filter (with `<HOST>` capture group — required by fail2ban ≥1.0), writes the jail with the live ignoreip list, and grants NOPASSWD on `fail2ban-client` via `/etc/sudoers.d/clockwork`.
+A server can't ban anything until the "Provision fail2ban" button has been clicked once. The provisioner installs fail2ban, writes a filter (with `<HOST>` capture group — required by fail2ban ≥1.0), writes the jail with the live ignoreip list, and grants NOPASSWD via `/etc/sudoers.d/clockwork` for **only** the `fail2ban-client` subcommands Control uses (`status`, `status clockwork`, `reload clockwork`, `get clockwork ignoreip`, `set clockwork banip/unbanip`) — an unrestricted `fail2ban-client` grant is effectively root. Servers provisioned by older versions get the narrowed file the next time provisioning runs.
 
 If provisioning fails halfway and breaks sudo on the box, `clockwork:clean-failed-provision <host>` prints a recovery script you paste into SpinupWP's "Run a Custom Script" feature. See [Integrations → SSH + fail2ban](/docs/integrations/ssh-and-fail2ban).

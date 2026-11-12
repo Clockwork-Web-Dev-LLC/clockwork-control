@@ -2,10 +2,10 @@
 title: SSL cert tracking
 section: Features
 order: 60
-updated: 2026-09-07
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [ssl, certificates, lets-encrypt, monitoring, pressable]
-tracks: [app/Services/Ssl/**, app/Console/Commands/CheckSslCerts.php]
+tracks: [app/Services/Ssl/**, app/Console/Commands/CheckSslCerts.php, app/Support/SsrfGuard.php]
 ---
 
 Daily SSL state check per site. Tracks expiry, renewal date, and source (Let's Encrypt, custom, none). Mattermost-alerts on state transitions. Surfaces on the Issues page when something's about to break.
@@ -40,7 +40,7 @@ For SpinupWP LE sites, we know SpinupWP runs the renewal. For `external`, we jus
 
 Any site with no `spinupwp_id` — Pressable today, any future non-SpinupWP provider automatically — has no host API to ask for cert data the way `SiteCertRefresher` asks SpinupWP. `App\Services\Ssl\LiveCertProbe` fills that gap with a direct TLS handshake (`stream_socket_client` + `openssl_x509_parse`) straight against the domain on port 443 — no SSH, no API dependency, works for any HTTPS site regardless of host.
 
-Because it's the *only* source of cert data these sites have, `SslChecker` runs the probe **every cycle**, not gated on a non-green state transition the way the SpinupWP refresh path is — waiting for a state change would freeze `cert_expires_at` at whatever the very first probe happened to return. Sites with a manual `external`/`redirect_only` override are skipped so an operator's explicit choice isn't clobbered by the probe. A failed handshake (unreachable, DNS failure, TLS negotiation failure) just means "couldn't determine expiry this run" — it never throws or interrupts the fleet-wide check loop.
+Because it's the *only* source of cert data these sites have, `SslChecker` runs the probe **every cycle**, not gated on a non-green state transition the way the SpinupWP refresh path is — waiting for a state change would freeze `cert_expires_at` at whatever the very first probe happened to return. Sites with a manual `external`/`redirect_only` override are skipped so an operator's explicit choice isn't clobbered by the probe. Before connecting, the probe runs the domain through `SsrfGuard`: it resolves A and AAAA separately, refuses private/reserved addresses (unless `CLOCKWORK_ALLOW_PRIVATE_HOSTS=true`, for lab setups), and then connects to the exact address it checked rather than resolving the name again, so a DNS-rebinding trick can't point the probe at something on Control's own network. A failed handshake (unreachable, DNS failure, TLS negotiation failure, or a blocked private address) just means "couldn't determine expiry this run" — it never throws or interrupts the fleet-wide check loop.
 
 ## Cadence
 
@@ -49,7 +49,11 @@ Daily at 04:00 UTC (`clockwork:check-ssl-certs`). Plus on-demand when you click 
 ## Manual run
 
 ```bash
-php artisan clockwork:check-ssl-certs --site=42
+# Whole fleet (there's no --site option — it always walks every site):
+php artisan clockwork:check-ssl-certs
+
+# First-time backfill: persist state but skip the chat notifications
+php artisan clockwork:check-ssl-certs --silent
 ```
 
 ## Why the renewal grace period exists

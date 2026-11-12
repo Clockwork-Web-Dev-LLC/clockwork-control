@@ -2,10 +2,10 @@
 title: Security scans
 section: Features
 order: 40
-updated: 2026-11-04
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [security, scans, sucuri, blacklist, checksums, allowlist, care-plan, wordpress-7, pressable, modules, admins, closed-plugins, cisa-kev]
-tracks: [app/Services/Security/**, modules/Sucuri/src/**, app/Console/Commands/{ScanSiteCheck,CheckBlacklists,VerifyWpCoreChecksums,PressableSecuritySummaryReport,RefreshClosedPlugins,RefreshCisaKev}.php, app/Models/SiteCoreChecksumAllowlist.php, app/Models/IgnoredWpAdmin.php, app/Models/PluginDirectoryStatus.php, app/Models/CisaKevEntry.php, modules/Pressable/src/**, app/Http/Controllers/SecurityScansController.php, app/Http/Controllers/SecurityScansSettingsController.php, app/Http/Controllers/SecurityAdminsController.php, app/Http/Controllers/SitesController.php]
+tracks: [app/Services/Security/**, modules/Sucuri/src/**, app/Console/Commands/{ScanSiteCheck,CheckBlacklists,VerifyWpCoreChecksums,PressableSecuritySummaryReport,RefreshClosedPlugins,RefreshCisaKev}.php, app/Models/SiteCoreChecksumAllowlist.php, app/Models/IgnoredWpAdmin.php, app/Models/PluginDirectoryStatus.php, app/Models/CisaKevEntry.php, modules/Pressable/src/**, app/Http/Controllers/SecurityScansController.php, app/Http/Controllers/SecurityScansSettingsController.php, app/Http/Controllers/SecurityAdminsController.php, app/Http/Controllers/SitesController.php, app/Console/Commands/ScanSiteCheck.php]
 ---
 
 Four scan types, one table. `site_security_scans` is polymorphic on `scan_type` ∈ `sitecheck | core_checksums | blacklist | companion_malware`. A coarse `status` (`clean | warning | issues_found | failed`) drives every dashboard regardless of which scan ran. In addition, fleet-wide WordPress administrator auditing is available at `/security/admins` — computed on page load from Companion snapshots, not by a scheduled scan.
@@ -34,7 +34,7 @@ Standalone / Renegade enrollment (`SitesController::store`) kicks a one-shot Sit
 - **`/bans/*`** — firewall protection suite: review queue (`/bans/queue`), active bans (`/bans/active`), and permanent audit history (`/bans/history`).
 - **`/sites/{id}/security`** — per-site security tab. Latest scan per type plus a **Recent scans** history table at the bottom. History rows are expandable — clicking the chevron shows the structured findings (malware: kind/path/evidence; checksums: Modified / Missing / Unexpected file lists).
 - **Issues page** — sites with `status=issues_found` surface here. The **Core file tampering** card links directly to `/sites/{id}/security#core-integrity` so clicking a site name lands exactly at the Core file integrity card. There is also a **Companion malware findings** section and a **Plugins closed on WordPress.org** section ensuring operators are alerted proactively on the dashboard whenever abandoned or vulnerable components are detected.
-- **Companion → Tools → Clockwork → Security** — what the client sees in their wp-admin. Same data, friendlier copy.
+- **Clockwork → Security** in the site's wp-admin (Companion's own top-level menu) — what the client sees. Same data, friendlier copy.
 
 ## WordPress.org Closed / Zombieware Plugin Detection
 
@@ -58,7 +58,7 @@ To prioritize urgent patching, Clockwork correlates CVEs detected in installed p
 
 Clockwork audits WordPress administrator accounts across the entire fleet to detect unexpected, orphaned, or rogue administrative users:
 - **Scan Mechanism**: Computed at query time — there is no artisan command and no scheduled job. `FleetAdminAuditor::inventory()` (`app/Services/Security/FleetAdminAuditor.php`) reads the admin list already present in each site's Companion snapshot (`companion_snapshot['admins']`) whenever `/security/admins` is loaded, so freshness tracks the regular Companion snapshot refresh.
-- **Approved Agency Allowlist**: Operators configure approved email addresses and domains (e.g. `@youragency.com`). Any administrator account with an email outside approved domains is flagged for operator review.
+- **Approved Agency Allowlist**: Operators configure approved email addresses and domains (e.g. `@example.com`). Any administrator account with an email outside approved domains is flagged for operator review.
 - **Ignore / Acknowledge List**: Legitimate client-side administrators (e.g. client project leads) can be acknowledged with an operator reason (`IgnoredWpAdmin`), preventing recurring false-alarm flags while maintaining an audit trail.
 
 ## `/security/scans` — fleet inventory (`SecurityScansController`)
@@ -167,7 +167,7 @@ A handful of things on the per-site pages are pure SSH/nginx-log artifacts with 
 
 ## Core-checksum allowlist (clearing benign findings)
 
-`wp core verify-checksums` flags every file that doesn't match the official WordPress core manifest. A lot of those flags are benign — security plugins drop hardening files into `wp-admin/`, hosts (CloudLinux/Imunify, SpinupWP) add their own `.htaccess` shims, etc. Without a way to clear these, the Issues page nags forever about files we've already eyeballed and approved.
+`wp core verify-checksums` flags every file that doesn't match the official WordPress core manifest. Control keeps **every** path wp-cli reports — it used to throw away anything containing `..`, so a file literally named `wp-includes/shell..php` vanished from the findings and the site was recorded clean. Path safety is now enforced where a path is *used* (the file viewer's containment check), not by hiding findings; only control characters are stripped. A lot of those flags are benign — security plugins drop hardening files into `wp-admin/`, hosts (CloudLinux/Imunify, SpinupWP) add their own `.htaccess` shims, etc. Without a way to clear these, the Issues page nags forever about files we've already eyeballed and approved.
 
 ### How it works
 
@@ -181,8 +181,8 @@ The same service powers both the per-site security tab AND the fleet `/issues` f
 
 On `/sites/{id}/security`, every flagged file row now has:
 
-- **View** — opens `/security/scans/{site}/file?path=...` which SSHs to the server, reads the file (capped at 64 KB), and shows you `ls -la`, mtime, size, and contents. Path is validated against the latest scan's bucket lists, so the viewer can't be coerced into reading `/etc/passwd`. Missing-bucket files don't get a View button (nothing to read).
-- **Allow** — adds `(site, path, bucket)` to the allowlist. The inline button has no reason field; use the View page to allowlist with a reason (highly recommended — future-you wants to know why).
+- **View** — opens `/security/scans/{site}/file?path=...` which SSHs to the server, reads the file (capped at 64 KB), and shows you `ls -la`, mtime, size, and contents. Path is validated against the latest scan's bucket lists (and must not contain a `..` segment), and the server checks that the resolved real path stays inside the docroot before reading — so the viewer can't be coerced into reading `/etc/passwd`. The read runs as the site user; site users with dots in their name (e.g. `jane.doe`) are accepted. Missing-bucket files don't get a View button (nothing to read).
+- **Allow** — adds `(site, path, bucket)` to the allowlist, **pinned to the file's current content**: the entry records the sha256 the latest scan read for that file. A `modified`/`unexpected` entry only covers the finding while the scan keeps seeing that same content — if a host patch you allowlisted later changes (say, a backdoor gets appended), it's flagged again, and so is a file the scan couldn't hash this time. Entries from before hashes existed cover the path until the next scan records a hash for them (trust on first use). Scans hash up to 200 reported files over SSH, 5 on Pressable. The inline button has no reason field; use the View page to allowlist with a reason (highly recommended — future-you wants to know why).
 
 Allowlisted findings move into a collapsed *Allowlisted findings* section on the security tab. The card's status pill flips to **Clean (allowlisted)** once every finding is suppressed, and the site disappears from `/issues`.
 
@@ -238,33 +238,27 @@ Before this change, the recorder saved the raw `issues_found` verdict and the Se
 
 If the **only** findings from `wp core verify-checksums` are those three files, the scan records `status=clean`. Any other finding (modified core file, unexpected PHP in `wp-admin/`) still triggers `issues_found` as normal.
 
-## WordPress version-aware "unexpected file" suppression
+## WordPress 7 "unexpected file" exemptions
 
-`WpCoreChecksumVerifier::KNOWN_SAFE_UNEXPECTED_PREFIXES` lists path prefixes for files that ship as part of WordPress core but that WP-CLI's checksum manifest hasn't been updated to include yet. Files matching any prefix are silently filtered from the `should_not_exist` bucket before the scan verdict is recorded — no per-site allowlist entry needed.
+WordPress 7.0+ ships files in `wp-includes/` that WP-CLI's checksum manifest (`api.wordpress.org/core/checksums/1.0/`) doesn't list, so every 7.x site would otherwise report them as "should not exist". `WpCoreChecksumVerifier` filters two shapes out of the `should_not_exist` bucket — no per-site allowlist entry needed:
 
-**Current entries:**
+| Pattern | Why |
+|---|---|
+| `wp-includes/php-ai-client/autoload.php`, and `.php` files under `php-ai-client/src/` or `php-ai-client/third-party/` | The PHP AI Client SDK bundled since WP 7.0 ([make.wordpress.org announcement](https://make.wordpress.org/core/2026/03/24/introducing-the-ai-client-in-wordpress-7-0/)). A stock tree has exactly those shapes and nothing else. |
+| `.htaccess` anywhere under `wp-includes/` | Deny-execution stubs found throughout `wp-includes/` on 7.x sites. |
 
-| Prefix | Added in | Why suppressed |
-|---|---|---|
-| `wp-includes/php-ai-client/` | WP 7.0 | PHP AI Client SDK bundled into core ([make.wordpress.org announcement](https://make.wordpress.org/core/2026/03/24/introducing-the-ai-client-in-wordpress-7-0/)). WP-CLI's `api.wordpress.org/core/checksums/1.0/` manifest doesn't yet include these files for the 7.0 release, causing false-positive "should not exist" warnings for every WP 7.0 site. |
+Both exemptions are **version-gated and shape-gated**:
 
-When WP-CLI ships an updated checksum manifest that covers the suppressed files, remove the corresponding entry from `KNOWN_SAFE_UNEXPECTED_PREFIXES` — the filter is meant to be temporary, not a permanent bypass.
+- They apply only when the site reports WordPress **7.0 or later** (the version comes from the same extra probe command that hashes the reported files). On 6.x neither exists in core, so a file at those paths is exactly where someone would hide a shell — it's reported. No version, no exemption.
+- Anything in `php-ai-client/` that isn't one of those shapes (a `.phtml`, a stray file at the top level, a non-PHP file under `src/`) is still a finding.
 
-**To add a new entry** (e.g., when WP 7.1 bundles something else that WP-CLI lags on):
-```php
-// WpCoreChecksumVerifier.php
-private const KNOWN_SAFE_UNEXPECTED_PREFIXES = [
-    'wp-includes/php-ai-client/',
-    'wp-includes/new-bundled-thing/', // WP 7.1 — remove when WP-CLI manifest catches up
-];
-```
-
-The suppressed count is still recorded in the scan's `details.ignored_unexpected` array and referenced in the scan summary ("known-safe additions: N wp-includes/php-ai-client file(s)"), so there's a full audit trail even though the verdict is `clean`.
+The suppressed paths are kept in the scan's `details.ignored_unexpected` and mentioned in the summary, so there's an audit trail even when the verdict is `clean`. When WP-CLI's manifest catches up, drop the pattern — it's meant to be temporary. (Open question: the `.htaccess` stubs may come from a hardening plugin rather than core on some sites; the exemption doesn't distinguish.)
 
 ## Gotchas
 
 - **The malware scanner must exclude itself.** The signature needles (`eval(base64_decode(`, `c99shell`, …) exist as literal strings inside Companion's own `MalwareScanner.php`, so both scan paths exclude the `clockwork-companion` directory — the Companion-side scanner natively, and the SSH-transport grep via `--exclude-dir=clockwork-companion` (plus `--exclude-dir=clockwork-renegade`, which ships the same scanner source). Without it every Companion-equipped docroot would self-flag findings. Because the Companion-side exclusion missed copies installed as a regular plugin, Control also drops any finding under `wp-content/(mu-)plugins/clockwork-{companion,renegade}/src/SecurityScans/` for both transports (`CompanionMalwareScanner::isOwnScannerSource()`). PHP-in-uploads (check 1) keeps no exclusion.
 - **`echo` not `printf %s`** when feeding sudo's stdin password during checksum runs. `printf %s` (no trailing newline) makes sudo wait on EOF and `wp` exits silently with empty output. The plugin detector accidentally hides this via a trailing `| grep ... || true`; the security verifier doesn't, so it must use `echo`.
+- **Disabling the Sucuri module stops SiteCheck.** `clockwork:scan-sitecheck` exits early with "The Sucuri module is disabled — nothing to scan." (It used to call the client directly and keep scanning.) Module state is re-read every 60 seconds, and toggling a module restarts queue workers.
 - **Sucuri rate-limited around 30 req/min.** The artisan loop sleeps 250 ms between sites. A 60-site care-plan run takes about half a minute on top of the per-site scan time.
 - **Care-plan toggle drives Sucuri + checksums automatically.** When Bill.com flips a site off care plan, those scans stop running for it on the next cycle. Blacklist keeps going (hosting tier).
 - **wp-cli phrasing changed.** Older wp-cli said `File is missing:`; newer says `File doesn't exist:`. The verifier matches both forms — don't be surprised if you see either in raw `wp core verify-checksums` output on the server.

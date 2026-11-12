@@ -1,25 +1,30 @@
 # Roadmap plans
 
-Researched implementation plans for Clockwork Control. Several of the 2026-09-05 batch
-have already shipped (installer, theme system, SemVer/release cadence, backup relay,
-domain expiration, SEO indexability). Treat each file's own status notes as authoritative;
-this index is a map, not a claim that everything below is still unbuilt.
-
-Recommended build order: **versioning** (mostly process, unblocks tagging real releases for the
-rest) → **theme-system** → **installer** → **backup-relay-generalization**.
+Researched implementation plans for Clockwork Control. **Most of what's indexed here has shipped**:
+the installer, the theme system, SemVer releases (tagged since v1.x; `v1.12.4` is the latest tag as of
+2026-11-12), backup relay generalization, domain expiration, SEO indexability, Client Reports templates
+and scheduling, Glacier restore + closed-plugin audit + CISA KEV, Clockwork Renegade, and AiRemedy (the
+LLM auto-heal idea, built on OpenRouter rather than a local model). Each entry below carries a status
+line; where a plan file's own notes disagree with the code, the code wins. This index is a map, not a
+backlog.
 
 - [`installer.md`](./installer.md) — a slick, guided web setup wizard (`/install`) covering the
   pre-auth gap (DB setup, `.env`/`APP_KEY`, migrations, first-admin-user) that today only exists as
   manual CLI steps. Deliberately NOT built as a `modules/` package — see the plan for why.
+  **Shipped** (`app/Installer/`, `InstallerController`, `routes/install.php`; see
+  `resources/docs/getting-started/installation.md`).
 - [`theme-system.md`](./theme-system.md) — dark/light + PHPStorm-style named color schemes for the
   admin backend, built on Tailwind v4's CSS-variable model (`[data-theme]` attribute + override
-  blocks), reusing an already-staged-but-unused `--color-surface-dark` token.
+  blocks), reusing an already-staged-but-unused `--color-surface-dark` token. **Shipped**
+  (`resources/docs/reference/theme-system.md`).
 - [`backup-relay-generalization.md`](./backup-relay-generalization.md) — generalizing "Backup relay
   (Pressable → S3 Glacier)" beyond one hosting provider and beyond the original agency's private
   external-droplet dependency, while keeping that droplet working unmodified through the migration.
+  **Shipped** (`modules/BackupRelay`).
 - [`versioning-release-cadence.md`](./versioning-release-cadence.md) — SemVer policy + a batched
   (not daily) release cadence, wiring up the self-update system (`/settings/updates`) that already
-  exists in this codebase but has never actually been exercised (zero git tags today).
+  exists in this codebase. **Shipped** — releases are tagged and published by
+  `.github/workflows/release.yml`; the procedure lives in `RELEASING.md`.
 
 ---
 
@@ -29,9 +34,9 @@ rest) → **theme-system** → **installer** → **backup-relay-generalization**
   candidate features, free public APIs, and ecosystem integrations across 5 research domains.
 - [`module-submission-workflow.md`](./module-submission-workflow.md) — Architecture and implementation plan
   for the community module submission flow, intake forms, automated feed validation, and in-app directory UX.
-- [`archive/rdap-domain-expiration.md`](./archive/rdap-domain-expiration.md) — Automated domain expiration & registrar tracking (superseded)
+- [`archive/rdap-domain-expiration.md`](./archive/rdap-domain-expiration.md) — (archived) Automated domain expiration & registrar tracking (superseded)
   via the free ICANN RDAP bootstrap API (`rdap.org`), with multi-tier warnings (30/14/7 days).
-- [`archive/accidental-noindex-watchdog.md`](./archive/accidental-noindex-watchdog.md) — Sentinel monitoring production sites for
+- [`archive/accidental-noindex-watchdog.md`](./archive/accidental-noindex-watchdog.md) — (archived) Sentinel monitoring production sites for
   accidental `noindex` meta tags, `X-Robots-Tag` headers, and `robots.txt` blockers after launch.
 
 ---
@@ -52,19 +57,18 @@ rest) → **theme-system** → **installer** → **backup-relay-generalization**
   is a good, lower-risk idea), model/quantization recommendations, a tiered-autonomy safety architecture
   (rule-based → LLM-assisted-with-human-approval → opt-in trusted auto-execute), six concrete playbook
   candidates ranked by safety, and an honest business-case assessment against the RMM/AI-SRE market.
-  **Paused at the user's request — research/architecture only, not being built next.**
+  **Superseded by what shipped:** the AiRemedy module (`modules/AiRemedy`) implements the tiered-autonomy
+  idea using OpenRouter, not a local LLM. No local-model (LM Studio) feature exists.
 
 ---
 
 ## Client Reports follow-up (2026-09-07, Claude)
 
-- [`client-reports-templates-scheduling.md`](./client-reports-templates-scheduling.md) — finishes
-  the Client Reports module's half-built, currently-inert scheduling feature (a `ClientReportSchedule`
-  model, table, and `clockwork:send-client-reports` command already exist, but the command ignores
-  due-dates and `delivery_mode`, and isn't registered on the scheduler at all — plus there's no UI to
-  create a schedule) and adds a genuinely new Templates feature (named, reusable subsets of report
-  sections), matching a ManageWP-style panel Aaron shared as reference. 4 phases: fix what's broken →
-  Templates → Scheduling UI → conditional-delivery stretch goal.
+- [`client-reports-templates-scheduling.md`](./client-reports-templates-scheduling.md) — finished
+  the Client Reports module's then-inert scheduling feature and added Templates (named, reusable
+  subsets of report sections). **Shipped**: schedules, templates and review are live
+  (`modules/ClientReports`), `clockwork:send-client-reports` is on the scheduler, and reports are
+  monthly-only as of 2026-11. See `resources/docs/features/client-reports.md`.
 
 ## Final, ready-to-build plans (2026-09-06, Claude)
 
@@ -73,12 +77,12 @@ match this codebase's existing SSL-cert-tracking conventions (confirmed file-by-
 shape, migration split, Blade section/table/recheck-button structure, `IssueCounter`/`IssuesController`
 sync contract) rather than the module structure Gemini's original drafts proposed.
 
-- [`domain-expiration-tracking.md`](./domain-expiration-tracking.md) — supersedes
+- [`domain-expiration-tracking.md`](./domain-expiration-tracking.md) — **Shipped.** Supersedes
   [`archive/rdap-domain-expiration.md`](./archive/rdap-domain-expiration.md). Corrections: `app/Services/Domains/` not `modules/DomainExpiration`;
   3-state (green/yellow/red) not 4; `jeremykendall/php-domain-parser` instead of hand-rolled root-domain
   regex; rdap.org's 10-req/10-sec rate limit called out explicitly; exact `IssueCounter`/Blade
   integration steps spelled out.
-- [`seo-indexability-watchdog.md`](./seo-indexability-watchdog.md) — supersedes
+- [`seo-indexability-watchdog.md`](./seo-indexability-watchdog.md) — **Shipped.** Supersedes
   [`archive/accidental-noindex-watchdog.md`](./archive/accidental-noindex-watchdog.md). Corrections: piggybacks on the existing 5-minute uptime probe instead
   of adding a redundant 6-hourly fetch; the WordPress-side `blog_public` signal is scoped as real,
   separate Companion-repo work rather than something already available; `bopoda/robots-txt-parser`
@@ -89,21 +93,24 @@ sync contract) rather than the module structure Gemini's original drafts propose
 
 ## Next cycle (2026-09-11)
 
-- [`next-cycle-restore-closed-plugins-eol.md`](./next-cycle-restore-closed-plugins-eol.md) — operator-confirm Glacier restore for custom sites (two-step stage/apply, fail-closed), then WP.org closed-plugin audit + CISA KEV badges, then PHP EOL on `/capacity`. Implementation brief for Claude. Board items like DNSBL, Green Web, Safe Updates, and new host modules are explicitly out of scope.
+- [`next-cycle-restore-closed-plugins-eol.md`](./next-cycle-restore-closed-plugins-eol.md) — operator-confirm Glacier restore for custom sites (two-step stage/apply, fail-closed), then WP.org closed-plugin audit + CISA KEV badges, then PHP EOL on `/capacity`. **Shipped** (restore flow, `clockwork:refresh-closed-plugins`,
+  `clockwork:refresh-cisa-kev`). Implementation brief for Claude. Board items like DNSBL, Green Web, Safe Updates, and new host modules are explicitly out of scope.
 - [`gemini-implementation-restore-closed-plugins-eol.md`](./gemini-implementation-restore-closed-plugins-eol.md) — the Gemini-ready build plan for the file above, written after verifying both repos' actual state (2026-09-11): most of Workstream 1A is already committed; locks the open design decisions (per-archive sha256 sidecars, ignore-user-abort + polled status instead of WP-cron, current-prefix-only SQL import, copy-over file apply, `BackgroundArtisan`-driven Control flow) and maps every step to real files, conventions, schedule slots, and tests.
 
 ## Clockwork Renegade (2026-09-12)
 
-- [`clockwork-renegade.md`](./clockwork-renegade.md) — supersedes
+- [`clockwork-renegade.md`](./clockwork-renegade.md) — **Built** (separate `clockwork-renegade` repo).
+  One deviation from the plan: Renegade updates itself from **GitHub Releases** (an `Update URI` header
+  and a self-updater that verifies the release sha256), not wordpress.org's updater. Supersedes
   [`archive/companion-self-update.md`](./archive/companion-self-update.md) (see that file's header for
   why). A genuinely new, GPL-2.0-or-later plugin — **Clockwork Renegade** — built for actual submission
   to the wordpress.org plugin directory, targeting standalone/unmanaged sites (custom hosting, WP
   Engine, Kinsta). Scoped to what a ManageWP-Worker-style "connects to a central dashboard" plugin can
   contain under wordpress.org's guidelines: a full route-by-route keep/cut table against Companion's
   current REST surface, with exactly one hard cut (`CodeSnippetRoute` — confirmed unrestricted remote
-  `eval()`, not carried over at all). No self-hosted update mechanism — wordpress.org's own updater is
-  the whole story once listed. Covers the clean (non-fork-looking) repo setup, the activation/uninstall/
+  `eval()`, not carried over at all). (The plan said wordpress.org's own updater would be the whole story;
+  see the status note above.) Covers the clean (non-fork-looking) repo setup, the activation/uninstall/
   i18n/nonce/escaping work Companion never needed as a private mu-plugin, `readme.txt` + disclosure
   requirements, the SVN release pipeline, and the much smaller Control-side change (pairing/variant
-  detection only). The private, MIT, SSH-managed-fleet Clockwork Companion is untouched.
+  detection only). Clockwork Companion itself is now a regular plugin too (no longer an mu-plugin).
 

@@ -2,10 +2,10 @@
 title: GTmetrix
 section: Integrations
 order: 79
-updated: 2026-11-03
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [integrations, performance, lighthouse, gtmetrix, care-plan, pressable]
-tracks: [modules/GTmetrix/src/GtmetrixClient.php, modules/GTmetrix/src/GTmetrixServiceProvider.php, app/Console/Commands/RunPerformanceScans.php]
+tracks: [modules/GTmetrix/src/**, modules/Core/src/ModuleStateResolver.php, app/Console/Commands/RunPerformanceScans.php]
 ---
 
 GTmetrix REST API v2 is the **primary** performance-scanning engine for every site not hosted on Pressable. It runs a nightly Lighthouse scan against 1/7th of the care-plan fleet (each site weekly — see the credit budget below) from a pinned datacenter, pinned browser version, and pinned connection profile. [Google PageSpeed Insights](/docs/integrations/pagespeed-insights) serves as the fallback engine.
@@ -32,6 +32,8 @@ PSI's scores swung ±10-15 points day-over-day on unchanged pages (simulated-thr
 php artisan clockwork:run-performance-scans --site=42 --engine=gtmetrix
 ```
 
+If you disable the GTmetrix module in the Module Directory, it's treated exactly like an empty key — no submissions, no credits spent — even if `CLOCKWORK_GTMETRIX_API_KEY` is still set, and a forced `--engine=gtmetrix` fails with "The gtmetrix module is disabled." Module state is re-read every 60 seconds and toggling a module restarts the queue workers, so the change sticks without a deploy. (Older builds called the client directly and kept burning credits after the module was switched off.)
+
 If the key is empty, the default run falls through to PSI (a forced `--engine=` doesn't fall back). If PSI's key is unset too, GTmetrix/PSI runs print an error and exit without scanning; `--host-reports` runs need neither key.
 
 ## Auth
@@ -45,7 +47,7 @@ Base URL `https://gtmetrix.com/api/2.0` (`CLOCKWORK_GTMETRIX_BASE_URL`).
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/tests` | Submit a test (`url`, integer `location` ID, `report: lighthouse`). Returns 202 + a test resource ID. |
-| GET | `/tests/{id}` | Poll until complete. 5s interval × 36 attempts = 180s ceiling. |
+| GET | `/tests/{id}` | Poll until complete. 5s interval × 36 attempts = 180s ceiling (`CLOCKWORK_GTMETRIX_POLL_INTERVAL` / `CLOCKWORK_GTMETRIX_POLL_MAX_ATTEMPTS`). A permanent HTTP error (any 4xx except 429 — bad key, unknown test id) ends the poll at once with `GTmetrix poll failed: HTTP {status}` as the scan error; 429, 5xx and dropped connections are waited out. |
 | GET | `/locations` | Manual only — list valid location IDs: `curl -u <key>: .../locations \| jq`. |
 
 We request the Lighthouse report only. The completed payload carries `performance_score`, Core Web Vitals (LCP, FCP, TBT, SI, CLS), `page_bytes`, and `page_requests` — mapped onto the same `site_performance_scans` columns PSI used.
@@ -77,9 +79,9 @@ Display-only on this tier. `/devices` and `/connections` return empty arrays for
 
 | Cadence | Command | Notes |
 |---|---|---|
-| daily 04:45 | `clockwork:run-performance-scans --strategy=mobile --weekly-rotation` | Tonight's 1/7th fleet slice (Pressable sites excluded; they're read from Pressable's own report nightly); each site scanned weekly. 04:45 lands just after the ~04:27 UTC credit refill. `--strategy=mobile` kept for historical row continuity. |
+| daily 04:45 UTC | `clockwork:run-performance-scans --strategy=mobile --weekly-rotation` | Tonight's 1/7th fleet slice (Pressable sites excluded; they're read from Pressable's own report nightly); each site scanned weekly. 04:45 lands just after the ~04:27 UTC credit refill. `--strategy=mobile` kept for historical row continuity. |
 
-Gated on `Settings('performance_scans.enabled')`.
+Gated on `Settings('performance_scans.enabled')`, and on the GTmetrix module being enabled (see Setup).
 
 ## Credit budget (why the weekly rotation exists)
 

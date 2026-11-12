@@ -3,7 +3,7 @@ title: Inactive sites
 section: Features
 order: 32
 author: Aaron Reimann
-updated: 2026-10-04
+updated: 2026-11-12
 tags: [sites, issues, alerting, care-plan]
 tracks: [app/Models/Site.php, app/Models/SiteIngestExclusion.php, app/Support/IssueCounter.php, app/Http/Controllers/IssuesController.php, app/Http/Controllers/SitesController.php, app/Services/Chat/ChatNotifierDispatcher.php, database/migrations/*add_is_inactive_to_sites*, database/migrations/*site_ingest_exclusions*]
 ---
@@ -28,11 +28,11 @@ Use Archive when a site should leave Clockwork — decommissioned, DNS pointed e
 
 ## Dropping a SpinupWP or Pressable site
 
-Site → Settings tab → "Remove from monitoring". Confirm by typing the domain.
+Site → Settings tab → "Remove from monitoring" (admins only). Confirm by typing the domain.
 
 That path archives the row **and** records a `site_ingest_exclusions` entry for the host provider + domain + host site id. `clockwork:import-spinupwp` / `clockwork:import-pressable` then skip the listing (`skipped_excluded`) instead of updating the archived row in place (which used to refill `spinupwp_id` / `pressable_site_id`). It does **not** delete WordPress on the host and it does **not** uninstall Companion.
 
-Unarchive (today: the orphan-review restore path) clears `archived_at` and deletes the matching exclusion, so the next import can re-attach the site.
+Unarchive (today: the orphan-review restore path, `POST /sites/{siteId}/unarchive`, admin-only) clears `archived_at` and deletes the matching exclusion, so the next import can re-attach the site.
 
 ## What's suppressed vs. what still fires
 
@@ -50,10 +50,11 @@ Unarchive (today: the orphan-review restore path) clears `archived_at` and delet
 - Malware findings (Sucuri SiteCheck, Companion in-WP probe, core-checksum tampering)
 - Uptime down/up (use the separate `uptime_ignored_at` toggle — see [Features → Uptime monitoring](/docs/features/uptime-monitoring) — if you also want quiet on a known-down inactive site)
 - Blocked IPs (`ipBlocked`)
+- **Login Protection Lost** — a site meant to run Gatekeeper with no login limiter at all is a security gap, not upkeep, so both the Issues row and the `login_protection_lost` chat event fire for inactive sites too (`Site::withLostLoginProtection()` doesn't look at `is_inactive`, and the chat event goes through `dispatch()`). See [Features → Gatekeeper](/docs/features/gatekeeper).
 - Orphaned-site detection
 
 The gate for the Mattermost/Slack half lives in `ChatNotifierDispatcher::dispatchForSite()` — a single choke point, so any *future* routine-maintenance event type just needs to route through it to inherit this behavior for free. Active-incident methods call `dispatch()` directly instead, bypassing the check on purpose.
 
 ## Toggling it
 
-Site → Settings tab → "Site status" card. Optional free-text reason, shown as a tooltip everywhere the Inactive badge appears (site header, Sites list row). `ActionLog::TYPE_SITE_DEACTIVATED` / `TYPE_SITE_REACTIVATED` record the transition, same as every other settings toggle in this app.
+Site → Settings tab → "Site status" card (`POST /sites/{site}/inactive`, admin-only — operators see the state but not the toggle). Optional free-text reason, shown as a tooltip everywhere the Inactive badge appears (site header, Sites list row). `ActionLog::TYPE_SITE_DEACTIVATED` / `TYPE_SITE_REACTIVATED` record the transition, same as every other settings toggle in this app.

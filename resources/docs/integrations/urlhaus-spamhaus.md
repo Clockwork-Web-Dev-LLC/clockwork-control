@@ -2,7 +2,7 @@
 title: URLhaus + Spamhaus DBL
 section: Integrations
 order: 90
-updated: 2026-09-10
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [integrations, security, blacklist, urlhaus, spamhaus]
 tracks: [app/Services/Security/BlacklistChecker.php]

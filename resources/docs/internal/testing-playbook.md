@@ -2,7 +2,7 @@
 title: Testing & Quality Standards Playbook
 section: Internal
 order: 20
-updated: 2026-09-27
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [developer, testing, pest, quality, phpunit, architecture]
 ---
@@ -31,7 +31,7 @@ vendor/bin/pest --filter="gatekeeper"
 vendor/bin/pest tests/Feature/ArchitectureTest.php
 ```
 
-All 2,300+ tests complete in under 2 minutes locally and run in parallel in CI.
+The suite has 3,500+ tests. Run it in parallel locally (`vendor/bin/pest --parallel --processes=3`); CI runs it on every push.
 
 ---
 
@@ -41,8 +41,21 @@ We enforce structural code quality with `tests/Feature/ArchitectureTest.php`. Th
 
 1. **No Debug Statements**: Catches forgotten `dd()`, `dump()`, `var_dump()`, `ray()`, or `print_r()` before code can be merged.
 2. **Configuration Hygiene**: Guarantees `env()` is only called inside `config/*.php` files. Application code must always use `config('...')`.
-3. **Module Contracts**: Ensures all 31 provider modules and feature modules (like `Gatekeeper` and `BackupRelay`) properly extend `Modules\Core\ModuleServiceProvider`.
+3. **Module Contracts**: Ensures all 36 modules (providers, sign-in, notification and feature modules (like `Gatekeeper` and `BackupRelay`) properly extend `Modules\Core\ModuleServiceProvider`.
 4. **Command & Job Contracts**: Verifies all console commands extend Laravel's `Command` and queued jobs implement `ShouldQueue`.
+
+### Security boundary tests
+
+`tests/Feature/Security/` holds the tests that keep the security model honest. The two you'll trip over when adding routes:
+
+- `RouteRoleBoundaryTest` — every state-changing route must be behind `admin` or named on the test's operator allow-list. Adding a route means deciding which.
+- `ModuleSecurityMiddlewareTest` — every module route must carry the `web` group.
+
+`SecurityHeadersTest` pins the baseline headers, and `OperatorViewControlsTest` checks operators don't see admin-only controls.
+
+### Test isolation
+
+`tests/TestCase.php` restores the process environment (`putenv`, `$_ENV`, `$_SERVER`) after every test, so a test that writes `.env`-style values (credential saves, the installer) can't leak into the next one — order-dependent failures from that are gone. DNS lookups in `SsrfGuard` are faked by default, so tests never need real network access.
 
 ---
 

@@ -2,19 +2,19 @@
 title: Sites (fleet view)
 section: Features
 order: 15
-updated: 2026-10-04
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [sites, fleet, pressable, spinupwp, hosting, standalone, companion]
-tracks: [app/Http/Controllers/SitesController.php, resources/views/dashboard/site/tab-settings.blade.php, resources/js/components/site-settings-reorder.ts, resources/views/sites/create.blade.php, resources/views/dashboard/sites.blade.php, app/Services/HostingProvider/HostingProviderRegistry.php]
+tracks: [app/Http/Controllers/SitesController.php, resources/views/dashboard/site/tab-settings.blade.php, resources/js/components/site-settings-reorder.ts, resources/views/sites/create.blade.php, resources/views/dashboard/sites.blade.php, app/Services/HostingProvider/HostingProviderRegistry.php, app/Http/Controllers/SiteScreenshotController.php, app/Services/Screenshots/SiteScreenshotService.php, app/Console/Commands/MigrateSiteScreenshots.php, modules/CodeSnippets/src/Http/Controllers/CodeSnippetsController.php, modules/CommentModeration/src/Http/Controllers/SiteCommentsController.php, modules/SiteMaintenance/src/Http/Controllers/SiteMaintenanceController.php]
 ---
 
 `/sites` is the fleet-wide site list that works across every hosting provider you have enabled. It exists because [the main dashboard](/docs/features/dashboard) is server-first — every card is a server — and Pressable or standalone custom sites have no server to hang a card off of.
 
 ## Adding Standalone Sites (+ Add Site)
 
-A **+ Add Site** button in the header toolbar opens the onboarding modal:
+A **+ Add Site** button in the header toolbar opens the onboarding modal (admins only — `GET /sites/create` and `POST /sites` are admin routes, so operators don't see the button):
 - Supports standalone WordPress sites on WP Engine, Kinsta, or any unmanaged host where you do not have server/API access.
-- Operators download the companion plugin (`/companion/download`) or install Clockwork Renegade from WordPress.org, activate it in WordPress, and copy the base64 **256-bit Connection Key** (from **Clockwork → Connection** for Renegade or **Tools → Clockwork Control** for Companion).
+- You download the Companion plugin (`/companion/download`) or install Clockwork Renegade, activate it in WordPress, and copy the base64 **256-bit Connection Key** from the plugin's top-level **Clockwork** menu in wp-admin (Companion is a regular plugin, not an mu-plugin, and reveals the key on demand to agency users only).
 - Pasting the key into the modal verifies the HMAC handshake and enrolls the site under the `custom` provider. A failed handshake never writes the secret or Connection Key back into session old-input or the Alpine form — only the domain (via `@js()`) is safe to echo.
 
 ## What you see
@@ -46,11 +46,13 @@ Both views share the same instant-filter search and the same server-side paginat
 
 ### Screenshots
 
-Grid-view thumbnails come from `Site::screenshotUrl()`: if a locally cached screenshot exists (`screenshot_path` on the `public` disk) it's served directly, otherwise the view falls back live to Automattic's free mShots renderer (`https://s0.wp.com/mshots/v1/...`) so a card never shows blank while waiting on a first capture. A broken image (`onerror`) swaps in a placeholder globe icon with the domain underneath.
+Grid-view thumbnails come from `Site::screenshotUrl()`: if a locally cached screenshot exists it's served through the authenticated route `GET /sites/{site}/screenshot` (`SiteScreenshotController`, signed-in users only, `Cache-Control: private`), otherwise the view falls back live to Automattic's free mShots renderer (`https://s0.wp.com/mshots/v1/...`) so a card never shows blank while waiting on a first capture. A broken image (`onerror`) swaps in a placeholder globe icon with the domain underneath.
 
 Caching is populated two ways:
 - **On site creation** — `Site::booted()` dispatches `CaptureSiteScreenshotJob` automatically for every new site (skipped under tests).
-- **On a schedule** — `clockwork:capture-site-screenshots` runs daily at 04:45, queued and backgrounded (`Schedule::command(...)->dailyAt('04:45')->withoutOverlapping(30)->onOneServer()->runInBackground()`), picking up to `--limit=50` sites at a time, prioritizing sites with no screenshot or one older than 7 days. `--site=<domain-or-id>` targets one site, `--force` re-captures regardless of age, `--sync` runs inline instead of queueing (useful for manual backfills). `SiteScreenshotService::capture()` fetches from mShots, rejects mShots' known "still generating" placeholder image (by a hardcoded MD5) and any response under 100 bytes, and only then writes `screenshots/{id}.jpg` to the `public` disk and stamps `screenshot_captured_at`.
+- **On a schedule** — `clockwork:capture-site-screenshots` runs daily at 04:45, queued and backgrounded (`Schedule::command(...)->dailyAt('04:45')->withoutOverlapping(30)->onOneServer()->runInBackground()`), picking up to `--limit=50` sites at a time, prioritizing sites with no screenshot or one older than 7 days. `--site=<domain-or-id>` targets one site, `--force` re-captures regardless of age, `--sync` runs inline instead of queueing (useful for manual backfills). `SiteScreenshotService::capture()` fetches from mShots, rejects mShots' known "still generating" placeholder image (by a hardcoded MD5) and any response under 100 bytes, and only then writes `screenshots/{id}.jpg` to the **private** `local` disk (deleting any old public copy) and stamps `screenshot_captured_at`.
+
+**Screenshots are private since 2026-11.** They used to live on the `public` disk, which meant anyone could walk `/storage/screenshots/{id}.jpg` and enumerate the agency's client list without logging in. Now they sit on the private disk and only the authenticated route above serves them. Existing installs still have old copies on the public disk: a screenshot is moved the first time it's requested, and the one-off `php artisan clockwork:migrate-site-screenshots` lists the leftovers (dry run) — add `--apply` to move them all to the private disk and delete the public copies. Run it once after upgrading.
 
 ## Why a separate page instead of extending the dashboard
 
@@ -58,7 +60,7 @@ The dashboard's whole layout is "one card per server, health-sorted." Pressable 
 
 ## Install Companion, provider-aware
 
-The per-site Settings tab's "Install Companion" button routes through `SitesController::installCompanion()`, which dispatches via `$site->host()->companionInstaller()` — the `HostingProvider` contract, not a direct `Site::isPressable()` branch — so it works the same way regardless of which of the 6 hosting-provider modules (SpinupWP, Pressable, Cloudways, Kinsta, WP Engine, GridPane) the site is on. All installers converge on the same result shape (`companion_installed`, `companion_version`, error detail on failure).
+The per-site Settings tab's "Install Companion" button (admin-only, like every action that changes a site's configuration) routes through `SitesController::installCompanion()`, which dispatches via `$site->host()->companionInstaller()` — the `HostingProvider` contract, not a direct `Site::isPressable()` branch — so it works the same way regardless of which of the 6 hosting-provider modules (SpinupWP, Pressable, Cloudways, Kinsta, WP Engine, GridPane) the site is on. All installers converge on the same result shape (`companion_installed`, `companion_version`, error detail on failure).
 
 `companionInstaller()` is nullable by contract: a provider client in **View-Only mode** (GridPane/Cloudways/Kinsta/WP Engine default to this until an operator confirms live write access under `/settings/integrations`; SpinupWP/Pressable default to write-enabled) returns no installer at all, since installing Companion is a write operation. The button itself checks `supports(HostingProvider::CAP_COMPANION)` and doesn't render for a View-Only site — it shows an explanatory "Install unavailable (View-Only)" note instead. The controller also guards the null case directly (422, not a crash) as a backstop for any other caller that skips the capability check.
 
@@ -73,6 +75,18 @@ The per-site Settings tab (`/sites/{site}?tab=settings`) lays out up to 10 cards
 - `Site::resolvedSettingsLayout()` drops unknown keys from a saved layout and appends any card added since it was saved, so a new card never disappears from a site with a custom order. Add new cards to `DEFAULT_SETTINGS_LAYOUT` or the endpoint will reject their key.
 
 The order is saved per **site**, not per user — everyone sees the same layout for a given site.
+
+## Admins vs operators on site pages
+
+Site pages follow the admin/operator boundary (see [Architecture → Security model](/docs/architecture/security-model)): anything that changes a site's configuration, credentials or recipients, archives it, toggles its care plan, installs Companion, or flips Companion TLS verification (`PATCH /sites/{site}/companion/tls-verify`) is an admin-only route, and operators simply don't see those controls. Read-only views, snapshot refreshes, plugin updates and the settings-card order stay open to everyone.
+
+## Per-site tools from modules
+
+Three small modules hang extra tools off a site. Each needs Companion with the matching capability, and each writes an action-log entry:
+
+- **Code Snippets** (`/snippets`) — a workbench for running a PHP snippet on up to 15 Companion sites at once (`code-snippets` capability, 1–120s timeout). Everyone can see the page; saving, editing, deleting and executing snippets are admin-only. Only a SHA-256 of the executed code is logged (`code_sha256`) — never the code itself, because snippets often carry a password or API key and the action log is readable by every signed-in user. Snippet runs are also kept out of the Companion activity-log mirror, so nothing about them lands on the client's own WordPress. (Older installs logged a 200-character `code_preview`; a migration strips it from existing rows, but copies already mirrored to client sites can't be reached from Control.)
+- **Comment moderation** (`/sites/{site}/comments`) — lists a site's comments via Companion. Approve / hold / spam / trash are open to everyone; permanently **deleting** a comment and the **cleanup** action (purge spam and trash older than N days, default 30) are admin-only.
+- **Maintenance mode** (`/sites/{site}/maintenance-mode`) — shows Companion's maintenance state; turning it on or off (with optional title, message and bypass key) is admin-only. Visitors get a 503 maintenance screen while it's on.
 
 ## Site-detail pages are null-server-safe
 

@@ -2,9 +2,10 @@
 title: Companion secret rotation
 section: Runbooks
 order: 60
-updated: 2026-08-29
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [runbook, companion, secrets, security, pressable]
+tracks: [app/Console/Commands/RotateCompanionSecret.php, app/Services/Companion/ClockworkCompanionClient.php, app/Services/Companion/CompanionInstaller.php]
 ---
 
 Companion uses a per-site HMAC-SHA256 secret for every signed REST call. Rotating it is a one-command operation per site (or `--all`). When and why to rotate, and how to recover when something goes sideways.
@@ -16,7 +17,7 @@ The rotation flow itself (`POST /secret/rotate` over HTTPS) is host-agnostic —
 - **Quarterly cadence.** Hygiene. Set a calendar reminder.
 - **Laptop loss / theft.** The local copy of the encrypted DB went with it. Rotate everything.
 - **Contractor offboarding** if the contractor had access to the laptop.
-- **Suspicious HMAC failures** in the audit log (Companion's Tools → Clockwork → Security → Authentication audit). 30+ failures from one IP in a short window means someone's probing.
+- **Suspicious HMAC failures** in the site's audit log (wp-admin → **Clockwork** menu → Security / Activity). 30+ failures from one IP in a short window means someone's probing.
 - **Untrusted plugin added to a site.** WordPress plugins run in the same process as Companion; a malicious plugin could read `wp_options` and exfiltrate the secret. Rotate to invalidate any exfiltrated copy.
 
 ## How
@@ -30,13 +31,21 @@ php artisan clockwork:rotate-companion-secret --site=example.com
 
 # Whole fleet:
 php artisan clockwork:rotate-companion-secret --all
+
+# Preview:
+php artisan clockwork:rotate-companion-secret --all --dry-run
 ```
 
 The flow:
 
-1. Clockwork signs `POST /secret/rotate` to the site **with the OLD secret**.
-2. Companion verifies, generates a NEW 256-bit secret, stores it in `wp_options`, returns it in the response.
-3. Clockwork persists the new secret into `sites.companion_secret` (encrypted at rest) inside the same DB transaction that records the rotation in `action_logs` (`TYPE_COMPANION_SECRET_ROTATED`).
+1. Clockwork signs `POST /secret/rotate` to the site **with the OLD secret**. It's sent once — never retried after a timeout, never re-sent through the `?rest_route=` fallback — because a retry with the old secret would throw the new one away.
+2. Companion generates a NEW 256-bit secret and returns it. **Current Companion/Renegade releases rotate in two phases:** the new secret is stored as *pending* while the old one stays valid, and the plugin returns it only once it's stored (`500 rotate_failed` otherwise).
+3. Clockwork checks the format — it must be exactly **64 lowercase hex characters**, or it's refused and not stored — then persists it into `sites.companion_secret` (encrypted at rest) in the same DB transaction that records the rotation in `action_logs` (`companion_secret_rotated`).
+4. Clockwork makes one signed call with the NEW secret. That promotes it on the site and retires the old one.
+
+**The site page's "rotate secret" button** (`POST /sites/{site}/contact-form/rotate-secret`, admin-only) is a different path: it *reinstalls* Companion with a freshly generated secret. It goes through the same guard as an install — the `companion.excluded_domain_suffixes` policy and the site's own provider installer, so a View-Only provider is refused and a Pressable site isn't sent an SSH attempt — and every attempt, success or not, is logged as `companion_secret_rotated`.
+
+**TLS:** rotation over HTTP is **refused** while a site's "Verify TLS certificate" switch is off (`tls_verification_disabled`) — the new secret would otherwise travel over a connection anyone in the middle could read. Fix the certificate, or re-enable verification, first. See [Security model](/docs/architecture/security-model).
 
 ## What can go wrong
 
@@ -48,7 +57,9 @@ This is by design — operators who pinned the secret to a constant did so to ke
 
 ### Mid-flight failure
 
-Race risk: Clockwork loses the response **after** Companion has already rotated. Now Companion has the new secret; Clockwork has the old one. Every subsequent call 401s with `invalid_signature`.
+With a two-phase plugin, losing the response is harmless: the site still accepts the old secret, which Control still holds, and the pending one is simply replaced by the next rotation. If the confirming call (step 4) fails, the new secret is already stored in Control and the site promotes it on its next successful signed call.
+
+With an **older** plugin that switched immediately, Clockwork losing the response after Companion rotated leaves them disagreeing: every subsequent call 401s with `invalid_signature`.
 
 Recovery:
 
@@ -61,7 +72,7 @@ The installer regenerates a fresh secret end-to-end — pushes to Companion, mir
 
 ### Brief overlap window
 
-`installOrUpdate($site, rotateSecret: true)` overwrites the secret in place. The old secret is dead the moment `wp option update` (or the underlying SQL upsert) succeeds. **Any in-flight Clockwork call signed with the old secret will 401.** Acceptable because rotations are user-initiated — pause your console session, run the rotation, retry.
+The installer path (`installOrUpdate($site, rotateSecret: true)`) overwrites the secret in place over SSH (the secret travels on stdin, and any pending secret is cleared). The old secret is dead the moment the upsert succeeds, so **any in-flight call signed with the old secret will 401.** Acceptable because it's user-initiated — run it, then retry. The HTTP rotation above has no such window on two-phase plugins.
 
 ### Clock drift > 5 minutes
 
@@ -80,7 +91,7 @@ Should return `200 OK` with a JSON health payload. If it 401s, the rotation didn
 
 ## Bulk rotation
 
-`--all` iterates every site with `companion_installed=true`. Constant-mode sites are skipped (409, with a message in the output). Failures don't abort the loop — each site is independent.
+`--all` iterates every site with `companion_installed=true`. Constant-mode sites count as **skipped** (409); everything else that didn't rotate — an older Companion without the route (404), TLS verification off, a malformed secret, a 5xx, a transport error — counts as **failed**, and the command exits non-zero if anything failed. Failures don't abort the loop — each site is independent.
 
 The audit log (`/maintenance-history` filtered by `companion_secret_rotated`) shows the full result set.
 

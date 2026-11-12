@@ -2,10 +2,10 @@
 title: GridPane
 section: Integrations
 order: 25
-updated: 2026-09-14
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [integrations, gridpane, hosting, control-panel, wordpress]
-tracks: [modules/GridPane/**, app/Console/Commands/ImportGridPane.php, app/Console/Commands/GridPaneTest.php]
+tracks: [modules/GridPane/**, modules/Core/src/Support/IdempotentRetry.php, app/Models/Server.php, app/Console/Commands/ImportGridPane.php, app/Console/Commands/GridPaneTest.php]
 ---
 
 GridPane is a dedicated WordPress server management panel and fleet source for Clockwork Control. Architecturally, GridPane mirrors SpinupWP and Cloudways: it provisions and manages **real Linux servers** running Nginx/OpenLiteSpeed, Percona MySQL, and Redis, with each server hosting multiple isolated WordPress installations (`Server` hasMany `Site`).
@@ -30,7 +30,8 @@ Add your API token (generated from your GridPane Account Settings → API Keys):
 
 ```env
 GRIDPANE_API_KEY=your_api_token_here
-# Optional (defaults to https://my.gridpane.com/oauth/api/v1):
+# Optional (defaults to https://my.gridpane.com/oauth/api/v1). Must be https:// and
+# resolve to a public address, or every request is refused (see below):
 GRIDPANE_BASE_URL=https://my.gridpane.com/oauth/api/v1
 # Safe-by-default: Set to true to prohibit any remote mutations (WP-CLI, SSH writes, Companion installs):
 GRIDPANE_VIEW_ONLY=true
@@ -38,7 +39,11 @@ GRIDPANE_VIEW_ONLY=true
 
 ### 2. Database Integration Credentials
 
-In Clockwork Control's web interface, navigate to **Settings → Integrations** and locate the **GridPane** integration card under *Server Management Panels*. Enter your API Token, toggle View-Only Mode if desired, and click **Save Changes**.
+In Clockwork Control's web interface, navigate to **Settings → Integrations** and locate the **GridPane** integration card under *Server Management Panels*. Enter your API Token, toggle View-Only Mode if desired, and click **Save Changes**. (Saving integration credentials is admin-only.)
+
+### Base URL guard
+
+The base URL is an editable credential and every request carries your API key, so `GridPaneClient` refuses to send anything unless the base URL starts with `https://` and passes the SSRF guard (no loopback, private or link-local addresses). A typo like `http://…` or an internal hostname fails loudly with a `RuntimeException` instead of leaking the key in clear text or pointing it at Control's own network.
 
 ---
 
@@ -48,7 +53,7 @@ When using an API key provided by a third-party partner, client, or agency where
 
 - **Default Setting**: `GRIDPANE_VIEW_ONLY=true` (safe-by-default).
 - **Zero API Mutations**: Any call to `POST`, `PUT`, `DELETE`, or remote WP-CLI invocation (`/site/run-wp-cli`) is immediately intercepted and throws a `GridPaneReadOnlyException` before touching the network.
-- **Zero Remote File Writes**: Direct SSH command execution (`commandRunner()`) and Clockwork Companion mu-plugin installation (`companionInstaller()`) return `null`, preventing any remote modifications or file deployments.
+- **Zero Remote File Writes**: Direct SSH command execution (`commandRunner()`) and Clockwork Companion plugin installation (`companionInstaller()`) return `null`, preventing any remote modifications or file deployments.
 - **Capabilities Automatically Gated**: `CAP_SSH` and `CAP_COMPANION` report `false` to the application, while read-only inventory syncing (`CAP_SERVER_LINKAGE`), certificate tracking (`CAP_CERT_SYNC`), and orphan detection (`CAP_ORPHAN_DETECTION`) continue operating normally.
 - **Visual Feedback**: The diagnostic runner at `/settings/diagnostics` and CLI commands explicitly report `Mode: View Only`.
 
@@ -83,16 +88,28 @@ php artisan clockwork:import-gridpane
 php artisan clockwork:import-gridpane --dry-run
 ```
 
+It also runs on its own every day at **03:40 UTC** (app timezone; `withoutOverlapping`, `onOneServer`) while the GridPane module is enabled.
+
 ### How the Import Works:
-1. **Server Discovery**: Fetches all active servers from `GET /server`. For each server, an entry is created or updated in the `servers` table with `provider = 'gridpane'`, `provider_id = {gridpane_server_id}`, SSH user (`root`), and port (`22`).
-2. **Site Discovery**: Fetches all WordPress applications from `GET /site`. Each site is mapped to its parent `server_id`, setting `hosting_provider = 'gridpane'`, `gridpane_site_id = {site_id}`, `wp_path = '/var/www/{domain}/htdocs'`, and the assigned system user.
-3. **Idempotency**: Existing servers and sites are matched by provider IDs and primary domain, updating attributes without creating duplicate records.
+1. **Server Discovery**: Fetches all servers from `GET /server`. GridPane's server id lives in its own column, `servers.gridpane_server_id` — not in `provider_id`, which stays free for the real cloud instance id that `clockwork:reconcile-provider` fills in. (Older rows that stored the GridPane id in `provider_id` were migrated over and their `provider_id` cleared, so they are no longer polled as if they were cloud instances.)
+   - A row already linked by `gridpane_server_id` gets its name and IP refreshed.
+   - Otherwise, an existing server with the same IP (added by hand, or imported from another panel or cloud) is **adopted by linking only the GridPane id** — its SSH user, port and cloud provider link are left exactly as they were.
+   - Otherwise a new server is created with `provider = 'gridpane'`, SSH user `root` and port `22`.
+   - A GridPane server with no valid IP yet (still provisioning, malformed row) is **skipped** until a later run — the import no longer invents a `127.0.0.1` placeholder that would point SSH at the Control host.
+2. **Site Discovery**: Fetches all WordPress applications from `GET /site` and system users from `GET /system-user`, and maps each site to its parent server with `hosting_provider = 'gridpane'`, `gridpane_site_id` and the system user.
+   - Sites already tracked by **another host** (a SpinupWP, Pressable or custom site with the same domain) are skipped, not re-homed.
+   - Sites you have **ingest-excluded** are skipped and stay gone.
+   - `wp_path` (`/var/www/{domain}/htdocs`), certificate source and the "is WordPress" flag are only set when a site is created or adopted — later runs don't overwrite your edits.
+3. **GridPane detection**: `Server::isGridPane()` is true for any server with a `gridpane_server_id`, whatever cloud provider it runs on — so a GridPane box that `reconcile-provider` later links to its DigitalOcean or Vultr instance still gets GridPane behaviour (and still shows its cloud metrics).
+4. **Idempotency**: Re-running is safe; the command prints counts for created / updated / unchanged / linked / skipped rows. If GridPane stops answering partway through pagination, the command warns that the list may be incomplete.
 
 ---
 
 ## Endpoints Called
 
 All API calls target base URL `https://my.gridpane.com/oauth/api/v1` using HTTP Bearer authentication (`Authorization: Bearer <api_key>`).
+
+Retries follow the shared provider rule (`Modules\Core\Support\IdempotentRetry`): a 429 is retried for any method, a 5xx or dropped connection is retried only for `GET`/`HEAD`, and other 4xx answers are never retried. A write such as the WP-CLI dispatch below is never sent twice just because the first response got lost.
 
 | Method | Endpoint | Purpose in Clockwork Control |
 |---|---|---|

@@ -2,10 +2,10 @@
 title: Theme System
 section: Reference
 order: 25
-updated: 2026-09-28
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [reference, frontend, css, themes, ui]
-tracks: [resources/css/app.css, resources/js/theme.js, app/Http/Controllers/AppearanceSettingsController.php, app/Http/Controllers/StyleguideController.php]
+tracks: [resources/css/app.css, resources/js/theme.js, resources/js/table-scroll.js, app/Http/Controllers/AppearanceSettingsController.php, app/Http/Controllers/StyleguideController.php]
 ---
 
 Clockwork Control features a multi-scheme theme system built on Tailwind CSS v4 custom property blocks and Alpine.js. Rather than a binary dark/light toggle, the control panel supports named curated palettes with seamless switching, zero flash of unstyled content (FOUC), and dynamic chart re-theming.
@@ -120,3 +120,9 @@ To add a new theme (e.g. `forest` or `nord`):
 ## Developer Styleguide Workbench
 
 The application provides an interactive design system styleguide at `/styleguide` powered by `App\Http\Controllers\StyleguideController` (`resources/views/styleguide/index.blade.php`). It serves as a live workbench for verifying themes, typography scale, buttons, form controls, badges, cards, alerts, and modal dialogs under every supported color scheme.
+
+## Contrast and table helpers (November 2026 UI pass)
+
+- **`--color-ink-soft`** is defined per palette to meet WCAG AA against that palette's surface (about 5:1). Use it for de-emphasised text instead of ad-hoc greys.
+- **Wide tables** scroll inside one wrapper. `resources/js/table-scroll.js` finds every `.overflow-x-auto` or `.cw-table-scroll` that holds a `<table>` and toggles `.is-overflowing`, `.is-scroll-start` and `.is-scroll-end`; `app.css` ("Table scrollers") fades whichever edge is clipped. Add `.cw-sticky-actions` to pin the last (actions) column while the rest scrolls. Only classes change, so Alpine-managed markup is safe.
+- **`.cw-kpi-grid`** cards use container queries, so KPI tiles reflow by the width of their container rather than the viewport.

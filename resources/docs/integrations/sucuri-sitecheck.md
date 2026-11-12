@@ -2,10 +2,10 @@
 title: Sucuri SiteCheck
 section: Integrations
 order: 95
-updated: 2026-09-14
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [integrations, security, sucuri, malware, care-plan, pressable, modularization]
-tracks: [modules/Sucuri/src/SucuriSiteCheckClient.php, modules/Sucuri/src/SucuriServiceProvider.php, app/Console/Commands/ScanSiteCheck.php]
+tracks: [modules/Sucuri/src/**, modules/Core/src/ModuleStateResolver.php, app/Console/Commands/ScanSiteCheck.php]
 ---
 
 > **Modular security engine (ManageWP Suite).** Packaged as `modules/Sucuri` (`clockwork/sucuri`) and self-registered in `ModuleRegistry`. Sucuri SiteCheck provides free, automated remote malware and blacklist scanning for care-plan and monitored sites.
@@ -26,6 +26,8 @@ php artisan clockwork:scan-sitecheck --site=42
 
 A one-off scan against a specific site is the easiest way to verify the integration works.
 
+If the Sucuri module is disabled in the Module Directory, `clockwork:scan-sitecheck` exits early ("The Sucuri module is disabled — nothing to scan.") — scheduled or by hand. Older builds kept scanning after the module was switched off. Module state is re-read every 60 seconds, and toggling a module restarts the queue workers.
+
 ## Auth
 
 None. Public API.
@@ -42,7 +44,8 @@ Response is JSON; we extract the verdicts we care about and store one row in `si
 
 ## Files
 
-- `app/Services/Security/SucuriSiteCheckClient.php`
+- `modules/Sucuri/src/SucuriSiteCheckClient.php` (the old `app/Services/Security/SucuriSiteCheckClient.php` path is a compatibility alias)
+- `modules/Sucuri/src/SucuriServiceProvider.php`
 - `app/Console/Commands/ScanSiteCheck.php`
 - Config: `config/clockwork.php` → `sucuri` key.
 
@@ -50,7 +53,7 @@ Response is JSON; we extract the verdicts we care about and store one row in `si
 
 | Cadence | Command |
 |---|---|
-| daily 02:00 | `clockwork:scan-sitecheck` — care-plan sites only, via `Site::hostMonitored()` (includes eligible Pressable sites — this scan is host-agnostic, it hits a public URL either way). Background-scheduled so the long sequential run doesn't block other jobs. Gated on `Settings('security_scans.sitecheck_enabled')`. |
+| daily 02:00 UTC | `clockwork:scan-sitecheck` — care-plan sites only, via `Site::hostMonitored()` (includes eligible Pressable sites — this scan is host-agnostic, it hits a public URL either way). Background-scheduled so the long sequential run doesn't block other jobs. Gated on `Settings('security_scans.sitecheck_enabled')` and on the Sucuri module being enabled. |
 
 ## Rate limits
 

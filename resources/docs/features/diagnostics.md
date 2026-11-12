@@ -2,7 +2,7 @@
 title: Diagnostics
 section: Features
 order: 90
-updated: 2026-09-10
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [diagnostics, integrations, connectivity, smoke-tests, pressable]
 tracks: [app/Services/Diagnostics/**, app/Http/Controllers/DiagnosticsController.php, modules/*/src/*Check.php]
@@ -37,7 +37,7 @@ As of the modularization roadmap, 16 of these checks are contributed by their re
 | **Cloudways API** | OAuth2 token exchange, then `GET /server` — proves both the key exchange and a follow-up authenticated call work, not just that the key is well-formed. |
 | **GridPane API** | `GET /user` — returns the account email/name when the Bearer API token is valid. |
 | **Cloudflare API** | `GET /user/tokens/verify` — Cloudflare's canonical "is this token alive?" endpoint. |
-| **Bill.com API** | Forces a fresh `Login.json` round-trip via `BillComClient::ping()`. Verifies all four credentials (username + password + org_id + dev_key). Skipped when `CLOCKWORK_BILL_COM_ENABLED=false`. |
+| **Bill.com API** | Forces a fresh `Login.json` round-trip via `BillComClient::ping()`. Verifies all four credentials (username + password + org_id + dev_key). Skipped when Bill.com sync is disabled — the switch and credentials are read the same way the sync reads them (the value saved on the Bill.com settings page, falling back to `CLOCKWORK_BILL_COM_ENABLED` and the `.env` credentials). |
 | **Mattermost webhook** | GETs the webhook URL (not POSTs — we don't want to spam the channel every time someone clicks the page). |
 | **Slack webhook** | Same GET-not-POST shape as Mattermost. Skipped when `CLOCKWORK_SLACK_ENABLED=false` — most environments run Mattermost as primary and leave Slack off. |
 | **Twilio API** | Fetches the account resource via the official SDK (`$client->api->v2010->accounts($sid)->fetch()`) — read-only, never sends an SMS. Skipped unless `TWILIO_ENABLED` and all three credential vars are set. |
@@ -45,6 +45,10 @@ As of the modularization roadmap, 16 of these checks are contributed by their re
 | **Sucuri SiteCheck** | GETs `sitecheck.sucuri.net` — anonymous endpoint, no token. Sucuri returns 403 to non-browser User-Agents but the host is up; treated as OK as long as the response is < 500. |
 | **wpvulnerability.net** | GETs a real, always-installed slug (`akismet`) — the API is free and keyless, so there's no credential to validate, only reachability. Feeds `clockwork:refresh-plugin-vulnerabilities`. |
 | **Google Web Risk / Safe Browsing** | Prefers `GET webrisk.googleapis.com/v1/uris:search` when `CLOCKWORK_GOOGLE_WEB_RISK_KEY` is set. If that key is empty, POSTs the same minimal `threatMatches:find` shape `BlacklistChecker` uses for legacy v4. A 200 (even with empty `{}` / zero matches) proves the key is valid. |
+
+## Secrets stay out of the error text
+
+A failing row shows the raw error, so the checks are careful about what that error can contain. The Mattermost and Slack checks replace the webhook URL (which *is* the credential) with `host/[redacted]` before it reaches the Details disclosure or the log, and the same redaction applies to chat-notifier errors elsewhere. PageSpeed Insights and CrUX send the Google API key in the `X-goog-api-key` header instead of the query string, and stored errors are redacted, so a timeout can't write the key into `site_performance_scans.error` or the action log any more.
 
 ## Status meanings
 

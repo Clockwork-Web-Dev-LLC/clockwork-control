@@ -2,13 +2,13 @@
 title: Scheduled jobs
 section: Reference
 order: 30
-updated: 2026-11-04
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [reference, scheduler, cron]
 tracks: [routes/console.php, modules/*/src/*ServiceProvider.php]
 ---
 
-Every artisan command the scheduler runs, in chronological order through a UTC day. `php artisan schedule:list` is the actual source of truth — most entries are declared directly in `routes/console.php`, but as of Phase 7 of the modularization roadmap, a module can contribute its own via a `scheduledTasks()` override on its service provider (`clockwork:import-spinupwp` and the three `clockwork:pressable-*-report` commands below now live in `SpinupWpServiceProvider`/`PressableServiceProvider` this way; `routes/console.php` calls `ModuleRegistry::scheduleAll()` once, at the end, to pull all of them in). Their listed times and behavior are unchanged by the move. The scheduler not running is a load-bearing failure mode — if any of these stop firing, [Runbooks → Scheduler stuck](/docs/runbooks/scheduler-stuck) is your starting point. That runbook covers cron itself dying; for whether a *specific* job is actually succeeding tick-to-tick (not just that cron is alive), see [Scheduled Jobs Dashboard](/docs/features/scheduled-jobs-dashboard) at `/settings/scheduled-jobs`.
+Every artisan command the scheduler runs, in chronological order through a UTC day. The app timezone is UTC (`config/app.php`), so every time below is UTC unless the row says **ET** — those entries are pinned to `America/New_York` with `->timezone()` and move against UTC with daylight saving. `php artisan schedule:list` is the actual source of truth — most entries are declared directly in `routes/console.php`, but as of Phase 7 of the modularization roadmap, a module can contribute its own via a `scheduledTasks()` override on its service provider (`clockwork:import-spinupwp` and the three `clockwork:pressable-*-report` commands below now live in `SpinupWpServiceProvider`/`PressableServiceProvider` this way; `routes/console.php` calls `ModuleRegistry::scheduleAll()` once, at the end, to pull all of them in). Their listed times and behavior are unchanged by the move. The scheduler not running is a load-bearing failure mode — if any of these stop firing, [Runbooks → Scheduler stuck](/docs/runbooks/scheduler-stuck) is your starting point. That runbook covers cron itself dying; for whether a *specific* job is actually succeeding tick-to-tick (not just that cron is alive), see [Scheduled Jobs Dashboard](/docs/features/scheduled-jobs-dashboard) at `/settings/scheduled-jobs`.
 
 Run the scheduler in foreground for development:
 
@@ -28,18 +28,18 @@ The scheduler itself is watched by `clockwork:scheduler-heartbeat` (every minute
 | Command | What it does |
 |---|---|
 | `clockwork:scheduler-heartbeat` | **Must stay first.** Writes `monitoring.scheduler_heartbeat_at`. If that timestamp is older than 5 minutes, the next web request shows a layout banner, counts +1 on Issues, and fires `scheduler_stale` chat once. A never-ticked install is a yellow warning only (no chat, not an Issue). See [Runbooks → Scheduler stuck](/docs/runbooks/scheduler-stuck). |
-| `clockwork:process-server-updates` | Drain queued apt-update jobs, one server per tick. Long SSH sessions don't stack. A live apt-get failure logs `server_update_failed` to `action_logs` and pings Mattermost/Slack (same event the reaper below fires for a stuck-and-reaped row). Success is not logged. |
-| `clockwork:process-pending-bans` | Drain `queued_for_ban` → `fail2ban-client banip` over SSH. Small batches. |
-| `clockwork:auto-approve-repeats` | Promote any IP with 2+ pending lockouts to the ban queue. Gated by `auto_approve_repeats_enabled`. |
+| `clockwork:process-server-updates` | Drain queued apt-update jobs. Each upgrade runs **detached on the server** (a transient systemd unit, or `setsid`/`nohup`) writing a log and exit-status file; Control polls every `CLOCKWORK_SERVER_UPDATE_POLL_SECONDS` (15) for up to `CLOCKWORK_SERVER_UPDATE_MAX_MINUTES` (45) and reports a job still running then as not finished, not as success. The nginx health check/restart always runs, and a reboot is only scheduled after a successful upgrade. A failure logs `server_update_failed` and pings Mattermost/Slack. |
+| `clockwork:process-pending-bans` | Drain `queued_for_ban` → `fail2ban-client banip` over SSH. Small batches; each entry is claimed atomically so two runs can't ban it twice, and the jail's expiry is recorded on the ban. Control's egress IPs (`CLOCKWORK_CONTROL_EGRESS_IPS`) and the fleet's own servers are never banned. |
+| `clockwork:auto-approve-repeats` | Promote any IP with 2+ **distinct** lockout events (the same still-active lockout seen on several pulls counts once) to the ban queue. Gated by `auto_approve_repeats_enabled`. |
 
 ## Every 5 minutes
 
 | Command | What it does |
 |---|---|
-| `clockwork:poll-servers` | Cloud-provider metrics (DigitalOcean + Hetzner) → `server_metrics`. Branches per row on `servers.provider`. Turns a server "red" and triggers AiRemedy spike triage on RED transition or high CPU. |
+| `clockwork:poll-servers` | Cloud-provider metrics → `server_metrics` for every linked server, through whichever provider registered for it (DigitalOcean, Hetzner, Azure, Vultr, Linode, Cloudways). Branches per row on `servers.provider`. Also records the provider's instance state in `servers.provider_state` — off / suspended / locked raises the **Instance Not Running** issue and alerts. Turns a server "red" and triggers AiRemedy spike triage on RED transition or high CPU. |
 | `clockwork:watch-server-spikes` | Automated watchdog evaluating CPU, load average, and RAM spikes across all servers (including unlinked VPS via SSH probe); dispatches AiRemedy in Shadow Mode or Auto-Heal (contributed by `AiRemedyServiceProvider`). |
 | `clockwork:tail-nginx-logs` | Pull new nginx log lines, inode-tracked to survive logrotate. |
-| `clockwork:check-site-uptime` | HTTP probe each monitored site, transition state, fire Mattermost on transitions. The `*/N` is configurable from `/monitoring/settings` (1/5/10/15). |
+| `clockwork:check-site-uptime` | HTTP probe each monitored site, transition state, fire chat/SMS on transitions. The `*/N` is configurable from `/monitoring/settings` (1/5/10/15). Runs in the background. If a large share of a run's probes fail with no HTTP response, the run is treated as Control's own network problem — no site changes state (see `CLOCKWORK_UPTIME_PROBER_*`). |
 | `clockwork:ensure-queue-worker` | Watchdog for the `com.clockwork.queue` launchd service — checks for a live PID and kickstarts the worker if it has crashed. Recovery gap ≤ 5 min. If the kickstart itself fails, alerts Mattermost/Slack — every queued job is stuck at that point. |
 
 ## Every 9 minutes
@@ -62,9 +62,10 @@ The scheduler itself is watched by `clockwork:scheduler-heartbeat` (every minute
 | Command | What it does |
 |---|---|
 | `clockwork:rollup-traffic --backfill=2` | Refresh today's + yesterday's per-site traffic rollups. Day-boundary catch-up is the `--backfill=2`. |
-| `clockwork:reap-stale-update-jobs` | Flip Updates-page jobs stuck `running` >10 min to `failed`. Safety net for worker crashes. Now also pings Mattermost/Slack for any reaped nightly-batch row — reaped jobs bypass the normal live-failure alert path entirely. |
+| `clockwork:reap-stale-update-jobs` | Flip Updates-page jobs stuck `running` >10 min to `failed`. A job `pending` >60 min is reaped only when the update queue has made no progress for `CLOCKWORK_UPDATES_STALLED_QUEUE_MINUTES` (30), or (database driver) its queue entry is gone — so the tail of a long serial nightly batch is no longer failed while it waits its turn. Site locks are left to expire on their own. Pings Mattermost/Slack for any reaped nightly-batch row. |
 | `clockwork:reap-stale-server-updates` | Same for fleet system-update runs stuck past 2h (web47 once sat "running" for 4 weeks). Now also pings Mattermost/Slack (`server_update_failed`) for every reaped row — no nightly/manual distinction to gate on here, unlike the plugin-update reaper, so it always alerts. |
-| `clockwork:ai-remedy-expire-unreviewed` | Marks unreviewed Interactive Copilot incidents older than 24 hours as `expired` so pending review queues remain fresh and actionable (contributed by `AiRemedyServiceProvider`). |
+| `clockwork:ai-remedy-expire-unreviewed` | Marks unreviewed Copilot incidents and held Auto-Heal runs older than 24 hours as `expired`, and fails runs stuck `executing` after a worker crash (contributed by `AiRemedyServiceProvider`). |
+| `clockwork:exploit-shield-prune` | Lift Exploit Shield bans whose duration has passed (`ExploitShieldServiceProvider`, background). An IP is released only on servers where no other active ban still covers it, and a row stays active for retry if any server failed, so the firewall and the ban rows stay in step. See [Features → Exploit Shield](/docs/features/exploit-shield). |
 
 ## Daily — Bill.com window (01:00 UTC)
 
@@ -77,10 +78,10 @@ The scheduler itself is watched by `clockwork:scheduler-heartbeat` (every minute
 
 | Time (ET) | Command | What it does |
 |---|---|---|
-| 01:30 | `clockwork:refresh-companion-snapshot` | Pull `/snapshot` from each Companion-equipped site → cache to `sites.companion_snapshot`. (Was every-15-min, then 03:00 UTC — daily is enough; manual update batches trigger their own refresh.) Chained via `->then()`: `clockwork:run-nightly-plugin-updates` fires immediately after this command's process actually exits, not at a fixed clock offset — see the next row. |
+| 01:30 | `clockwork:refresh-companion-snapshot` | Pull `/snapshot` from each Companion-equipped site → cache to `sites.companion_snapshot`. Runs **in the background** (`runInBackground()`, overlap lock 240 min): the fleet refresh takes over an hour and used to hold up every other job due in the same scheduler minute. Chained via `->then()`, which Laravel runs once the background process exits: `clockwork:run-nightly-plugin-updates` fires immediately after this command's process actually exits, not at a fixed clock offset — see the next row. |
 | 01:45 | `clockwork:ensure-companion-trust-proxy` | Idempotently inject `CLOCKWORK_COMPANION_TRUST_PROXY` into wp-config.php on care-plan auto-update sites so Companion's rate limiter sees real IPs behind CF. Independently scheduled at a fixed time, not chained — unlike the update loop below, a stale snapshot here just means the constant gets injected a day late, not a silently dropped update. |
 | 01:50 | `clockwork:detect-stuck-companion-state` | Fleet-wide sweep for a failed install never retried (>24h) or an installed Companion gone silent (>3 days) — alerts on the transition into and out of "stuck" so unmonitored or failed installs are caught automatically. |
-| chained | `clockwork:run-nightly-plugin-updates` | Care-plan auto-update path — runs `wp plugin update` for each opted-in site. Per-site opt-out toggle on the site Updates tab. **Not its own `Schedule::command()` entry** — chained via `->then()` off `clockwork:refresh-companion-snapshot` above (`routes/console.php`), ensuring the full snapshot refresh completes across the entire fleet before update queries evaluate candidates. On the DST fall-back night 01:30 ET happens twice and the chain fires twice; the command skips the second run because a fleet-wide nightly batch already exists for that local date (`--force` overrides). |
+| chained | `clockwork:run-nightly-plugin-updates` | Care-plan auto-update path — queues plugin and theme updates for each opted-in site. Skips sites that are down or in maintenance, and sites whose snapshot is older than `CLOCKWORK_UPDATES_MAX_SNAPSHOT_AGE_HOURS` (6) because tonight's refresh didn't reach them. Per-site opt-out toggle on the site Updates tab. **Not its own `Schedule::command()` entry** — chained via `->then()` off `clockwork:refresh-companion-snapshot` above (`routes/console.php`), ensuring the full snapshot refresh completes across the entire fleet before update queries evaluate candidates. On the DST fall-back night 01:30 ET happens twice and the chain fires twice; the command skips the second run because a fleet-wide nightly batch already exists for that local date (`--force` overrides). |
 
 ## Daily — security scan window (02:00 UTC)
 
@@ -110,7 +111,7 @@ The scheduler itself is watched by `clockwork:scheduler-heartbeat` (every minute
 | 04:30 | `clockwork:backup-relay-run --direct-only` | External-agent mode only (`BackupRelayServiceProvider`): backs up the sites the droplet can't reach, which are unhosted/custom sites where Companion uploads straight to S3. Like any sweep, it skips a site that's mid-restore or already running Backup Now. It writes no `backup_relay_runs` row, so failures are posted to chat. See [Features → Backup relay](/docs/features/backup-relay). |
 | 04:31 | `clockwork:prune-scheduled-job-runs` | Drop `scheduled_job_runs` rows older than the retention window (default 30 days, `CLOCKWORK_SCHEDULED_JOBS_RETENTION_DAYS`). Keeps [Settings → Scheduled Jobs](/docs/features/scheduled-jobs-dashboard) bounded. |
 | 04:32 | `clockwork:prune-threat-logs` | Drop `threat_logs` older than the `/settings/ingest` window (default 30 days). `DROP PARTITION` on monthly MySQL partitions, else chunked DELETE. `withoutOverlapping(240)`, `runInBackground()`. |
-| 04:33 | `clockwork:prune-expired-bans` | Mark active bans older than the ban retention window as unbanned, keeping the active firewall list bounded. Default 12 months; 0 keeps bans indefinitely. |
+| 04:33 | `clockwork:prune-expired-bans` | Mark active bans older than the ban retention window as unbanned, keeping the active firewall list bounded. Default 12 months; 0 keeps bans indefinitely. (Bans past their own `expires_at` already stop counting as active everywhere.) |
 | 04:45 | `clockwork:run-performance-scans --strategy=mobile --weekly-rotation` | Lighthouse run for tonight's 1/7th of the care-plan fleet, leaving out Pressable sites (read nightly at 05:05/05:15 instead). GTmetrix primary, PSI fallback. Each site gets one scan per week. Scheduled at 04:45 to land just after GTmetrix's daily credit refill (credits don't bank). `--strategy` is display-only on GTmetrix's tier; kept for row continuity. |
 | 04:45 | `clockwork:capture-site-screenshots` | Refresh each site's homepage screenshot via Automattic's mShots service, feeding the visual fleet grid view. `withoutOverlapping(30)`, `runInBackground()`. |
 | 04:45 | `clockwork:detect-wp-plugins` | SSH wp-cli probe for active LLAR/Wordfence per WP site. |
@@ -136,9 +137,10 @@ The scheduler itself is watched by `clockwork:scheduler-heartbeat` (every minute
 | 06:32 | `clockwork:pressable-backups-report` | Pressable counterpart — pulls real backup run history straight from Pressable's `/backups` API (no separate inventory-import dependency, unlike the SpinupWP version). |
 | 06:35 | `clockwork:push-companion-traffic` | Push yesterday's traffic rollup to each Companion-equipped site. |
 | 06:39 | `clockwork:pressable-security-summary-report` | Pressable-only: known plugin/theme vulnerabilities + Defensive Mode status. No SpinupWP equivalent — pure additional capability, not a parity fix. |
-| 06:40 | `clockwork:push-gatekeeper-settings` | Daily catch-up sync for Gatekeeper login lockout settings. Pushes policy defaults and site overrides to Companion and Renegade across the fleet. |
+| 06:40 | `clockwork:push-gatekeeper-settings` | Daily catch-up sync for Gatekeeper login lockout settings. Pushes policy defaults and site overrides to Companion and Renegade across the fleet. Names every site it skips because its Companion doesn't advertise the `gatekeeper` capability. |
 | 06:40 | `clockwork:pull-backup-relay-report` | External-agent mode only: reads the backup-relay droplet's last run summary back from S3 and records it into `backup_relay_runs`. Also alerts if no run has completed within 6 days. See [Features → Backup relay](/docs/features/backup-relay). |
-| 06:45 | `clockwork:push-update-exceptions` | Daily catch-up sync for update exceptions (paused auto-updates). Pushes active exceptions to Companion and Renegade. |
+| 06:45 | `clockwork:detect-login-protection-loss` | Alerts (`login_protection_lost` / `login_protection_restored`) when a site meant to run Gatekeeper has no login limiter at all — usually a Companion release without the `gatekeeper` capability. State on `sites.login_protection_lost_at`; alerts only on change. Also feeds the **Login Protection Lost** issue. The first run alerts once for every site already in that state. |
+| 06:30 **ET** | `clockwork:push-update-exceptions` | Daily catch-up sync for update exceptions (paused auto-updates) to Companion and Renegade. Pinned to 06:30 America/New_York (after the nightly run's 06:00 ET window) and backgrounded; it used to run at 06:45 UTC, which DST could slide into the middle of the update run. |
 | 07:15 | `clockwork:check-robots-txt` | Check root `/robots.txt` across monitored sites to detect accidental crawler disallow directives. |
 | 09:00 | `clockwork:feedback-prompt` | Compile approved feedback into a master Claude implementation prompt at `storage/app/prompts/latest-feedback-prompt.md`, via `FeedbackServiceProvider::scheduledTasks()`. |
 

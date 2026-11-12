@@ -2,7 +2,7 @@
 title: Email Authentication (SPF, DMARC, DKIM)
 section: Features
 order: 42
-updated: 2026-11-06
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [email-auth, security, spf, dmarc, dkim, dns, doh]
 tracks: [modules/EmailAuth/**]
@@ -19,7 +19,7 @@ Traditional PHP `dns_get_record()` has three fatal problems for automated monito
 2. **Ambiguous failures**: `dns_get_record()` conflates `NXDOMAIN` (domain doesn't exist), empty response (domain exists but has no TXT record), and network timeout/SERVFAIL into an empty array or `false`. That would trigger false "missing DMARC" alerts during transient resolver hiccups.
 3. **Untestable**: native DNS lookups cannot be mocked with `Http::fake` in automated tests.
 
-`EmailAuth` introduces the `DnsTxtResolver` contract. By default, it uses **DNS-over-HTTPS (`DohDnsTxtResolver`)**, querying Cloudflare (`https://cloudflare-dns.com/dns-query`) with an automated fallback to Google Public DNS (`https://dns.google/resolve`). A lookup failure is classified as `unknown`, never a false `fail`. A native `NativeDnsTxtResolver` is available for air-gapped or offline environments.
+`EmailAuth` introduces the `DnsTxtResolver` contract. By default, it uses **DNS-over-HTTPS (`DohDnsTxtResolver`)**, querying Cloudflare (`https://cloudflare-dns.com/dns-query`) with an automated fallback to Google Public DNS (`https://dns.google/resolve`), including when Cloudflare answers SERVFAIL. A lookup failure is classified as `unknown`, never a false `fail`: the resolver throws `DnsLookupFailed` (an SPF include that can't be resolved too, RFC 7208 `temperror`), and the scanner **records nothing** — the previous result stays the latest, no chat alert fires, `last_overall_status` is unchanged, and the check is returned unsaved as `unknown` with the reason. The fleet command lists the domains it couldn't check, and **Re-scan** says so. (Before, both DoH endpoints timing out during the weekly scan read as "no SPF, no DMARC, no MX", an overall FAIL, a degraded alert, and that became the result a client notice was composed from.) A native `NativeDnsTxtResolver` is available for air-gapped or offline environments.
 
 ## What gets checked
 
@@ -28,9 +28,9 @@ Checks run per **registrable apex domain** (via `RootDomainResolver::resolve()`)
 ### 1. SPF (Sender Policy Framework)
 - **Single record rule**: Exactly one `v=spf1` record. Multiple SPF records cause permanent authentication errors per RFC 7208.
 - **10-DNS-lookup limit**: Recursively expands `include:`, `redirect=`, `a`, `mx`, and `exists` mechanisms. Exceeding 10 lookups causes SPF `permerror` and inbox rejection. Warns at 8–10 lookups; fails at >10.
-- **Loop & recursion detection**: Detects circular `include:` chains without infinite loops.
+- **Loop & recursion detection**: Detects circular `include:` chains without infinite loops. Only the **current** include chain counts as a loop: `include:a include:b` where both include the same provider isn't a loop. A name reached again by another route is evaluated again and its lookups counted again, as receivers do (its TXT answer is cached for the validation, so DNS isn't asked twice).
 - **Void lookups**: Tracks lookups returning `NXDOMAIN` or no records; warns if void lookups exceed 2.
-- **Terminal qualifier**: Recommends `-all` (hard fail) or `~all` (soft fail). Flags `?all` (neutral) with a warning and `+all` (allow all) or missing qualifiers as critical failures.
+- **Terminal qualifier**: Recommends `-all` (hard fail) or `~all` (soft fail). Flags `?all` (neutral) with a warning and `+all` (allow all) or missing qualifiers as critical failures. A bare `all` (no qualifier) means `+all` and is reported as permissive. A record with `redirect=` and no `all` of its own takes the redirect target's result (RFC 7208 §6.1): the qualifier is read from the redirect chain (with loop and depth limits), so `v=spf1 redirect=_spf.example.net` passes when the target ends in `-all`/`~all`.
 - **Deprecated mechanisms**: Flags deprecated `ptr` lookups.
 
 ### 2. DMARC (Domain-based Message Authentication)
@@ -72,8 +72,8 @@ Open a domain's drawer on `/email-auth` and click **Compose email** (or go to `/
 - **Your note** comes first in the email (default: *"We've noticed some issues with your domain's email settings (DNS)… Would you like us to fix this for you?"*), then **What we found** — each selected finding in plain English (`Modules\EmailAuth\Support\FindingExplainer`), then a **reply** call-to-action, then **Technical details** for whoever manages DNS: the scanner message + code for each finding and the current SPF / DMARC / DKIM / MX state.
 - **Findings**: `fail` and `warn` are pre-ticked, `info` is offered unticked, `pass` is never offered. Unknown codes posted to the form are dropped.
 - **Live preview** renders the exact email beside the form.
-- **Branding** = White Labeling → Client Reports (header colour, accent, logo, company name, support email) — same template family as the monthly client report. The logo is embedded inline (`App\Support\Mail\BrandLogo`); a logo uploaded in Settings is read from Control's disk, and a relative or Control-host logo URL is never linked. Reply-To is the support email; the only link in the email is the support `mailto:` (Control isn't publicly reachable).
-- **Send me a copy** BCCs the operator. Each send writes an `email_auth_client_notice_sent` action-log row (recipients, subject, finding codes, mailer).
+- **Branding** = White Labeling → Client Reports (header colour, accent, logo, company name, support email) — same template family as the monthly client report. The logo is embedded inline (`App\Support\Mail\BrandLogo`); a logo uploaded in Settings is read from Control's disk, and a relative or Control-host logo URL is never linked. Reply-To is the support email; the only link in the email is the support `mailto:` (Control isn't something clients should be sent to).
+- **One message per recipient.** Each address gets its own email (the default list can span several clients sharing an apex, who must not see each other's addresses). **Send me a copy** BCCs the operator once. If some sends fail the rest still go, and the status message and the `email_auth_client_notice_sent` action-log row (recipients, subject, finding codes, mailer) say who got it and who didn't.
 - If `MAIL_MAILER=log`, the composer shows a warning and the send is written to the log instead of delivered.
 
 ## CLI and Scheduled Cadence

@@ -14,7 +14,7 @@ Clockwork Control follows [Semantic Versioning 2.0.0](https://semver.org/):
   - Module contract modifications that remove or rename existing methods.
   - Removal of existing features or supported integrations.
 - **MINOR (`0.X.0`)**: New backward-compatible functionality:
-  - New modular services under `modules/` (e.g. `modules/Llar/`, theme systems, installers).
+  - New modules under `modules/` (e.g. `modules/ExploitShield/`, `modules/Gatekeeper/`) or new core features (the theme system, the installer in `app/Installer/`).
   - New settings pages, reporting views, or API endpoints.
   - Additive database migrations or new optional configuration parameters.
   - Additive interface capabilities (e.g. `HostingProvider::CAP_BACKUP_RELAY`).
@@ -99,4 +99,7 @@ git push origin vX.Y.Z
 The `.github/workflows/release.yml` workflow automatically triggers on the `v*` tag push:
 1. It reads the section for `[X.Y.Z]` from `CHANGELOG.md`.
 2. It publishes an official GitHub Release with that release body.
-3. Clockwork Control instances across the fleet visiting `/settings/updates` will automatically discover the new version.
+3. Clockwork Control instances discover the new version on their next update check (`/settings/updates`, or the scheduled check). "Update now" — or `php artisan clockwork:self-update --target=X.Y.Z` — fast-forwards to exactly the release tag the operator was shown (or the version given), under a lock. If migrations or the build fail, it rolls back the migrations that run applied, resets the code and rebuilds the old commit; if the migrations can't be rolled back it leaves the new code in place (to match the schema) and says so.
+
+### 7. Upgrade notes
+If the release needs operator action (new migrations, a one-off command, a changed default), put it in an **Upgrade notes** subsection at the top of the release's `CHANGELOG.md` entry, in the order the steps must run. The GitHub Release body is taken from that entry, so that's where self-hosters will look.
