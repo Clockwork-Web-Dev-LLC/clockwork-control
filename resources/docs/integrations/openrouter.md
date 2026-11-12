@@ -2,10 +2,10 @@
 title: OpenRouter (AiRemedy Cloud LLM Engine)
 section: Integrations
 order: 112
-updated: 2026-09-29
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [integrations, ai, openrouter, llm, claude, airemedy, self-healing, diagnostics]
-tracks: [modules/AiRemedy/**, config/clockwork.php]
+tracks: [modules/AiRemedy/src/Services/OpenRouterClient.php, modules/AiRemedy/src/Services/ServerTelemetryCollector.php, modules/AiRemedy/src/Services/AiRemedyTriager.php, modules/AiRemedy/src/Services/ServerSiteContext.php, config/clockwork.php]
 ---
 
 OpenRouter serves as the unified cloud LLM gateway powering [AiRemedy](/docs/features/ai-remedy), Clockwork Control's autonomous server diagnostic and self-healing engine. Through OpenRouter, Clockwork leverages frontier reasoning models—by default **Anthropic Claude Sonnet 4.5**, with Claude Haiku 4.5, Claude Sonnet 4, GPT-4o, GPT-4o Mini, and DeepSeek-V3 selectable in AiRemedy Settings—to analyze raw SSH telemetry snapshots, determine root causes of performance spikes, and synthesize safe bash remediation commands.
@@ -39,6 +39,24 @@ The model is picked in **AiRemedy Settings** and stored as the `clockwork.ai_rem
 
 ---
 
+## Exactly what we send
+
+Every diagnosis is one `POST https://openrouter.ai/api/v1/chat/completions` with your key as a bearer token, fixed `HTTP-Referer` / `X-Title` headers naming Clockwork Control, the chosen model, `temperature: 0.1`, JSON response format, and two messages: a fixed system prompt (rules for the model) and a user message with the incident data.
+
+**Server spike** (`diagnoseServerSpike`): the trigger reason plus the telemetry snapshot — server id and hostname, uptime, load average, core count, memory and disk usage, top CPU/memory processes (user, PID, CPU %, memory %, full command line), service states, up to ~1,500 characters of recent nginx error-log lines, a redacted raw-output excerpt (≤ 4,000 chars), and the server's WordPress sites (**domain**, **site user**, **WordPress path**) so the model can propose real paths.
+
+**Site downtime** (`diagnoseSiteDowntime`): the **domain**, HTTP status, response time, probe error, site user and path, the server's name, hostname, provider, vCPUs and memory, and the SSH diagnostics.
+
+**Before sending**, `ServerTelemetryCollector::sanitizeOutput()` redacts passwords and tokens in command lines and logs (bearer tokens, `-p…`/`--password …`/`--dbpass=` style flags, `mysql`/`sshpass -p`, `*_PASS`/`*_PWD`/`*_SECRET`/`*_TOKEN` env assignments, `curl -u user:pass`, `Authorization` headers, `user:pass@` URLs, password-reset keys, `sk-…` API keys, PEM private keys) — before truncation, so a cut can't leave half a secret unmatched. Invalid UTF-8 is replaced rather than letting the encoder drop the whole telemetry.
+
+All incident data sits inside one `<untrusted_telemetry_XXXX>` block with a **random per-request suffix**; angle brackets in the data are escaped, so nothing in a log line or process name can close the block and talk to the model as instructions.
+
+**Not sent:** your OpenRouter key aside, no Control credentials, SSH passwords, Companion secrets, or client contact data. **Sent on purpose:** hostnames, site domains and site users. Whether that's acceptable is your call — if not, leave AiRemedy disabled.
+
+The connection test sends a one-line prompt to `meta-llama/llama-3.2-1b-instruct` and nothing about your fleet.
+
+---
+
 ## Diagnostic Check & Health Verification
 
 AiRemedy registers an official diagnostic check (`AiRemedyCheck`) with Clockwork's system diagnostics suite:
@@ -52,7 +70,7 @@ AiRemedy registers an official diagnostic check (`AiRemedyCheck`) with Clockwork
 Because AiRemedy issues SSH commands and interacts with external AI APIs, strict security guardrails are enforced:
 
 1. **Authentication & Session Revocation**:
-   All AiRemedy routes are protected by the `['web', 'auth', 'active']` middleware pipeline. If an operator's account is revoked, their access to AI triage and execution is terminated immediately.
+   All AiRemedy routes are protected by the `['web', 'auth', 'active']` middleware pipeline, and everything that spends tokens or touches a server (settings, test connection, simulate, diagnose, execute, hide/delete runs) is additionally **admin-only**. Operators can read the incident log, run pages and accuracy report, and record verdicts.
 2. **Abuse & Cost Rate Limiting**:
    Costly endpoints are throttled via Laravel's rate limiter:
    - `POST /ai-remedy/test-connection`: 10 requests / minute

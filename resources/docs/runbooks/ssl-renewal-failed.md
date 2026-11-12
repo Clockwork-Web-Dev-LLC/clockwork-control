@@ -2,9 +2,10 @@
 title: SSL renewal failed
 section: Runbooks
 order: 30
-updated: 2026-05-04
+updated: 2026-11-12
 author: Aaron Reimann
-tags: [runbook, ssl, lets-encrypt, cloudflare, incident]
+tags: [runbook, ssl, lets-encrypt, cloudflare, incident, companion, tls]
+tracks: [app/Console/Commands/CheckSslCerts.php, app/Console/Commands/CompanionTlsCheck.php]
 ---
 
 A site's `cert_state` is `renewal_overdue` or `expired` and the alert just hit. Most failures are one of three things — work the list.
@@ -84,7 +85,20 @@ If the cert is valid (correct dates, correct issuer) but Clockwork still says `r
 - Click **Recheck cert** on the per-site card. Forces a fresh probe.
 - Check whether `CLOCKWORK_SSL_RENEWAL_GRACE_HOURS` (default 48) is meaningful for this site — LE renewal can lag the scheduled date by a day or two normally. The grace exists for that.
 
-## 7. Custom-cert sites
+## 7. Companion calls started failing too
+
+Control verifies the site's TLS certificate on every Companion call (on by default, `CLOCKWORK_COMPANION_VERIFY_TLS=true`). An expired certificate or an incomplete chain therefore also cuts Control off from the site: snapshots, updates, backups and SSO stop until the certificate is fixed.
+
+Fixing the certificate is the right answer. If you need Companion back before then, an admin can exempt the one site:
+
+```bash
+php artisan clockwork:companion-tls-check --site=example.com                    # does it validate?
+php artisan clockwork:companion-tls-check --site=example.com --disable-failing  # exempt it if it doesn't
+```
+
+(or the site's **Verify TLS certificate** switch, admin-only and logged). While a site is exempt, **SSO links and HTTP secret rotation are refused** for it. Once the certificate is fixed, `php artisan clockwork:companion-tls-check --enable-passing` turns verification back on for every exempted site that now validates. A site that couldn't be reached at all is reported `unreachable` and never changed.
+
+## 8. Custom-cert sites
 
 `cert_source=custom` means the cert is whatever you uploaded to SpinupWP. We track expiry but don't drive renewal. If it's expiring, you need to provision a new one (CA of your choice) and upload it.
 

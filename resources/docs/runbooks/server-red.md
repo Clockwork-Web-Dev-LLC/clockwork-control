@@ -2,21 +2,28 @@
 title: A server is red — what now?
 section: Runbooks
 order: 20
-updated: 2026-09-28
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [runbook, server, incident, monitoring, pressable, ai-remedy]
+tracks: [app/Console/Commands/PollServers.php, app/Console/Commands/SshAcceptHostKey.php]
 ---
 
 A server card is red on the dashboard. That means CPU is over the red threshold (default 90%), or memory or disk are pinned. Triage path.
 
-This whole runbook is inherently SpinupWP/Azure/Hetzner-only — Pressable sites have no server, so there's no card to turn red and nothing here applies to them. A Pressable-hosted site behaving badly shows up as a slow/erroring uptime probe or a Companion resource-metrics anomaly instead, not a server incident.
+This whole runbook is for servers we run (SpinupWP, DigitalOcean, Hetzner, Azure, Vultr, Linode…) — Pressable sites have no server, so there's no card to turn red and nothing here applies to them. A Pressable-hosted site behaving badly shows up as a slow/erroring uptime probe or a Companion resource-metrics anomaly instead, not a server incident.
 
-## 0. Check AiRemedy Incident Forensics & Live Triage
+## 0. Is the instance even running?
+
+If the server shows **unknown** rather than red, check **Issues → Instance Not Running** first. `clockwork:poll-servers` records the provider's own instance state in `servers.provider_state` (DigitalOcean, Hetzner, Vultr, Linode, Cloudways) and flags `off`, `suspended` (often billing) or `locked`; it skips metrics for those servers and sends one chat alert per state change (plus a recovery message). That's a provider-console problem, not a load problem — nothing below will help until it's running again.
+
+If SSH suddenly refuses with a **host-key mismatch**, the box was rebuilt or re-keyed (or something is in the middle). Check the fingerprint on the server, then `php artisan clockwork:ssh-accept-host-key <server id>` — see [SSH + fail2ban](/docs/integrations/ssh-and-fail2ban#host-key-pinning).
+
+## 0b. Check AiRemedy Incident Forensics & Live Triage
 
 If the [AiRemedy](/docs/features/ai-remedy) module is active:
 - **Real-Time Chat Notification**: Clockwork automatically dispatched a `server_went_red` alert to your ops Slack / Mattermost channel with the server name, current CPU utilization, and timestamp.
-- **On-Demand Triage from Server Header**: On the server detail page (`/servers/{id}`), click **[Diagnose with AiRemedy]** in the header. The interactive modal executes a live 3-step telemetry radar probe (CPU/RAM telemetry, active worker logs, LLM analysis).
-- **Audit Log Inspection (`/ai-remedy`)**: Clockwork's continuous spike watchdog (`clockwork:watch-server-spikes`) has already drafted a root-cause diagnosis. Click **[Forensics]** to review the **Executive Summary**, identified culprit, and **"What AiRemedy Would Have Done"**. In **Interactive Copilot** mode, you can inspect and approve the staged bash remediation directly.
+- **On-Demand Triage from Server Header** (admins): On the server detail page (`/servers/{id}`), click **[Diagnose with AiRemedy]** in the header. The interactive modal executes a live 3-step telemetry radar probe (CPU/RAM telemetry, active worker logs, LLM analysis).
+- **Audit Log Inspection (`/ai-remedy`)**: Clockwork's continuous spike watchdog (`clockwork:watch-server-spikes`) has already drafted a root-cause diagnosis. Click **[Forensics]** to review the **Executive Summary**, identified culprit, and **"What AiRemedy Would Have Done"**. In **Interactive Copilot** mode (or for a held Auto-Heal run), an admin can inspect and approve the staged commands directly. Kills and web-service restarts are Tier 2 by default and always need that approval.
 
 ## 1. Open the server detail page
 
@@ -68,7 +75,7 @@ If a single PHP-FPM worker is at 100%:
 sudo strace -p <pid> -e trace=network,read,write,openat 2>&1 | head -50
 ```
 
-Common culprit: a plugin doing a slow remote API call inside the request cycle (no timeout). Restart the worker or `sudo systemctl restart php8.3-fpm` (adjust version) to clear it. Then find the plugin and disable it.
+Common culprit: a plugin doing a slow remote API call inside the request cycle (no timeout). Kill the worker or `sudo systemctl restart php8.3-fpm` (adjust version) to clear it — a restart drops in-flight requests for every site on the box, so prefer `reload` when it's enough. Then find the plugin and disable it.
 
 If many workers are at 100%, the site is genuinely under load. Check the nginx access log for the URL pattern. If it's an attack:
 
@@ -77,7 +84,7 @@ If many workers are at 100%, the site is genuinely under load. Check the nginx a
 sudo tail -1000 /var/log/nginx/access.log | awk '{print $1}' | sort | uniq -c | sort -rn | head
 ```
 
-The top IP is your candidate for a manual ban via `/servers/{id}/bans`.
+The top IP is your candidate for a manual ban from the server's Bans tab (admin-only; needs the fail2ban jail provisioned).
 
 ## Memory pinned
 

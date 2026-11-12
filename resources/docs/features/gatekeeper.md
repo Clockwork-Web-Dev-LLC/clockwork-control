@@ -2,125 +2,116 @@
 title: Gatekeeper (Native Login Protection)
 section: Features
 order: 22
-updated: 2026-10-04
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [gatekeeper, brute-force, security, login-protection, companion, fail2ban, pressable, modules]
-tracks: [modules/Gatekeeper/**, app/Services/Gatekeeper/**, app/Console/Commands/PushGatekeeperSettings.php, app/Console/Commands/GatekeeperRollout.php, app/Console/Commands/PullLlarLockouts.php, app/Http/Controllers/GatekeeperSettingsController.php, resources/views/settings/gatekeeper.blade.php, resources/views/dashboard/site/tab-settings.blade.php]
+tracks: [modules/Gatekeeper/**, app/Services/Gatekeeper/**, app/Console/Commands/PushGatekeeperSettings.php, app/Console/Commands/GatekeeperRollout.php, app/Console/Commands/PullLlarLockouts.php, app/Console/Commands/DetectLoginProtectionLoss.php, app/Http/Controllers/GatekeeperSettingsController.php, app/Services/Fail2ban/SiteReportedIpFilter.php, resources/views/settings/gatekeeper.blade.php, resources/views/dashboard/site/tab-settings.blade.php]
 ---
 
 # Gatekeeper (Native Login Protection)
 
-## Overview & Why We Moved Away From LLAR
+## What it is, and a bit of history
 
-**Gatekeeper** is Clockwork's native WordPress login lockout and brute-force throttling engine built directly into **Clockwork Companion** (v1.39.1+) and **Clockwork Renegade**. It completely replaces third-party plugins like Limit Login Attempts Reloaded (LLAR) with a silent, headless architecture that protects our clients without compromising their wp-admin experience.
+**Gatekeeper** is the login-lockout engine that lives inside **Clockwork Companion** (and Clockwork Renegade). It replaces Limit Login Attempts Reloaded (LLAR): same job — count failed logins per IP, lock the IP out for a while — without LLAR's ads, upsell banners and scary "thousands of attacks!" widgets that kept generating panicked client tickets. It also works on hosts where Control has no SSH or MySQL access (Pressable), because lockouts come back over signed Companion REST instead of a direct DB read.
 
-### The Problem With LLAR (Ads, Upsells & Scare Tactics)
-For years, Limit Login Attempts Reloaded served as our application-layer login throttler, but upstream changes made it increasingly unsuitable for an agency care plan:
-- **Intrusive Upsells & Ads:** LLAR constantly promotes paid cloud upgrades, Micro Cloud sync, premium CAPTCHA integrations, and third-party partner ads directly in the WordPress dashboard.
-- **Client Panic & "Scare Tactics":** LLAR displays prominent dashboard widgets and admin notices filled with alarming graphs showing thousands of "failed attack attempts." Non-technical clients regularly see these numbers and panic, assuming their website is currently being hacked or compromised when it's simply normal background bot noise.
-- **Support Burden:** These scare tactics generate unnecessary client support tickets and anxiety that agency staff must spend time de-escalating.
-- **Pressable Blind Spots:** LLAR direct-DB polling requires SSH and MySQL credentials. On managed platforms like Pressable, LLAR ran as an isolated black box with no visibility in Clockwork Control's review queue.
+**Important history:** Gatekeeper first shipped in Companion **1.39.1**, but from a branch that was never merged. Every Companion release after that — **1.40 through 1.43.2** — went out *without* it. Sites that had been moved off LLAR onto Gatekeeper lost login-attempt limiting entirely, and Control skipped them silently because they stopped advertising the `gatekeeper` capability. The next Companion release (after 1.43.2) restores it under the same names 1.39.1 used (`clockwork_gatekeeper_settings` option, `{prefix}clockwork_lockouts` table, hourly `clockwork_gatekeeper_prune` cron). Sites that had it enabled resume enforcing as soon as they upgrade — nothing needs to be pushed from Control.
 
-Gatekeeper solves all of this: it is **100% silent, headless, and agency white-labeled**. It has zero ads, zero commercial upsells, and zero client-facing panic widgets.
+So: if a site is on Companion 1.40–1.43.2 and was migrated off LLAR, it currently has **no** login limiter. That's exactly what [login-protection-loss detection](#login-protection-loss-detection) now flags.
 
-## Modular Architecture: Optional, Not Forced
+## Optional, off by default
 
-Gatekeeper is implemented as a first-class modular package in `modules/Gatekeeper/`. It is **optional, not forced**:
+- The `gatekeeper` module can be switched off at **Settings → Modules**. With it off, the settings page redirects there, the nightly push quietly skips, and loss detection returns nothing.
+- Fleet default `enabled` is **false**. Turn it on at `/settings/gatekeeper`, or per site.
+- Per site you can inherit the fleet setting, force it on, or force it off (e.g. sites behind enterprise SSO or Cloudflare Access).
 
-- **Module Directory Control (`/settings/modules`)**: Agency owners can enable or disable the Gatekeeper module. When disabled, Gatekeeper settings tabs, fleet push commands, and rollout tasks cleanly stand down without impacting other features.
-- **Opt-In by Default**: Fleet-wide default `enabled` state is `false`. Gatekeeper is never forced fleet-wide unless an agency explicitly chooses to turn on the fleet default at `/settings/gatekeeper`.
-- **Per-Site Granular Overrides**: Each site can independently inherit the fleet setting, force enable Gatekeeper, or force disable Gatekeeper.
-- **Third-Party SSO Compatibility**: Sites that use custom enterprise SSO (e.g. miniOrange SAML/OAuth, Google Workspace SAML, or Cloudflare Access) can safely disable Gatekeeper locally via `gatekeeper_settings.enabled = false` or the wp-config rescue constant without interfering with authentication flows.
+## How the engine behaves (Companion side)
 
----
+- Hooks `authenticate` at priority 5, before WordPress checks the password, so a locked IP gets a 429 (or an XML-RPC fault / JSON 429) without burning CPU on bcrypt.
+- Attempts are reserved atomically before the password check and handed back when the credentials turn out valid, so parallel requests can't exceed the threshold. A successful login does **not** clear an address's earlier failures.
+- IPv6 addresses are counted per **/64**. Consecutive lockouts are forgotten after `consecutive_reset_seconds` (24h).
+- On multisite the lockout table and policy are network-wide (schema v2).
+- Only a dispatched `clockwork/v1` REST route is exempt — not any URL that merely mentions it — so Control can't lock itself out and an attacker can't sneak past with a crafted URL.
+- Uses the persistent object cache when there is one, the `{prefix}clockwork_lockouts` table otherwise.
+- A private/loopback **TCP peer** (a proxy, a health check, the server itself) isn't counted. A private address that arrived in a forwarding header is the client's own claim and *is* counted.
 
-## Technical Capabilities
+### Which IP is "the client"
 
-### 1. High-Performance Authentication Interceptor
-- Hooks WordPress `authenticate` at **priority 5** (before WordPress's default `wp_authenticate_username_password` at priority 20).
-- Locked IPs exit immediately with HTTP 429 (or XML-RPC fault / JSON 429) **before** expensive bcrypt password hashing runs, protecting PHP and CPU resources during attacks.
-- Exempts internal HMAC Clockwork REST routes (`/wp-json/clockwork/` and `/wp-json/clockwork-renegade/`) so Control and the Unlock Hub are never locked out.
-- Local loopback, RFC1918 private IPs, and link-local ranges are bypassed locally.
+`CF-Connecting-IP` / `X-Forwarded-For` are honoured only when the TCP peer is a **trusted proxy**: Gatekeeper's Trusted Proxies setting (edited on the site's **Clockwork → Gatekeeper** page — the one setting Control doesn't push), the `CLOCKWORK_COMPANION_TRUSTED_PROXIES` wp-config constant (comma-separated IPs, CIDRs, or the keywords `cloudflare` and `private`), or the `clockwork_companion_trusted_proxies` filter. With none of those set, the older `CLOCKWORK_COMPANION_TRUST_PROXY = true` now means "trust Cloudflare's ranges and private peers". A site behind a public-IP proxy that isn't Cloudflare must list that proxy, or every visitor shares the proxy's counter.
 
-### 3. Pressable Visibility
-- Previously, `clockwork:pull-llar-lockouts` required an SSH host and direct MySQL database credentials, leaving Pressable sites blind to the Control review queue.
-- Gatekeeper serves active lockouts via signed HMAC REST (`GET /wp-json/clockwork/v1/lockouts`), enabling Control to ingest and monitor lockouts from Pressable sites without SSH or database passwords.
+### Rescue switch
 
-### 4. Cache & Database Dual-Storage
-- **Persistent Object Cache (`wp_using_ext_object_cache()`)**: Hot attempt counters use atomic cache increments (`gatekeeper_attempts:{ip}`). Stage 1 lockout verification runs cache-only (`gatekeeper_locked:{ip}`) without hitting the MySQL database.
-- **No Object Cache**: Attempts and windows are recorded directly on the `{$wpdb->prefix}clockwork_lockouts` table row with atomic increment queries.
-- Failed attempts against an already-locked IP do not increment `consecutive_lockouts` (REST/XML-RPC floods cannot skip the 20-minute window straight to 24 hours).
-- Attempt counters use a fixed window TTL; the first cache write always sets expiry so Redis `INCR` cannot create a key that never expires.
-- `unlock_at` is stored and compared as UTC (`gmdate` / PHP-bound UTC datetimes), not MySQL `NOW()`.
-- Stale rows with no consecutive history are pruned hourly (and lazily on writes) after 48 hours.
-
----
-
-## Policy Defaults & Progressive Backoff
-
-| Key | Default Value | Description |
-| :--- | :--- | :--- |
-| `enabled` | `false` (Default Off) | Requires Control or site toggle to enable enforcement |
-| `threshold` | `4` attempts | Failed attempts allowed before triggering a lockout |
-| `window_seconds` | `1200`s (20 minutes) | Window during which failures accumulate |
-| `lockout_seconds` | `1200`s (20 minutes) | Duration of standard lockout |
-| `consecutive_lockouts_for_extended` | `4` lockouts | Consecutive lockouts triggering extended ban |
-| `extended_lockout_seconds` | `86400`s (24 hours) | Duration of extended ban |
-| `headline` | `'Too many failed login attempts'` | Top heading displayed on the 429 lockout card |
-| `body` | `'Please wait {duration} before trying again.'` | Custom explanation text. Supports `{duration}` (e.g. "20 minutes") and `{ip}` placeholders |
-| `support_label` | `'IT Helpdesk'` | Label for support contact button/link |
-| `support_email` | `''` (Optional) | Support email address (renders `mailto:` action button) |
-| `support_url` | `''` (Optional) | Custom helpdesk or ticketing URL (e.g. `https://helpdesk.agency.com`) |
-| `show_ip` | `true` | Displays visitor IP with 1-click clipboard copy badge |
-| `show_unlock_link` | `true` | Shows Unlock Hub link when an agency unlock URL is set |
-| `unlock_url` | `'https://clockworkwd.com/wp-admin/admin.php?page=clockwork-unlock'` | Agency unlock console URL |
-
-
-### Emergency Rescue Hatch
-In the event of an unexpected site lockout, add the following constant to `wp-config.php`:
 ```php
-define('CLOCKWORK_GATEKEEPER_DISABLE', true);
+define('CLOCKWORK_GATEKEEPER_DISABLE', true); // in wp-config.php
 ```
-This immediately disables Gatekeeper gate checks across all login pathways without modifying database options or deactivating Companion.
 
----
+Switches enforcement off on that server without touching the stored policy or deactivating Companion.
 
-## Fleet & Site Management in Control
+## Policy defaults (Control's fleet policy)
 
-1. **Fleet Policies (`/settings/gatekeeper`)**:
-   - Configure global fleet defaults for thresholds, durations, headline/body copy, and support contact details.
-   - Automatically merges Cloudflare edge proxy ranges and fleet server public IPs into `ignore_cidrs` and `ignore_ips`.
-   - On-demand sync via **Push to Fleet** button or automated nightly catch-up via `clockwork:push-gatekeeper-settings` at 06:40.
+| Key | Default | Notes |
+| :--- | :--- | :--- |
+| `enabled` | `false` | Fleet default; per-site overrides win |
+| `threshold` | `4` | Failures before a lockout |
+| `window_seconds` | `1200` (20 min) | Window failures accumulate in |
+| `lockout_seconds` | `1200` (20 min) | Standard lockout |
+| `consecutive_lockouts_for_extended` | `4` | Lockouts before the extended one |
+| `extended_lockout_seconds` | `86400` (24 h) | Extended lockout |
+| `headline` / `body` | "Too many failed login attempts" / "Please wait {duration} before trying again." | Lockout page copy; `{duration}` and `{ip}` placeholders |
+| `support_label` / `support_email` / `support_url` | "IT Helpdesk" / empty / empty | Support contact on the lockout page |
+| `show_ip` | `true` | Shows the visitor's IP with a copy button |
+| `show_unlock_link` | `true` | Only matters when an unlock URL is set |
+| `unlock_url` | **empty** — from `CLOCKWORK_GATEKEEPER_UNLOCK_URL` | See below |
 
-2. **Per-Site Settings Tab (`/sites/{site}/settings`)**:
-   - Individual site card allows overriding the policy state (Inherit, Force Enable, Force Disable), custom failure thresholds, and site-specific support copy (e.g. for dedicated client helpdesks).
-   - Empty fields automatically inherit fleet defaults.
-   - On-demand **Push to site** action pushes effective policy settings to WordPress over HMAC REST immediately.
+**Unlock URL:** there's no hard-coded default any more. The fleet default comes from `CLOCKWORK_GATEKEEPER_UNLOCK_URL` in `.env`; if that's unset and nobody fills in the field on `/settings/gatekeeper`, lockout pages show **no unlock link**. Set it if you run an unlock console.
 
-3. **Unlock Hub Integration**:
-   - `DELETE /wp-json/clockwork/v1/lockouts` unlocks IPs from both native `clockwork_lockouts` and legacy LLAR options/tables simultaneously, ensuring zero disruption to existing unlock workflows.
+**Ignore lists:** every push merges Cloudflare's edge ranges, every fleet server's address and Control's egress IPs (`CLOCKWORK_CONTROL_EGRESS_IPS`) into `ignore_cidrs` / `ignore_ips`, plus your fleet and per-site entries. Custom CIDRs are validated the same way at fleet and site level: an IPv4 prefix of /8–/32 or IPv6 /24–/128; anything broader or malformed is dropped on save.
 
----
+## Managing it in Control
 
-## Migration from LLAR to Gatekeeper (Complete)
+- **`/settings/gatekeeper`** — fleet policy (saving and **Push to Fleet** are admin-only).
+- **Site → Settings tab** — per-site override, thresholds, support copy, ignore lists, **Push to site** (admin-only).
+- **`clockwork:push-gatekeeper-settings [--site=]`** — daily at **06:40** (UTC). Rebuilds every payload from fleet default + overrides. Sites whose Companion doesn't advertise `gatekeeper` are **skipped and named** in the output and in the `gatekeeper.push_skipped_missing_capability` log entry — a bare count hid a fleet-wide regression once already.
+- **Unlocks:** Companion's `DELETE /wp-json/clockwork/v1/lockouts` clears Gatekeeper and legacy LLAR lockouts together.
 
-`clockwork:gatekeeper-rollout` drove the cutover across the fleet. It targets sites with no Companion and Companion sites on LLAR (`--scope=all|no-companion|llar`), executing a four-step gated sequence:
+## Login-protection-loss detection
 
-1. **Companion present and capable**: install or upgrade Companion if missing or outdated, then verify `gatekeeper` capability via live `/health` probe.
-2. **Enable Gatekeeper**: persist `gatekeeper_settings.enabled = true` as a **per-site override** and push to WordPress. The override is critical: `clockwork:push-gatekeeper-settings` rebuilds every payload from fleet default + overrides at 06:40, so a push without the override would be reverted the next morning. The push also trips Companion's internal `maybeDeactivateLegacyLlar()`.
-3. **Remove LLAR**: deactivate (network-wide first, then single-site) and delete over Companion REST. `CompanionProtectedPlugins::guardDestructive()` exempts LLAR only when `Site::gatekeeperEnabled()` is true, ensuring LLAR is never removed unless Gatekeeper is confirmed enforcing.
-4. **Bookkeeping**: flip `llar_enabled = false` and record an `llar_retired` action log entry.
+`clockwork:detect-login-protection-loss [--dry-run]` runs daily at **06:45** (UTC), after the capability refresh and the 06:40 push.
 
-**Fleet Rollout Outcome**: 88 out of 88 targeted sites were cleanly migrated with zero deactivation or push failures. LLAR has been retired across active sites in the fleet. Single-site rollouts can be executed anytime using `--site=<id|domain>`.
+A site counts as **lost** when Control means it to run Gatekeeper (explicit per-site "on", or fleet default on and Companion installed with no override), it's a monitored WordPress site, Companion is missing or doesn't advertise `gatekeeper`, and there's no other limiter: LLAR and Wordfence flags are off and the latest Companion snapshot shows no other active login-limiter plugin.
+
+- On a transition to lost: stamps `sites.login_protection_lost_at` and fires the chat event **`login_protection_lost`** with the reason (no Companion, or "Companion X doesn't advertise gatekeeper").
+- On recovery: clears it and fires **`login_protection_restored`** with why (Gatekeeper back, LLAR/Wordfence/another limiter active, or no longer expected).
+- Silent while nothing changes. **The first run after upgrading alerts once for every site already in that state** — on a fleet that ran Companion 1.40–1.43.2, expect a burst.
+- The **Issues** page has a **Login Protection Lost** category (default level: pressing) listing the current set.
+
+## Migrating sites off LLAR
+
+`clockwork:gatekeeper-rollout` (`--site`, `--scope=all|no-companion|llar`, `--limit=20`, `--dry-run`, `--force`, `--throttle-ms=2000`, `--skip=`) does, per site, each step gating the next:
+
+1. Install/upgrade Companion if it's missing or too old to advertise `gatekeeper`, then re-read `/health`.
+2. If LLAR was active: persist a per-site `enabled: true` override, then push. (The override matters — the 06:40 push rebuilds from fleet default + overrides and would undo a bare push.) Sites that never had LLAR get Companion but Gatekeeper stays at the fleet default.
+3. Only if the push succeeded **and** `Site::gatekeeperEnabled()` is true: deactivate LLAR (network-wide first, then single-site) and delete it over Companion REST. `CompanionProtectedPlugins` refuses LLAR removal otherwise.
+4. Set `llar_enabled = false` and log `llar_retired`.
+
+**Companion no longer deactivates LLAR on its own.** 1.39.1 switched LLAR off whenever an enabled policy was saved; the restored engine doesn't. Step 3 is the only thing that removes LLAR, and running both meanwhile is harmless.
+
+> The original rollout migrated every targeted site — but onto Companion 1.39.1. Sites that then upgraded to 1.40–1.43.2 lost Gatekeeper again. Re-check them with the loss detector after upgrading Companion.
 
 ### What "protected" means
 
-`Site::gatekeeperEnabled()` / the `gatekeeperProtected()` scope is the login-protection test alongside `llar_enabled` (legacy) and `wordfence_enabled`: Companion installed, `gatekeeper` capability advertised, and either a per-site `enabled: true` override or the fleet default. Weird Stats' coverage matrix, "Unprotected sites", and the WordPress Plugins page tiles and filters all use it — so a Gatekeeper site with no LLAR reads as protected, not as a gap to re-fill. Since 1.10.1 Control can no longer install LLAR at all (the `modules/Llar` package, `clockwork:install-llar`, and the per-site install endpoint are gone); `llar_enabled` survives only as a detected-state column so any straggler that still has LLAR active shows up in Weird Stats.
+`Site::gatekeeperEnabled()` / the `gatekeeperProtected()` scope: Companion installed, `gatekeeper` capability advertised, and a per-site `enabled: true` override or the fleet default. Weird Stats' coverage matrix, "Unprotected sites", and the WordPress Plugins tiles use it alongside `llar_enabled` and `wordfence_enabled`. Control can't install LLAR any more (removed in 1.10.1); `llar_enabled` survives as a detected-state column.
 
-## fail2ban & Review Queue Integration
+## fail2ban and the review queue
 
-Gatekeeper integrates directly into Clockwork Control's threat pipeline:
-- **Pull Ingest (`clockwork:pull-lockouts` / `clockwork:pull-llar-lockouts`)**: Polling Companion's signed HMAC REST endpoint `GET /wp-json/clockwork/v1/lockouts` pulls all active Gatekeeper lockouts.
-- **SpinupWP VPS Servers**: If `auto_ban_llar` is enabled on the server record, pulled lockouts immediately trigger `fail2ban-client set clockwork banip <ip>` over SSH and create a `BlockedIp` record (`decided_by: llar-auto` or `gatekeeper-auto`). If auto-ban is disabled, lockouts are placed into the **Review Queue** (`/bans/queue`) for human review.
-- **Pressable Managed Hosting**: Because Pressable is serverless and has no host SSH/fail2ban jail, Gatekeeper acts as the primary defense line by enforcing HTTP 429 application blocks directly, while streaming lockout telemetry into Control for fleet-wide repeat offender tracking.
+- `clockwork:pull-llar-lockouts` (alias `clockwork:pull-lockouts`, every 15 minutes inside the ingest window) pulls active Gatekeeper and legacy LLAR lockouts via `GET /wp-json/clockwork/v1/lockouts`.
+- Reported IPs are sanitized first (`SiteReportedIpFilter`): private/reserved and malformed addresses are dropped, and at most `CLOCKWORK_BANS_MAX_LOCKOUTS_PER_SITE` (200) rows per site per pull are accepted. Protected addresses (Cloudflare, fleet servers, Control's egress IPs) are never banned.
+- On a server with **auto-ban** on, a lockout is banned in the `clockwork` jail right away (`decided_by: llar-auto`); otherwise it goes to the [review queue](/docs/features/review-queue).
+- Pressable sites have no jail, so Gatekeeper's own 429 is the defence and lockouts only feed the queue's repeat-offender tracking.
 
+## Known limitations
+
+- **IPv6:** Gatekeeper reports a lockout as its **/64 network address**. Control bans that literal address, which does **not** cover the rest of the /64.
+- **Companion + Renegade on one site:** each failed login is counted twice (both engines see it), so the effective threshold is halved.
+- Trusted Proxies is site-local; Control doesn't push it.
+
+Related: [Review queue](/docs/features/review-queue), [Exploit Shield](/docs/features/exploit-shield), [Clockwork Renegade](/docs/features/clockwork-renegade).

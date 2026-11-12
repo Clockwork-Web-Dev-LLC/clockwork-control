@@ -36,8 +36,10 @@ use Throwable;
  *      as a per-site override *and then* push. Persisting matters: the
  *      nightly `clockwork:push-gatekeeper-settings` rebuilds the payload
  *      from fleet default + overrides, so a push without the override
- *      would be undone at 06:40 the next morning. The push also trips
- *      Companion's maybeDeactivateLegacyLlar() on the WordPress side.
+ *      would be undone at 06:40 the next morning. Enabling Gatekeeper
+ *      does not deactivate LLAR on the WordPress side (current Companion
+ *      releases leave it alone); step 3 is what removes it, and only
+ *      after the push succeeded.
  *
  *      Sites that never had LLAR get Companion but Gatekeeper stays off —
  *      enabling it there would introduce lockout behaviour the client

@@ -2,9 +2,10 @@
 title: A site is down — what now?
 section: Runbooks
 order: 10
-updated: 2026-09-02
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [runbook, uptime, incident, triage, pressable]
+tracks: [app/Services/Uptime/UptimeProber.php]
 ---
 
 You got a Mattermost/Slack alert that a site is down (or a client is asking). Triage path — start at step 1 and stop when you find the cause.
@@ -25,8 +26,10 @@ If the status card says `up` but the alert was real, the site recovered while yo
 
 Look at the Mattermost message. Two clues to pay attention to:
 
-- **HTTP code**. 502/503 = origin in trouble. 521 = Cloudflare can't reach origin (often this app banning a CF edge — see [Bad IP ban recovery](/docs/runbooks/bad-ip-ban-recovery)). 401/403 = "possibly a WAF block" — check whether the probe was rate-limited rather than the site being broken.
+- **HTTP code**. 502/503 = origin in trouble. (A 503 only counts as *maintenance* when the page is really a maintenance page — WordPress core's text, the Companion screen, a maintenance plugin, a `<title>` naming maintenance — or Control itself switched maintenance on. A proxy's 503 + `Retry-After` is a failure.) 521 = Cloudflare can't reach origin (often this app banning a CF edge — see [Bad IP ban recovery](/docs/runbooks/bad-ip-ban-recovery)).
+- **403 / 429 never page.** A 403 carrying a WAF/CDN/security-plugin signature counts as up; a 429, or a plain web-server 403 (which is also what an emptied or unreadable docroot returns), is **probe blocked** — neither up nor down, and ops gets a notice naming the status after a while. So a "probe blocked (403)" notice can mean the docroot is broken: look at it, don't just whitelist the prober.
 - **Server name**. If multiple sites on one server are down, jump to step 5 (server-level, not site-level).
+- **No down alerts at all, but an ops notice that the prober itself looks offline?** When at least half the run (minimum 5 sites) got no HTTP answer, or every control URL (`CLOCKWORK_UPTIME_CONTROL_URLS`) is unreachable too, Control assumes *its own* network is down: those failures change no site state and one throttled notice goes out instead of a storm of down alerts. Check Control's connectivity first.
 
 ## 3. Manually probe the site
 
@@ -47,10 +50,10 @@ Open `/servers/{id}`. Is the server card red? Yellow? Look at the sparklines:
 - **CPU pinned** — usually a runaway process or a traffic spike. SSH in, `top`, find the offender.
 - **Memory pinned** — likely OOM. Check `/var/log/syslog` for the kernel killing things.
 - **Disk full** — `df -h`. Most common cause: a runaway log file or an accumulated backup.
-- **Server unreachable over SSH** — DigitalOcean console, or contact SpinupWP support.
+- **Server unreachable over SSH** — DigitalOcean console, or contact SpinupWP support. Also check **Issues → Instance Not Running** (provider says off / suspended / locked) and whether SSH is refusing a changed host key (see [Server is red](/docs/runbooks/server-red)).
 
 > [!TIP]
-> **One-Click Triage with AiRemedy**: Click the **Diagnose with AiRemedy** button in the server header on `/servers/{id}`. AiRemedy will initiate an instant 3-step live radar probe (connectivity check, load telemetry collection, and root-cause AI triage) to analyze top CPU/RAM processes, journald crash traces, and suggest remediation without manual SSH investigation. See [Features → AiRemedy](/docs/features/ai-remedy).
+> **One-Click Triage with AiRemedy** (admins): Click the **Diagnose with AiRemedy** button in the server header on `/servers/{id}`. AiRemedy will initiate an instant 3-step live radar probe (connectivity check, load telemetry collection, and root-cause AI triage) to analyze top CPU/RAM processes, journald crash traces, and suggest remediation without manual SSH investigation. See [Features → AiRemedy](/docs/features/ai-remedy).
 
 If the server is fine but multiple sites on it are down, check whether the fail2ban jail is misbehaving (banning too aggressively).
 
@@ -80,6 +83,6 @@ If the site disappears entirely (404 from SpinupWP's edge), the site might have 
 
 ## When you're done
 
-- If the site is back up, our probe will catch it within one cycle (default 5 min) and post a recovery message to Mattermost.
+- If the site is back up, our probe will catch it within one cycle (default 5 min) and post a recovery message to chat. If the outage paged someone by SMS, the recovery SMS goes out too — including when the site went down → maintenance → up.
 - Add an `action_log` note at `/sites/{id}/overview` describing what happened. Future-you will thank present-you.
 - If the cause was systemic (CF rule, fail2ban misconfig), update the relevant runbook here so the next person finds it faster.

@@ -2,7 +2,7 @@
 title: Scheduler stuck
 section: Runbooks
 order: 50
-updated: 2026-10-15
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [runbook, scheduler, ops, incident]
 ---
@@ -118,7 +118,8 @@ The longer-cadence jobs catch up at their next scheduled tick.
 - `clockwork:scheduler-heartbeat` + the layout banner / Issues / chat path above — crontab cannot watch itself, so detection is on the next web request.
 - Optimistic UI updates show what *should* happen even if the drainer hasn't fired yet.
 - Recheck-state buttons on most pages let you force a probe.
-- Run-now buttons on `/settings/ingest`, `/settings/security-scans`, and `/settings/bill-com` let you bypass the schedule.
+- Run-now buttons on `/settings/ingest`, `/settings/security-scans`, and `/settings/bill-com` (the Bill.com ones are admin-only) let you bypass the schedule.
+- Failed bans aren't silently retried forever: an entry claimed by a `process-pending-bans` run that died is taken over after 10 minutes, and an AiRemedy run stuck in `executing` for 30 minutes is marked failed by the hourly `clockwork:ai-remedy-expire-unreviewed`.
 - The `last_polled_at` / `last_run_at` timestamps on cards display freshness directly, making stalled jobs immediately visible.
 
 ## When to escalate
