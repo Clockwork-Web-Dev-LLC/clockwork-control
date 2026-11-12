@@ -41,16 +41,42 @@ describe('HomepageBodyCheck', function () {
         expect((new HomepageBodyCheck)->evaluate($body))->toBeNull();
     });
 
-    it('skips the visible-length check but still flags fatals and missing keywords', function () {
+    it('skips the length check and the error signatures when the skip flag is set, but still checks a required keyword', function () {
         $spaShell = '<html><body><div id="root"></div><script src="/app.js"></script></body></html>';
-        $fatalShell = '<html><body><div id="root"></div>Fatal error: Uncaught Error in index.php</body></html>';
+        $fatalShell = '<html><body><div id="root"></div>Fatal error: Uncaught Error: boom in /var/www/index.php:3</body></html>';
         $keywordBody = str_repeat('Welcome to this site. ', 20);
 
         $check = new HomepageBodyCheck;
 
-        expect($check->evaluate($spaShell, skipVisibleLengthCheck: true))->toBeNull()
-            ->and($check->evaluate($fatalShell, skipVisibleLengthCheck: true))->toContain('Fatal error:')
-            ->and($check->evaluate($keywordBody, 'Acme Corp', skipVisibleLengthCheck: true))->toContain('required keyword');
+        expect($check->evaluate($spaShell, skipBodyChecks: true))->toBeNull()
+            ->and($check->evaluate($fatalShell, skipBodyChecks: true))->toBeNull()
+            ->and($check->evaluate($fatalShell))->not->toBeNull()
+            ->and($check->evaluate($keywordBody, 'Acme Corp', skipBodyChecks: true))->toContain('required keyword');
+    });
+
+    it('does not report a content page that merely mentions PHP or WordPress error text', function () {
+        $blog = '<html><body><h1>Our blog</h1>'
+            .str_repeat('<article><h2>Fixing "Allowed memory size exhausted" and "Maximum execution time" errors</h2><p>When WordPress says "There has been a critical error on this website", check the Fatal error: line in your log.</p></article>', 8)
+            .'</body></html>';
+
+        expect((new HomepageBodyCheck)->evaluate($blog))->toBeNull();
+    });
+
+    it('reports PHP fatal output in its real shapes', function (string $error) {
+        $page = '<html><body>'.str_repeat('Some header content here. ', 5).$error.'</body></html>';
+
+        expect((new HomepageBodyCheck)->evaluate($page))->toContain('error signature');
+    })->with([
+        'html display' => ['<br />'."\n".'<b>Fatal error</b>:  Allowed memory size of 134217728 bytes exhausted (tried to allocate 20480 bytes) in <b>/var/www/wp-includes/load.php</b> on line <b>12</b><br />'],
+        'uncaught exception' => ["PHP Fatal error:  Uncaught Error: Call to undefined function acme() in /var/www/wp-content/themes/acme/functions.php:42\nStack trace:\n#0 {main}"],
+        'parse error' => ['Parse error: syntax error, unexpected token "}" in /var/www/wp-config.php on line 90'],
+    ]);
+
+    it('reports the WordPress critical-error page by its wp_die markup', function () {
+        $page = '<html><body id="error-page"><div class="wp-die-message"><p>There has been a critical error on this website.</p></div>'
+            .str_repeat('<p>Learn more about troubleshooting WordPress.</p>', 20).'</body></html>';
+
+        expect((new HomepageBodyCheck)->evaluate($page))->toContain('There has been a critical error');
     });
 
     it('anchors fatal error signatures to prevent false positives on plain text', function () {
@@ -59,7 +85,7 @@ describe('HomepageBodyCheck', function () {
         expect((new HomepageBodyCheck)->evaluate($article))->toBeNull();
 
         // PHP fatal error with colon should trip
-        $fatal = str_repeat('Padding content for article. ', 10).'Fatal error: Uncaught Exception in index.php';
+        $fatal = str_repeat('Padding content for article. ', 10).'Fatal error: Uncaught Exception: boom in /var/www/index.php:7';
         expect((new HomepageBodyCheck)->evaluate($fatal))->toContain('Fatal error:');
     });
 });

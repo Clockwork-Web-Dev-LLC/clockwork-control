@@ -172,6 +172,8 @@ class UptimeProber
 
         // 2xx → up (subject to body check for WSOD, fatal errors, and required keyword).
         if ($status >= 200 && $status < 300) {
+            // $skipBodyLengthCheck is the site's "skip body check" flag: it
+            // now skips the error signatures as well as the length check.
             $bodyFailure = app(HomepageBodyCheck::class)->evaluate($body, $requireKeyword, $skipBodyLengthCheck);
             if ($bodyFailure !== null) {
                 return UptimeProbeResult::badStatus($status, $elapsed, $bodyFailure, $body, $xRobotsTag);
