@@ -59,6 +59,28 @@ abstract class WebhookChatNotifier implements ChatNotifier
         return (bool) $stored[$key];
     }
 
+    /**
+     * Make a value that came from a monitored site, a remote command or an
+     * HTTP response safe to place in a chat message. Such text is not ours:
+     * a plugin name, an error line or a header could otherwise ping the
+     * whole channel (`<!channel>`, `@here`, `@all`), plant a disguised link
+     * (`<https://evil|Click>` in Slack, `[x](url)` in Mattermost), or close
+     * a code block. Control characters are dropped and the value is
+     * truncated.
+     */
+    protected static function untrusted(?string $value, int $max = 300): string
+    {
+        $value = (string) $value;
+        $value = preg_replace('/[\x00-\x08\x0B-\x1F\x7F]/u', '', $value) ?? '';
+        $value = mb_strimwidth($value, 0, max(1, $max), '…');
+        $value = str_replace(['<', '>', '`'], ['‹', '›', "'"], $value);
+        // A zero-width space after "@" and between "](" keeps the text
+        // readable while stopping mentions and Markdown links.
+        $value = preg_replace('/@(channel|here|all|everyone)\b/iu', "@\u{200B}$1", $value) ?? $value;
+
+        return str_replace('](', "]\u{200B}(", $value);
+    }
+
     public function send(string $text, array $attachments = []): bool
     {
         $ns = $this->configNamespace();
@@ -124,9 +146,9 @@ abstract class WebhookChatNotifier implements ChatNotifier
             'fallback' => $title,
             'color' => '#cc3333',
             'title' => $title,
-            'text' => $blocked->llm_reasoning ?: $blocked->reason,
+            'text' => self::untrusted($blocked->llm_reasoning ?: $blocked->reason, 1000),
             'fields' => $fields,
-        ], fn ($v) => $v !== null && $v !== '' && $v !== []);
+        ], fn ($v) => $v !== '' && $v !== []);
 
         return $this->send($title, [$attachment]);
     }
@@ -257,8 +279,8 @@ abstract class WebhookChatNotifier implements ChatNotifier
         $fields = [
             ['title' => 'Site', 'value' => $site->domain, 'short' => true],
             ['title' => 'Server', 'value' => $site->server?->name ?? 'n/a', 'short' => true],
-            ['title' => 'Reason', 'value' => $reason, 'short' => true],
-            ['title' => 'Snippet', 'value' => $snippet, 'short' => false],
+            ['title' => 'Reason', 'value' => self::untrusted($reason, 200), 'short' => true],
+            ['title' => 'Snippet', 'value' => self::untrusted($snippet, 500), 'short' => false],
         ];
 
         $body = 'Search engine indexing is blocked on production! Google and other crawlers may drop pages from search results.';
@@ -319,11 +341,11 @@ abstract class WebhookChatNotifier implements ChatNotifier
             'fallback' => $title,
             'color' => '#cc3333',
             'title' => $title,
-            'text' => "The Companion plugin reports the contact form test is failing.\n\nReason: {$reason}",
+            'text' => "The Companion plugin reports the contact form test is failing.\n\nReason: ".self::untrusted($reason, 500),
             'fields' => array_values(array_filter([
                 ['title' => 'Site', 'value' => $site->domain, 'short' => true],
                 ['title' => 'Server', 'value' => $site->server?->name ?? 'n/a', 'short' => true],
-                $formId ? ['title' => 'Form', 'value' => $formId, 'short' => true] : null,
+                $formId ? ['title' => 'Form', 'value' => self::untrusted($formId, 100), 'short' => true] : null,
                 ['title' => 'Streak', 'value' => "{$streak} consecutive failures", 'short' => true],
             ])),
         ];
@@ -350,7 +372,7 @@ abstract class WebhookChatNotifier implements ChatNotifier
             'fields' => array_values(array_filter([
                 ['title' => 'Site', 'value' => $site->domain, 'short' => true],
                 ['title' => 'Server', 'value' => $site->server?->name ?? 'n/a', 'short' => true],
-                $formId ? ['title' => 'Form', 'value' => $formId, 'short' => true] : null,
+                $formId ? ['title' => 'Form', 'value' => self::untrusted($formId, 100), 'short' => true] : null,
             ])),
         ];
 
@@ -375,7 +397,7 @@ abstract class WebhookChatNotifier implements ChatNotifier
             'fallback' => $title,
             'color' => '#dda32a',
             'title' => $title,
-            'text' => "Clockwork can't reach the Companion mu-plugin on {$site->domain}.\n\n{$reason}",
+            'text' => "Clockwork can't reach the Companion mu-plugin on {$site->domain}.\n\n".self::untrusted($reason, 500),
             'fields' => [
                 ['title' => 'Site', 'value' => $site->domain, 'short' => true],
                 ['title' => 'Server', 'value' => $site->server?->name ?? 'n/a', 'short' => true],
@@ -429,7 +451,7 @@ abstract class WebhookChatNotifier implements ChatNotifier
         if (! $this->isEventEnabled('site_went_down')) {
             return false;
         }
-        $detail = $statusCode !== null ? "HTTP {$statusCode}" : ($error ?: 'unreachable');
+        $detail = $statusCode !== null ? "HTTP {$statusCode}" : ($error ? self::untrusted($error, 120) : 'unreachable');
         $title = sprintf(':red_circle: %s is unreachable (%s)', $site->domain, $detail);
 
         // Diagnosis summary trumps the generic copy when we have one — it's
@@ -452,7 +474,7 @@ abstract class WebhookChatNotifier implements ChatNotifier
                 ['title' => 'Site', 'value' => $site->domain, 'short' => true],
                 ['title' => 'Server', 'value' => $site->server !== null ? $site->server->name : 'n/a', 'short' => true],
                 $statusCode !== null ? ['title' => 'Status', 'value' => (string) $statusCode, 'short' => true] : null,
-                $error !== null ? ['title' => 'Detail', 'value' => mb_strimwidth($error, 0, 200, '…'), 'short' => false] : null,
+                $error !== null ? ['title' => 'Detail', 'value' => self::untrusted($error, 200), 'short' => false] : null,
                 $this->diagnosisField($diagnosis),
             ])),
         ];
@@ -474,7 +496,7 @@ abstract class WebhookChatNotifier implements ChatNotifier
             return null;
         }
         if (($diagnosis['error'] ?? null) !== null) {
-            return ['title' => 'Diagnosis', 'value' => 'SSH probe failed: '.mb_strimwidth((string) $diagnosis['error'], 0, 200, '…'), 'short' => false];
+            return ['title' => 'Diagnosis', 'value' => 'SSH probe failed: '.self::untrusted((string) $diagnosis['error'], 200), 'short' => false];
         }
 
         $lines = [];
@@ -488,7 +510,7 @@ abstract class WebhookChatNotifier implements ChatNotifier
         }
         if (! empty($diagnosis['recent_errors'])) {
             $tail = (string) $diagnosis['recent_errors'];
-            $lines[] = "Recent error log:\n```\n".mb_strimwidth($tail, 0, 800, '…')."\n```";
+            $lines[] = "Recent error log:\n```\n".self::untrusted($tail, 800)."\n```";
         }
 
         if ($lines === []) {
@@ -545,8 +567,8 @@ abstract class WebhookChatNotifier implements ChatNotifier
             ['title' => 'Site', 'value' => $site->domain, 'short' => true],
             ['title' => 'Server', 'value' => $site->server !== null ? $site->server->name : 'n/a', 'short' => true],
             $statusCode !== null ? ['title' => 'Status', 'value' => (string) $statusCode, 'short' => true] : null,
-            $retryAfter !== null ? ['title' => 'Retry-After', 'value' => (string) $retryAfter, 'short' => true] : null,
-            $reason !== null ? ['title' => 'Detail', 'value' => mb_strimwidth($reason, 0, 200, '…'), 'short' => false] : null,
+            $retryAfter !== null ? ['title' => 'Retry-After', 'value' => self::untrusted($retryAfter, 64), 'short' => true] : null,
+            $reason !== null ? ['title' => 'Detail', 'value' => self::untrusted($reason, 200), 'short' => false] : null,
         ];
 
         $attachment = [
@@ -619,7 +641,7 @@ abstract class WebhookChatNotifier implements ChatNotifier
                 ['title' => 'Site', 'value' => $site->domain, 'short' => true],
                 ['title' => 'Server', 'value' => $site->server !== null ? $site->server->name : 'n/a', 'short' => true],
                 ['title' => 'Blocked for', 'value' => $duration, 'short' => true],
-                $retryAfter !== null ? ['title' => 'Retry-After', 'value' => mb_strimwidth($retryAfter, 0, 64, '…'), 'short' => true] : null,
+                $retryAfter !== null ? ['title' => 'Retry-After', 'value' => self::untrusted($retryAfter, 64), 'short' => true] : null,
             ])),
         ];
 
@@ -640,14 +662,14 @@ abstract class WebhookChatNotifier implements ChatNotifier
             return false;
         }
         $domain = $site->domain;
-        $slug = $job->target_slug ?? '(no slug)';
+        $slug = self::untrusted($job->target_slug ?? '(no slug)', 100);
         $before = $job->before_version ?: '?';
         $target = $job->target_version ?: '?';
 
         // Trim error to ~280 chars so the card stays scannable; the full
         // error stays in plugin_update_jobs.error and the morning summary email.
         $errorExcerpt = $job->error
-            ? mb_strimwidth((string) $job->error, 0, 280, '…')
+            ? self::untrusted((string) $job->error, 280)
             : 'no error message captured';
 
         $title = sprintf(':rotating_light: Auto-update failed: %s on %s', $slug, $domain);
@@ -675,7 +697,7 @@ abstract class WebhookChatNotifier implements ChatNotifier
             return false;
         }
         $domain = $site->domain;
-        $name = $job->target_name ?: ($job->target_slug ?? 'target');
+        $name = self::untrusted($job->target_name ?: ($job->target_slug ?? 'target'), 100);
         $kind = $job->target_kind ?? 'plugin';
         $title = sprintf(':pause_button: Paused automatic updates: %s on %s after %d failures', $name, $domain, $failures);
         $attachment = [
@@ -685,9 +707,9 @@ abstract class WebhookChatNotifier implements ChatNotifier
             'text' => sprintf('Automatic updates for %s were paused on %s after failing %d nightly runs in a row.', $name, $domain, $failures),
             'fields' => [
                 ['title' => 'Site', 'value' => $domain, 'short' => true],
-                ['title' => ucfirst($kind), 'value' => (string) $job->target_slug, 'short' => true],
+                ['title' => ucfirst($kind), 'value' => self::untrusted((string) $job->target_slug, 100), 'short' => true],
                 ['title' => 'Failures', 'value' => (string) $failures, 'short' => true],
-                ['title' => 'Last Error', 'value' => mb_strimwidth((string) ($job->error ?? 'unknown'), 0, 140, '…'), 'short' => true],
+                ['title' => 'Last Error', 'value' => self::untrusted((string) ($job->error ?? 'unknown'), 140), 'short' => true],
             ],
         ];
 
@@ -758,12 +780,7 @@ abstract class WebhookChatNotifier implements ChatNotifier
         $shownLimit = 10;
 
         $lines = array_map(
-            fn (string $p) => '• `'.mb_strimwidth(
-                str_replace(['`', '<', '>'], ["'", '‹', '›'], preg_replace('/[\x00-\x1F\x7F]/u', '', $p) ?? $p),
-                0,
-                200,
-                '…',
-            ).'`',
+            fn (string $p) => '• `'.self::untrusted($p, 200).'`',
             array_slice($paths, 0, $shownLimit),
         );
         if ($count > $shownLimit) {
@@ -806,7 +823,7 @@ abstract class WebhookChatNotifier implements ChatNotifier
             'title' => $title,
             'text' => "The offsite backup relay droplet hasn't reported a new run — check the droplet's crontab, AWS credentials, and Pressable API status.",
             'fields' => [
-                ['title' => 'Last run', 'value' => $lastRunAt?->format('M j, Y H:i').' ('.$lastRunAt?->diffForHumans().')' ?? 'never', 'short' => true],
+                ['title' => 'Last run', 'value' => $lastRunAt !== null ? $lastRunAt->format('M j, Y H:i').' ('.$lastRunAt->diffForHumans().')' : 'never', 'short' => true],
                 ['title' => 'Expected cadence', 'value' => 'Sun + Wed', 'short' => true],
             ],
         ];
@@ -847,7 +864,7 @@ abstract class WebhookChatNotifier implements ChatNotifier
             'fallback' => $title,
             'color' => '#cc3333',
             'title' => $title,
-            'text' => $reason,
+            'text' => self::untrusted($reason, 1000),
             'fields' => [
                 ['title' => 'Server', 'value' => $server->name, 'short' => true],
                 ['title' => 'Hostname', 'value' => $server->hostname, 'short' => true],
@@ -878,7 +895,7 @@ abstract class WebhookChatNotifier implements ChatNotifier
             'fallback' => $title,
             'color' => '#cc3333',
             'title' => $title,
-            'text' => "com.clockwork.queue crashed and the watchdog's own restart attempt also failed. Every queued job (plugin updates, malware scans, etc.) is stuck until this is fixed by hand.\n\n{$reason}",
+            'text' => "com.clockwork.queue crashed and the watchdog's own restart attempt also failed. Every queued job (plugin updates, malware scans, etc.) is stuck until this is fixed by hand.\n\n".self::untrusted($reason, 1000),
         ];
 
         return $this->send($title, [$attachment]);
@@ -945,7 +962,7 @@ abstract class WebhookChatNotifier implements ChatNotifier
             'fallback' => $title,
             'color' => '#cc3333',
             'title' => $title,
-            'text' => $reason ?: 'Server entered RED status in cloud metrics. CPU or system load is exceeding safety thresholds.',
+            'text' => $reason ? self::untrusted($reason, 1000) : 'Server entered RED status in cloud metrics. CPU or system load is exceeding safety thresholds.',
             'fields' => $fields,
         ];
 
