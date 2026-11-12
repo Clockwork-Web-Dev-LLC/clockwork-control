@@ -68,6 +68,14 @@ function airFakeSsh(array &$executed, array $exitCodes = []): void
 
         return "ok: {$cmd}";
     });
+    // Privileged (sudo) commands go through SshClient::runPrivileged(): exec
+    // without reading, password on stdin, then read until the channel closes.
+    $session->shouldReceive('write')->andReturnUsing(function ($data) use (&$executed) {
+        $executed['stdin'] = ($executed['stdin'] ?? '').$data;
+    });
+    $session->shouldReceive('sendEOF');
+    $session->shouldReceive('read')->andReturn(true);
+    $session->shouldReceive('isTimeout')->andReturn(false);
     $session->shouldReceive('getExitStatus')->andReturnUsing(function () use (&$last, $exitCodes) {
         return $exitCodes[$last] ?? 0;
     });
@@ -328,8 +336,11 @@ test('sudo commands use the stored sudo password without it appearing in logs or
         ],
     ])->assertOk();
 
-    // sudo command is wrapped: password via env var, fed to `sudo -S`, NOPASSWD fallback first.
-    expect($executed[0])->toStartWith("CW_SUDO_PW='correct-horse-battery' bash -c ");
+    // sudo command is wrapped: password on stdin (never in the command string),
+    // fed to `sudo -S`, NOPASSWD fallback first.
+    expect($executed[0])->toStartWith('bash -c ');
+    expect($executed[0])->not->toContain('correct-horse-battery');
+    expect($executed['stdin'])->toBe("correct-horse-battery\n");
     expect($executed[0])->toContain('sudo -n true');
     expect($executed[0])->toContain('sudo -S -p');
     expect($executed[0])->toContain('systemctl reload php8.3-fpm');

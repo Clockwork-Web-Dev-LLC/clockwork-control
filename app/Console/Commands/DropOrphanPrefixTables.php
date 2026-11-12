@@ -162,13 +162,8 @@ class DropOrphanPrefixTables extends Command
             escapeshellarg($script),
             $sentinel,
         );
-        $cmd = sprintf(
-            'CW_SUDO_PW=%s bash -c %s',
-            escapeshellarg((string) $site->server->ssh_password),
-            escapeshellarg($inner),
-        );
 
-        $raw = $ssh->exec($site->server, $cmd);
+        $raw = $ssh->execPrivileged($site->server, $inner);
 
         $exit = -1;
         if (preg_match('/'.$sentinel.':(\d+)/', $raw, $m)) {

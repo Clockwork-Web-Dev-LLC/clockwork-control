@@ -188,14 +188,8 @@ class ScanWp7Truncation extends Command
             escapeshellarg($wpPath),
         );
 
-        $cmd = sprintf(
-            'CW_SUDO_PW=%s bash -c %s 2>&1',
-            escapeshellarg((string) $server->ssh_password),
-            escapeshellarg($script),
-        );
-
         try {
-            $out = (string) $ssh->exec($server, $cmd, 180);
+            $out = (string) $ssh->execPrivileged($server, $script, 180);
         } catch (Throwable $e) {
             return ['ok' => false, 'version' => $version, 'error' => 'ssh exec failed: '.$e->getMessage()];
         }

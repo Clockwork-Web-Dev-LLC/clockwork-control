@@ -126,12 +126,7 @@ class WpConfigConstantInjector
                 ? ' -u '.escapeshellarg($siteUser)
                 : '';
             $script = 'printf "%s\n" "$CW_SUDO_PW" | sudo -S -p ""'.$userFlag.' sh -c \'test ! -L "$1" && cat "$1"\' _ '.$escaped.' 2>/dev/null';
-            $cmd = sprintf(
-                'CW_SUDO_PW=%s bash -c %s',
-                escapeshellarg((string) $site->server->ssh_password),
-                escapeshellarg($script),
-            );
-            $contents = $this->ssh->exec($site->server, $cmd);
+            $contents = $this->ssh->execPrivileged($site->server, $script);
         }
 
         if ($contents === '') {
@@ -210,13 +205,8 @@ class WpConfigConstantInjector
         $pw = $site->server->ssh_password;
         if ($pw) {
             $script = 'printf "%s\n" "$CW_SUDO_PW" | sudo -S -p "" -u '.escapeshellarg($siteUser).' bash -c '.escapeshellarg($shellCmd);
-            $wrapped = sprintf(
-                'CW_SUDO_PW=%s bash -c %s',
-                escapeshellarg((string) $pw),
-                escapeshellarg($script),
-            );
 
-            return $this->ssh->exec($site->server, $wrapped);
+            return $this->ssh->execPrivileged($site->server, $script);
         }
 
         return $this->ssh->exec($site->server, 'sudo -n -u '.escapeshellarg($siteUser).' bash -c '.escapeshellarg($shellCmd));
@@ -224,21 +214,16 @@ class WpConfigConstantInjector
 
     /**
      * Wrap a shell command so it runs as root. Uses `printf | sudo -S` with
-     * the password in an env var so the secret never appears in the process
-     * list. Falls back to `sudo -n` (passwordless) if no ssh_password is set.
+     * the password delivered on stdin (SshClient::execPrivileged) so the
+     * secret never appears in the process list. Falls back to `sudo -n` (passwordless) if no ssh_password is set.
      */
     private function execAsRoot(Site $site, string $shellCmd): string
     {
         $pw = $site->server->ssh_password;
         if ($pw) {
             $script = 'printf "%s\n" "$CW_SUDO_PW" | sudo -S bash -c '.escapeshellarg($shellCmd);
-            $wrapped = sprintf(
-                'CW_SUDO_PW=%s bash -c %s',
-                escapeshellarg((string) $pw),
-                escapeshellarg($script),
-            );
 
-            return $this->ssh->exec($site->server, $wrapped);
+            return $this->ssh->execPrivileged($site->server, $script);
         }
 
         return $this->ssh->exec($site->server, 'sudo -n bash -c '.escapeshellarg($shellCmd));

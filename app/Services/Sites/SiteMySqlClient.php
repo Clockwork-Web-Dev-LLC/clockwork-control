@@ -97,26 +97,23 @@ class SiteMySqlClient
             $dbPort,
         );
 
-        // base64-encode so the credentials transit the SSH command line as opaque bytes.
-        $encoded = base64_encode($defaults);
-
-        // Build a remote shell pipeline that:
-        //  1. writes the defaults to a 600-mode tempfile
+        // The defaults file travels on the remote shell's stdin, never in the
+        // command string (sshd runs that as `sh -c "<string>"`, readable by
+        // any local user in /proc/<pid>/cmdline while it runs). The remote
+        // script:
+        //  1. writes stdin to a 600-mode tempfile (umask before mktemp)
         //  2. runs mysql --defaults-file=$TMP --disable-local-infile -B -e "$SQL" -- "$DB"
         //  3. removes the tempfile (trap covers errors)
         // -B = batch (TSV) output, NULLs become "NULL".
         $remoteScript = sprintf(
-            'set -e; TMP=$(mktemp); chmod 600 "$TMP"; trap \'rm -f "$TMP"\' EXIT; '
-            .'printf %%s %s | base64 -d > "$TMP"; '
-            .'mysql --defaults-file="$TMP" --disable-local-infile -B -e %s -- %s',
-            escapeshellarg($encoded),
+            'set -e; umask 077; TMP=$(mktemp); trap \'rm -f "$TMP"\' EXIT; '
+            .'cat > "$TMP"; '
+            .'mysql --defaults-file="$TMP" --disable-local-infile -B -e %s -- %s 2>&1',
             escapeshellarg($sql),
             escapeshellarg((string) $site->db_name),
         );
 
-        $cmd = sprintf('bash -c %s 2>&1', escapeshellarg($remoteScript));
-
-        $output = $this->ssh->exec($site->server, $cmd);
+        $output = $this->ssh->execWithStdin($site->server, $remoteScript, $defaults);
 
         // Detect mysql client errors. The CLI prints "ERROR ..." to stderr, which we've
         // merged via 2>&1. Treat any line starting with ERROR as a hard failure.

@@ -8,9 +8,9 @@ use App\Services\Ssh\SshClient;
 /**
  * Run `apt-get update && upgrade && autoremove` over SSH, optionally schedule a reboot.
  *
- * Mirrors the Fail2banProvisioner pattern: a self-contained bash script staged on the
- * remote host, with sudo password supplied via an env var so it never appears on the
- * command line or inside heredocs.
+ * Mirrors the Fail2banProvisioner pattern: a self-contained bash script run through
+ * SshClient::runPrivileged(), which supplies the sudo password on stdin so it never
+ * appears on the command line or inside heredocs.
  *
  * Long-running by design — apt-get upgrade can take 1–3 minutes depending on the package
  * set. Caller should run this off the request path (e.g. via clockwork:process-server-updates).
@@ -53,16 +53,14 @@ class ServerUpdater
             $rebootArg = $rebootAtHHMM;
         }
 
-        $script = $this->buildScript();
-        $cmd = sprintf(
-            'CW_SUDO_PW=%s CW_REBOOT_AT=%s CW_ALWAYS_REBOOT=%s bash -c %s 2>&1',
-            escapeshellarg((string) $server->ssh_password),
+        $script = sprintf(
+            "CW_REBOOT_AT=%s\nCW_ALWAYS_REBOOT=%s\n%s",
             escapeshellarg($rebootArg),
             $alwaysReboot ? '1' : '0',
-            escapeshellarg($script),
+            $this->buildScript(),
         );
 
-        $output = (string) $session->exec($cmd);
+        $output = SshClient::runPrivileged($session, $server->ssh_password, $script, 600);
         $session->disconnect();
 
         $aptOk = str_contains($output, 'STATUS: update-complete');
@@ -104,7 +102,8 @@ class ServerUpdater
 
     protected function buildScript(): string
     {
-        // CW_SUDO_PW + CW_REBOOT_AT are passed via env. Sentinel strings (STATUS:, REBOOT_REQUIRED:,
+        // $CW_SUDO_PW arrives on stdin (SshClient::runPrivileged); CW_REBOOT_AT
+        // and CW_ALWAYS_REBOOT are set by update() above the script. Sentinel strings (STATUS:, REBOOT_REQUIRED:,
         // REBOOT_SCHEDULED:) tell the PHP side what happened — easier than exit-code parsing
         // when there are multiple post-conditions to convey.
         return <<<'BASH'
@@ -235,18 +234,10 @@ class ServerUpdater
             ];
         }
 
-        $session->setTimeout(30);
-
         $when = $atHHMM ?? '+1';
-        $script = $this->buildRebootScript();
-        $cmd = sprintf(
-            'CW_SUDO_PW=%s CW_REBOOT_WHEN=%s bash -c %s 2>&1',
-            escapeshellarg((string) $server->ssh_password),
-            escapeshellarg($when),
-            escapeshellarg($script),
-        );
+        $script = 'CW_REBOOT_WHEN='.escapeshellarg($when)."\n".$this->buildRebootScript();
 
-        $output = (string) $session->exec($cmd);
+        $output = SshClient::runPrivileged($session, $server->ssh_password, $script, 30);
         $session->disconnect();
 
         $ok = str_contains($output, 'STATUS: reboot-scheduled');
@@ -274,8 +265,6 @@ class ServerUpdater
             return ['ok' => false, 'output' => '', 'message' => 'SSH connect failed: '.$e->getMessage()];
         }
 
-        $session->setTimeout(15);
-
         $script = <<<'BASH'
         #!/usr/bin/env bash
         if sudo -n true 2>/dev/null; then
@@ -286,13 +275,7 @@ class ServerUpdater
         echo "STATUS: cancel-issued"
         BASH;
 
-        $cmd = sprintf(
-            'CW_SUDO_PW=%s bash -c %s 2>&1',
-            escapeshellarg((string) $server->ssh_password),
-            escapeshellarg($script),
-        );
-
-        $output = (string) $session->exec($cmd);
+        $output = SshClient::runPrivileged($session, $server->ssh_password, $script, 15);
         $session->disconnect();
 
         return [

@@ -60,19 +60,19 @@ describe('clockwork:diagnose-companion-install — healthy site', function () {
         ]);
 
         $this->mock(SshClient::class, function ($mock) use ($site) {
-            $mock->shouldReceive('exec')
+            $mock->shouldReceive('execPrivileged')
                 ->withArgs(fn (Server $s, string $cmd) => $s->is($site->server) && str_contains($cmd, 'option get siteurl'))
                 ->andReturn(diagProbeOutput('https://healthy-site.example', 0));
 
-            $mock->shouldReceive('exec')
+            $mock->shouldReceive('execPrivileged')
                 ->withArgs(fn (Server $s, string $cmd) => str_contains($cmd, 'which wp'))
                 ->andReturn(diagProbeOutput("/usr/local/bin/wp\nWP-CLI 2.9.0", 0));
 
-            $mock->shouldReceive('exec')
+            $mock->shouldReceive('execPrivileged')
                 ->withArgs(fn (Server $s, string $cmd) => str_contains($cmd, 'table_prefix'))
                 ->andReturn(diagProbeOutput("\$table_prefix = 'wp_';", 0));
 
-            $mock->shouldReceive('exec')
+            $mock->shouldReceive('execPrivileged')
                 ->withArgs(fn (Server $s, string $cmd) => str_contains($cmd, 'db query'))
                 ->andReturn(diagProbeOutput('sharedsecretvalue1234', 0));
         });
@@ -105,19 +105,19 @@ describe('clockwork:diagnose-companion-install — broken site (Cluster 1: wp-cl
         ]);
 
         $this->mock(SshClient::class, function ($mock) {
-            $mock->shouldReceive('exec')
+            $mock->shouldReceive('execPrivileged')
                 ->withArgs(fn (Server $s, string $cmd) => str_contains($cmd, 'option get siteurl'))
                 ->andReturn(diagProbeOutput('Error: wp-cli not found', 1));
 
-            $mock->shouldReceive('exec')
+            $mock->shouldReceive('execPrivileged')
                 ->withArgs(fn (Server $s, string $cmd) => str_contains($cmd, 'which wp'))
                 ->andReturn(diagProbeOutput('(no wp at /usr/local/bin/wp)', 0));
 
-            $mock->shouldReceive('exec')
+            $mock->shouldReceive('execPrivileged')
                 ->withArgs(fn (Server $s, string $cmd) => str_contains($cmd, 'table_prefix'))
                 ->andReturn(diagProbeOutput('', 1));
 
-            $mock->shouldReceive('exec')
+            $mock->shouldReceive('execPrivileged')
                 ->withArgs(fn (Server $s, string $cmd) => str_contains($cmd, 'db query'))
                 ->andReturn(diagProbeOutput('', 1));
         });
@@ -150,19 +150,19 @@ describe('clockwork:diagnose-companion-install — broken site (table_prefix mis
         ]);
 
         $this->mock(SshClient::class, function ($mock) {
-            $mock->shouldReceive('exec')
+            $mock->shouldReceive('execPrivileged')
                 ->withArgs(fn (Server $s, string $cmd) => str_contains($cmd, 'option get siteurl'))
                 ->andReturn(diagProbeOutput('https://prefix-mismatch.example', 0));
 
-            $mock->shouldReceive('exec')
+            $mock->shouldReceive('execPrivileged')
                 ->withArgs(fn (Server $s, string $cmd) => str_contains($cmd, 'which wp'))
                 ->andReturn(diagProbeOutput("/usr/local/bin/wp\nWP-CLI 2.9.0", 0));
 
-            $mock->shouldReceive('exec')
+            $mock->shouldReceive('execPrivileged')
                 ->withArgs(fn (Server $s, string $cmd) => str_contains($cmd, 'table_prefix'))
                 ->andReturn(diagProbeOutput("\$table_prefix = 'wpxyz_';", 0));
 
-            $mock->shouldReceive('exec')
+            $mock->shouldReceive('execPrivileged')
                 ->withArgs(fn (Server $s, string $cmd) => str_contains($cmd, 'db query'))
                 ->andReturn(diagProbeOutput('', 1));
         });

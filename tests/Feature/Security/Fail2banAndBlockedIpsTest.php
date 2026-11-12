@@ -9,8 +9,7 @@ use App\Services\Fail2ban\Fail2banProvisioner;
 use App\Services\Fail2ban\IgnoreIpListBuilder;
 use App\Services\Ssh\SshClient;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
-use Mockery\MockInterface;
-use phpseclib3\Net\SSH2;
+use Tests\Fixtures\FakeSsh2;
 
 /*
 |--------------------------------------------------------------------------
@@ -45,15 +44,6 @@ use phpseclib3\Net\SSH2;
 |     written. There is no "still mark it banned locally" fallback.
 */
 
-function mockSshSession(): MockInterface
-{
-    $session = Mockery::mock(SSH2::class);
-    $session->shouldReceive('setTimeout')->zeroOrMoreTimes();
-    $session->shouldReceive('disconnect')->zeroOrMoreTimes();
-
-    return $session;
-}
-
 function fail2banServer(array $overrides = []): Server
 {
     return Server::factory()->create(array_merge([
@@ -73,21 +63,7 @@ describe('Fail2banProvisioner::provision()', function () {
     it('connects via SshClient, execs the provisioning script, and reports success on STATUS: provisioned', function () {
         $server = fail2banServer();
 
-        $session = mockSshSession();
-        $session->shouldReceive('exec')
-            ->once()
-            ->with(Mockery::on(function (string $cmd) {
-                // Reasonable assertions on the exec'd command without pinning
-                // the full heredoc: it runs bash with the sudo password env
-                // var, and carries the fail2ban-specific markers the real
-                // buildScript() emits.
-                return str_contains($cmd, 'CW_SUDO_PW=')
-                    && str_contains($cmd, 'bash -c')
-                    && str_contains($cmd, 'fail2ban-client')
-                    && str_contains($cmd, 'clockwork.local')
-                    && str_ends_with(trim($cmd), '2>&1');
-            }))
-            ->andReturn("[clockwork] Restarting fail2ban service\n[clockwork] STATUS: provisioned");
+        $session = new FakeSsh2(fn () => "[clockwork] Restarting fail2ban service\n[clockwork] STATUS: provisioned");
 
         $this->mock(SshClient::class)
             ->shouldReceive('connect')
@@ -96,6 +72,17 @@ describe('Fail2banProvisioner::provision()', function () {
             ->andReturn($session);
 
         $result = app(Fail2banProvisioner::class)->provision($server);
+
+        // Reasonable assertions on the exec'd command without pinning the
+        // full heredoc: it runs bash, carries the fail2ban-specific markers
+        // the real buildScript() emits, and never contains the sudo
+        // password, which goes in on stdin instead.
+        expect($session->commands)->toHaveCount(1);
+        expect($session->commands[0])->toStartWith('bash -c ')
+            ->toContain('fail2ban-client')
+            ->toContain('clockwork.local')
+            ->not->toContain('stored-ssh-password');
+        expect($session->stdinWrites)->toBe(["stored-ssh-password\n"]);
 
         expect($result['ok'])->toBeTrue();
         expect($result['already_provisioned'])->toBeFalse();
@@ -110,10 +97,7 @@ describe('Fail2banProvisioner::provision()', function () {
     it('reports already_provisioned=true and a distinct message on STATUS: already-provisioned', function () {
         $server = fail2banServer();
 
-        $session = mockSshSession();
-        $session->shouldReceive('exec')->once()->andReturn(
-            "[clockwork] Jail 'clockwork' is loaded:\n[clockwork] STATUS: already-provisioned"
-        );
+        $session = new FakeSsh2(fn () => "[clockwork] Jail 'clockwork' is loaded:\n[clockwork] STATUS: already-provisioned");
 
         $this->mock(SshClient::class)->shouldReceive('connect')->once()->andReturn($session);
 
@@ -149,10 +133,7 @@ describe('Fail2banProvisioner::provision()', function () {
     it('returns ok:false without throwing when the remote script output has no STATUS: provisioned marker', function () {
         $server = fail2banServer();
 
-        $session = mockSshSession();
-        $session->shouldReceive('exec')->once()->andReturn(
-            "[clockwork] ERROR: sudo authentication failed.\n"
-        );
+        $session = new FakeSsh2(fn () => "[clockwork] ERROR: sudo authentication failed.\n");
 
         $this->mock(SshClient::class)->shouldReceive('connect')->once()->andReturn($session);
 

@@ -75,14 +75,8 @@ class WpPluginDetector
             $sentinel,
         );
 
-        $cmd = sprintf(
-            'CW_SUDO_PW=%s bash -c %s',
-            escapeshellarg((string) $site->server->ssh_password),
-            escapeshellarg($inner),
-        );
-
         try {
-            $raw = $this->ssh->exec($site->server, $cmd);
+            $raw = $this->ssh->execPrivileged($site->server, $inner);
         } catch (\Throwable $e) {
             return [
                 'result' => self::RESULT_FAILED,

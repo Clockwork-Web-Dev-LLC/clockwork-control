@@ -27,18 +27,20 @@ function w7Server(): Server
 function w7MockSsh(string $findOutput = "0\n", ?string $versionOutput = null, ?string $repairOutput = null): void
 {
     test()->mock(SshClient::class, function ($mock) use ($findOutput, $versionOutput, $repairOutput) {
-        $mock->shouldReceive('exec')->andReturnUsing(function ($server, $cmd, $timeout = null) use ($findOutput, $versionOutput, $repairOutput) {
+        $mock->shouldReceive('exec')->andReturnUsing(function ($server, $cmd, $timeout = null) use ($findOutput, $versionOutput) {
             if (str_contains($cmd, 'wc -l')) {
                 return $findOutput;
             }
             if (str_contains($cmd, 'wp_version')) {
                 return $versionOutput ?? "\$wp_version = '7.0.1';\n";
             }
-            if (str_starts_with($cmd, 'CW_SUDO_PW=')) {
-                return $repairOutput ?? "BACKUP=/sites/x/wp-includes/php-ai-client.bak.20260828\nVERIFY_OK\n";
-            }
 
             return '';
+        });
+        $mock->shouldReceive('execPrivileged')->andReturnUsing(function ($server, $script) use ($repairOutput) {
+            expect($script)->not->toContain('super-secret');
+
+            return $repairOutput ?? "BACKUP=/sites/x/wp-includes/php-ai-client.bak.20260828\nVERIFY_OK\n";
         });
     });
 }

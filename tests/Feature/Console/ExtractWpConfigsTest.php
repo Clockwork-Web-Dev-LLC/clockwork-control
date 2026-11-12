@@ -76,11 +76,13 @@ describe('clockwork:extract-wp-configs — real extraction through a mocked SSH 
     it('counts an unreadable wp-config.php as failed and exits FAILURE, without touching db_password', function () {
         $site = wpConfigSite();
 
-        // 4 calls: the two wpConfigPath() existence probes (both "not found"),
-        // then the plain `cat` and the sudo fallback, both returning empty
-        // output — WpConfigExtractor throws, the command catches it and
-        // tallies failed.
-        $this->mock(SshClient::class)->shouldReceive('exec')->times(4)->andReturn('');
+        // The two wpConfigPath() existence probes (both "not found") and the
+        // plain `cat`, then the sudo fallback, all returning empty output —
+        // WpConfigExtractor throws, the command catches it and tallies failed.
+        $this->mock(SshClient::class, function ($mock) {
+            $mock->shouldReceive('exec')->times(3)->andReturn('');
+            $mock->shouldReceive('execPrivileged')->once()->andReturn('');
+        });
 
         $this->artisan('clockwork:extract-wp-configs')
             ->expectsOutputToContain('Extracted: 0, skipped: 0, failed: 1')

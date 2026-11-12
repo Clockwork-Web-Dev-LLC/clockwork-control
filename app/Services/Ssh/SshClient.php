@@ -5,6 +5,9 @@ namespace App\Services\Ssh;
 use App\Models\Server;
 use App\Support\EnvCredentialManager;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
+use Modules\Core\Support\SshHostKey;
+use Modules\Core\Support\SshHostKeyMismatch;
 use phpseclib3\Crypt\PublicKeyLoader;
 use phpseclib3\Net\SSH2;
 use RuntimeException;
@@ -61,42 +64,26 @@ class SshClient
             throw new RuntimeException("Server #{$server->id} has an invalid hostname.");
         }
 
-        $connectTimeout = $this->connectTimeout;
-        $execTimeout = $this->execTimeout;
-        $port = $server->ssh_port ?: 22;
-
-        // TCP pre-flight: when a server has been deleted at the cloud
-        // provider (or firewalled into oblivion), phpseclib's connect can
-        // still hang far past its $connectTimeout because the OS keeps
-        // retrying the SYN against a black-holed route. PHP's
-        // max_execution_time then kills the whole request before the
-        // try/catch upstream can recover. A short fsockopen probe fails
-        // fast in that case (~2s) and lets the upstream catch run.
-        $preflightTimeout = $this->preflightTimeout;
-        $preflight = @fsockopen($server->hostname, $port, $errno, $errstr, $preflightTimeout);
-        if ($preflight === false) {
-            throw new RuntimeException(
-                "Cannot reach {$server->ssh_user}@{$server->hostname}:{$port} — TCP connect failed in {$preflightTimeout}s ({$errstr}). Server may be deleted, firewalled, or down."
-            );
-        }
-        fclose($preflight);
-
-        $ssh = new SSH2($server->hostname, $port, $connectTimeout);
-        $ssh->setTimeout($execTimeout);
+        $ssh = $this->openUnauthenticated($server);
+        $this->verifyHostKey($server, $ssh);
 
         // Try per-server key.
         if ($server->ssh_private_key !== null && $server->ssh_private_key !== '') {
             $methodsTried[] = 'per-server key';
+            $loggedIn = false;
             try {
                 $key = PublicKeyLoader::load($server->ssh_private_key);
-                if ($ssh->login($server->ssh_user, $key)) {
-                    $this->markOk($server);
-
-                    return $ssh;
+                $loggedIn = $ssh->login($server->ssh_user, $key);
+                if (! $loggedIn) {
+                    $errors[] = 'per-server key rejected';
                 }
-                $errors[] = 'per-server key rejected';
             } catch (\Throwable $e) {
                 $errors[] = 'per-server key load failed: '.$e->getMessage();
+            }
+            if ($loggedIn) {
+                $this->afterLogin($server, $ssh);
+
+                return $ssh;
             }
         }
 
@@ -105,7 +92,7 @@ class SshClient
         if ($defaultKey !== null) {
             $methodsTried[] = 'default key ('.$this->defaultKeyPath.')';
             if ($ssh->login($server->ssh_user, $defaultKey)) {
-                $this->markOk($server);
+                $this->afterLogin($server, $ssh);
 
                 return $ssh;
             }
@@ -116,7 +103,7 @@ class SshClient
         if ($server->ssh_password !== null && $server->ssh_password !== '') {
             $methodsTried[] = 'password';
             if ($ssh->login($server->ssh_user, $server->ssh_password)) {
-                $this->markOk($server);
+                $this->afterLogin($server, $ssh);
 
                 return $ssh;
             }
@@ -235,6 +222,261 @@ class SshClient
                 'message' => $e->getMessage(),
             ];
         }
+    }
+
+    /**
+     * Run a script that needs the stored sudo password, as `bash -c`, and
+     * return its combined output.
+     *
+     * The password is written to the remote process's stdin after the exec
+     * request, never put in the command string: sshd runs the exec string as
+     * `$SHELL -c "<string>"`, so anything in it sits in /proc/<pid>/cmdline,
+     * readable by every local user (including each tenant's PHP) for as long
+     * as the command runs. The script starts with `IFS= read -r CW_SUDO_PW`,
+     * so `$CW_SUDO_PW` is an ordinary, unexported shell variable inside it and
+     * reaches sudo through `printf`/`echo`, which are bash builtins and so
+     * never appear in a process list either. $stdin (if any) follows the
+     * password line for the script to read; then stdin is closed, so nothing
+     * in the script can block waiting on it.
+     *
+     * A server whose SSH user needs no password gets an empty line; scripts
+     * already try `sudo -n` first.
+     */
+    public function execPrivileged(Server $server, string $script, ?int $timeoutSeconds = null, bool $throwOnTimeout = false, string $stdin = ''): string
+    {
+        $ssh = $this->connect($server);
+
+        try {
+            return self::runPrivileged($ssh, $server->ssh_password, $script, $timeoutSeconds ?? (int) $this->execTimeout, $throwOnTimeout, $stdin);
+        } finally {
+            $ssh->disconnect();
+        }
+    }
+
+    /**
+     * Run `bash -c $script` with $stdin as its standard input, for data that
+     * must not appear on a command line (database credentials, secrets).
+     */
+    public function execWithStdin(Server $server, string $script, string $stdin, ?int $timeoutSeconds = null, bool $throwOnTimeout = false): string
+    {
+        $ssh = $this->connect($server);
+
+        try {
+            return self::runWithStdin($ssh, 'bash -c '.escapeshellarg($script), $stdin, $timeoutSeconds ?? (int) $this->execTimeout, $throwOnTimeout);
+        } finally {
+            $ssh->disconnect();
+        }
+    }
+
+    /**
+     * execPrivileged() on a session the caller already holds (callers that
+     * run several commands, or set their own timeout, on one connection).
+     * Static so it works the same on any session, including test doubles.
+     *
+     * $timeoutSeconds is the whole run's budget, as with SSH2::exec(): when
+     * it runs out the output so far is returned (or SshCommandTimedOut is
+     * thrown when $throwOnTimeout is set).
+     *
+     * @throws SshCommandTimedOut
+     * @throws RuntimeException when the command could not be started
+     */
+    public static function runPrivileged(SSH2 $ssh, ?string $sudoPassword, string $script, int $timeoutSeconds, bool $throwOnTimeout = false, string $stdin = ''): string
+    {
+        return self::runWithStdin(
+            $ssh,
+            'bash -c '.escapeshellarg(self::privilegedPreamble()."\n".$script),
+            ((string) $sudoPassword)."\n".$stdin,
+            $timeoutSeconds,
+            $throwOnTimeout,
+        );
+    }
+
+    /**
+     * Exec $command on the session, write $stdin to it, close stdin, and
+     * collect the output within $timeoutSeconds overall.
+     *
+     * @throws SshCommandTimedOut
+     * @throws RuntimeException when the command could not be started
+     */
+    public static function runWithStdin(SSH2 $ssh, string $command, string $stdin, int $timeoutSeconds, bool $throwOnTimeout = false): string
+    {
+        $deadline = microtime(true) + max(1, $timeoutSeconds);
+        $ssh->setTimeout(max(1, $timeoutSeconds));
+
+        // false = open the channel and send the exec request, but leave the
+        // reading to us, so stdin can be written first.
+        if ($ssh->exec($command, false) === false) {
+            throw new RuntimeException('SSH command could not be run.');
+        }
+
+        if ($stdin !== '') {
+            $ssh->write($stdin, SSH2::CHANNEL_EXEC);
+        }
+        $ssh->sendEOF(SSH2::CHANNEL_EXEC);
+
+        $output = '';
+        $timedOut = false;
+        while (true) {
+            $remaining = $deadline - microtime(true);
+            if ($remaining <= 0) {
+                $timedOut = true;
+                break;
+            }
+            // read() restarts its timer on every call; give it only what is
+            // left of the overall budget.
+            $ssh->setTimeout($remaining);
+            $chunk = $ssh->read('', SSH2::READ_NEXT, SSH2::CHANNEL_EXEC);
+            if (is_string($chunk)) {
+                $output .= $chunk;
+
+                continue;
+            }
+            // true = channel closed, or the read timed out.
+            $timedOut = $ssh->isTimeout();
+            break;
+        }
+
+        if ($timedOut && $throwOnTimeout) {
+            throw new SshCommandTimedOut('SSH command timed out after '.$timeoutSeconds.'s.');
+        }
+
+        return $output;
+    }
+
+    /**
+     * First line of every privileged script: merge stderr into stdout (the
+     * output callers parse always included both), then take the password
+     * from stdin.
+     * `|| CW_SUDO_PW=` keeps a script running under `set -e` when stdin is
+     * already at EOF.
+     */
+    public static function privilegedPreamble(): string
+    {
+        return 'exec 2>&1; IFS= read -r CW_SUDO_PW || CW_SUDO_PW=';
+    }
+
+    /**
+     * Connect (TCP pre-flight + key exchange) without authenticating.
+     */
+    protected function openUnauthenticated(Server $server): SSH2
+    {
+        $port = $server->ssh_port ?: 22;
+
+        // TCP pre-flight: when a server has been deleted at the cloud
+        // provider (or firewalled into oblivion), phpseclib's connect can
+        // still hang far past its $connectTimeout because the OS keeps
+        // retrying the SYN against a black-holed route. PHP's
+        // max_execution_time then kills the whole request before the
+        // try/catch upstream can recover. A short fsockopen probe fails
+        // fast in that case (~2s) and lets the upstream catch run.
+        $this->preflight($server, $port);
+
+        $ssh = $this->newSession($server->hostname, $port, (int) $this->connectTimeout);
+        $ssh->setTimeout((int) $this->execTimeout);
+        SshHostKey::configureSession($ssh, $server->ssh_host_key_type);
+
+        return $ssh;
+    }
+
+    protected function preflight(Server $server, int $port): void
+    {
+        $preflightTimeout = $this->preflightTimeout;
+        $preflight = @fsockopen($server->hostname, $port, $errno, $errstr, $preflightTimeout);
+        if ($preflight === false) {
+            throw new RuntimeException(
+                "Cannot reach {$server->ssh_user}@{$server->hostname}:{$port} — TCP connect failed in {$preflightTimeout}s ({$errstr}). Server may be deleted, firewalled, or down."
+            );
+        }
+        fclose($preflight);
+    }
+
+    protected function newSession(string $host, int $port, int $connectTimeout): SSH2
+    {
+        return new SSH2($host, $port, $connectTimeout);
+    }
+
+    /**
+     * The host key this server is presenting right now, without logging in.
+     * Used to show an admin what they are about to accept.
+     */
+    public function fetchHostKey(Server $server): SshHostKey
+    {
+        $ssh = $this->openUnauthenticated($server);
+
+        try {
+            return SshHostKey::presentedBy($ssh);
+        } finally {
+            $ssh->disconnect();
+        }
+    }
+
+    /**
+     * Trust on first use: a server with no recorded host key is pinned after
+     * its first successful login (afterLogin); one with a recorded key must
+     * present that same key before any credential is sent. A rebuilt server
+     * is accepted again with `clockwork:ssh-accept-host-key`.
+     */
+    protected function verifyHostKey(Server $server, SSH2 $ssh): SshHostKey
+    {
+        $presented = SshHostKey::presentedBy($ssh);
+
+        $pinned = $server->ssh_host_key_fingerprint;
+        if ($pinned !== null && $pinned !== '' && ! $presented->matches($pinned)) {
+            $ssh->disconnect();
+
+            Log::warning('ssh.host_key_mismatch', [
+                'server_id' => $server->id,
+                'host' => $server->hostname,
+                'pinned' => $pinned,
+                'presented' => $presented->fingerprint,
+            ]);
+
+            throw new SshHostKeyMismatch(
+                "SSH host key for server #{$server->id} ({$server->name}, {$server->hostname}) has changed: "
+                ."expected {$server->ssh_host_key_type} {$pinned}, server presented {$presented->describe()}. "
+                .'No credentials were sent. If the server was rebuilt or re-keyed, accept the new key with '
+                ."`php artisan clockwork:ssh-accept-host-key {$server->id}`; otherwise treat this as a possible interception.",
+                $pinned,
+                $presented->fingerprint,
+            );
+        }
+
+        return $presented;
+    }
+
+    protected function afterLogin(Server $server, SSH2 $ssh): void
+    {
+        // Belt and braces next to the cipher restriction in
+        // SshHostKey::configureSession(): if phpseclib did reconnect during
+        // login, the key it now reports must still be the pinned one.
+        $presented = $this->verifyHostKey($server, $ssh);
+
+        if ($server->ssh_host_key_fingerprint === null || $server->ssh_host_key_fingerprint === '') {
+            $now = Carbon::now();
+            $pinned = Server::query()
+                ->whereKey($server->id)
+                ->whereNull('ssh_host_key_fingerprint')
+                ->update([
+                    'ssh_host_key_fingerprint' => $presented->fingerprint,
+                    'ssh_host_key_type' => $presented->type,
+                    'ssh_host_key_pinned_at' => $now,
+                ]);
+
+            if ($pinned > 0) {
+                Log::info('ssh.host_key_pinned', [
+                    'server_id' => $server->id,
+                    'host' => $server->hostname,
+                    'fingerprint' => $presented->fingerprint,
+                ]);
+            }
+
+            $server->ssh_host_key_fingerprint = $presented->fingerprint;
+            $server->ssh_host_key_type = $presented->type;
+            $server->ssh_host_key_pinned_at = $now;
+            $server->syncOriginalAttributes(['ssh_host_key_fingerprint', 'ssh_host_key_type', 'ssh_host_key_pinned_at']);
+        }
+
+        $this->markOk($server);
     }
 
     protected function markOk(Server $server): void

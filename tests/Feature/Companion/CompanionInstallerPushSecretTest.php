@@ -47,22 +47,22 @@ function sentinelOutput(string $output, int $exit): string
 it('does not chain cache flush into the same command as the SQL upsert', function () {
     $ssh = Mockery::mock(SshClient::class);
 
-    $ssh->shouldReceive('exec')
-        ->withArgs(fn (Server $server, string $cmd) => str_contains($cmd, 'option get clockwork_companion_secret'))
+    $ssh->shouldReceive('execPrivileged')
+        ->withArgs(fn (Server $server, string $cmd, ...$rest) => str_contains($cmd, 'option get clockwork_companion_secret'))
         ->andReturn(sentinelOutput('mismatched-secret', 0));
 
-    $ssh->shouldReceive('exec')
-        ->withArgs(fn (Server $server, string $cmd) => str_contains($cmd, 'config get table_prefix'))
+    $ssh->shouldReceive('execPrivileged')
+        ->withArgs(fn (Server $server, string $cmd, ...$rest) => str_contains($cmd, 'config get table_prefix'))
         ->andReturn(sentinelOutput('wp_', 0));
 
-    $ssh->shouldReceive('exec')
-        ->withArgs(fn (Server $server, string $cmd) => str_contains($cmd, 'db query') && ! str_contains($cmd, 'cache flush'))
+    $ssh->shouldReceive('execPrivileged')
+        ->withArgs(fn (Server $server, string $cmd, ...$rest) => str_contains($cmd, 'db query') && ! str_contains($cmd, 'cache flush'))
         ->andReturn(sentinelOutput('Success: Query succeeded. Rows affected: 1
 OK: secret upserted', 0));
 
-    $ssh->shouldReceive('exec')
+    $ssh->shouldReceive('execPrivileged')
         ->once()
-        ->withArgs(fn (Server $server, string $cmd) => str_contains($cmd, 'cache flush') && ! str_contains($cmd, 'db query'))
+        ->withArgs(fn (Server $server, string $cmd, ...$rest) => str_contains($cmd, 'cache flush') && ! str_contains($cmd, 'db query'))
         ->andReturn(sentinelOutput('', 0));
 
     [$installer, $method, $site] = pushSecretHarness($ssh);
@@ -76,23 +76,23 @@ OK: secret upserted', 0));
 it('does not fail the secret push when only the cache flush fails', function () {
     $ssh = Mockery::mock(SshClient::class);
 
-    $ssh->shouldReceive('exec')
-        ->withArgs(fn (Server $server, string $cmd) => str_contains($cmd, 'option get clockwork_companion_secret'))
+    $ssh->shouldReceive('execPrivileged')
+        ->withArgs(fn (Server $server, string $cmd, ...$rest) => str_contains($cmd, 'option get clockwork_companion_secret'))
         ->andReturn(sentinelOutput('mismatched-secret', 0));
 
-    $ssh->shouldReceive('exec')
-        ->withArgs(fn (Server $server, string $cmd) => str_contains($cmd, 'config get table_prefix'))
+    $ssh->shouldReceive('execPrivileged')
+        ->withArgs(fn (Server $server, string $cmd, ...$rest) => str_contains($cmd, 'config get table_prefix'))
         ->andReturn(sentinelOutput('wp_', 0));
 
-    $ssh->shouldReceive('exec')
-        ->withArgs(fn (Server $server, string $cmd) => str_contains($cmd, 'db query'))
+    $ssh->shouldReceive('execPrivileged')
+        ->withArgs(fn (Server $server, string $cmd, ...$rest) => str_contains($cmd, 'db query'))
         ->andReturn(sentinelOutput('Success: Query succeeded. Rows affected: 1
 OK: secret upserted', 0));
 
     // The cache flush fails on its own — no active object cache, say —
     // and the failure must not propagate to the overall result.
-    $ssh->shouldReceive('exec')
-        ->withArgs(fn (Server $server, string $cmd) => str_contains($cmd, 'cache flush'))
+    $ssh->shouldReceive('execPrivileged')
+        ->withArgs(fn (Server $server, string $cmd, ...$rest) => str_contains($cmd, 'cache flush'))
         ->andReturn(sentinelOutput('Error: cache flush failed.', 1));
 
     [$installer, $method, $site] = pushSecretHarness($ssh);
@@ -114,13 +114,13 @@ it('extracts Companion into wp-content/plugins/clockwork-companion, cleans up le
     // 1) Base64 chunk upload to /tmp
     $ssh->shouldReceive('exec')
         ->once()
-        ->withArgs(fn (Server $s, string $cmd) => str_starts_with($cmd, 'printf %s '))
+        ->withArgs(fn (Server $s, string $cmd, ...$rest) => str_starts_with($cmd, 'printf %s '))
         ->andReturn('');
 
     // 2) Extract script into wp-content/plugins + legacy mu-plugins cleanup + wp plugin activate
-    $ssh->shouldReceive('exec')
+    $ssh->shouldReceive('execPrivileged')
         ->once()
-        ->withArgs(function (Server $s, string $cmd): bool {
+        ->withArgs(function (Server $s, string $cmd, ...$rest): bool {
             return str_contains($cmd, 'WP_PATH=')
                 && str_contains($cmd, '/sites/example.com/files')
                 && str_contains($cmd, 'PLUGINS="$WP_PATH/wp-content/plugins"')
@@ -134,7 +134,7 @@ it('extracts Companion into wp-content/plugins/clockwork-companion, cleans up le
     // 3) Cleanup of /tmp staging file
     $ssh->shouldReceive('exec')
         ->once()
-        ->withArgs(fn (Server $s, string $cmd) => str_starts_with($cmd, 'rm -f '))
+        ->withArgs(fn (Server $s, string $cmd, ...$rest) => str_starts_with($cmd, 'rm -f '))
         ->andReturn('');
 
     $installer = new CompanionInstaller($ssh, Mockery::mock(CompanionTarballBuilder::class));
@@ -183,4 +183,37 @@ it('single-quotes shell metacharacters in wpPath during extractOnRemote', functi
 
     $result = $method->invoke($installer, $site, $maliciousWpPath, base64_encode('fake-tarball'));
     expect($result['exit'])->toBe(0);
+});
+
+it('sends the secret upsert to wp db query on stdin, never on a command line, and clears the pending secret', function () {
+    $ssh = Mockery::mock(SshClient::class);
+    $captured = ['script' => null, 'stdin' => null];
+
+    $ssh->shouldReceive('execPrivileged')
+        ->withArgs(fn (Server $server, string $cmd, ...$rest) => str_contains($cmd, 'option get clockwork_companion_secret'))
+        ->andReturn(sentinelOutput('mismatched-secret', 0));
+    $ssh->shouldReceive('execPrivileged')
+        ->withArgs(fn (Server $server, string $cmd, ...$rest) => str_contains($cmd, 'config get table_prefix'))
+        ->andReturn(sentinelOutput('wp_', 0));
+    $ssh->shouldReceive('execPrivileged')
+        ->withArgs(fn (Server $server, string $cmd, ...$rest) => str_contains($cmd, 'db query'))
+        ->andReturnUsing(function (Server $server, string $cmd, ?int $timeout = null, bool $throw = false, string $stdin = '') use (&$captured) {
+            $captured = ['script' => $cmd, 'stdin' => $stdin];
+
+            return sentinelOutput('OK: secret upserted', 0);
+        });
+    $ssh->shouldReceive('execPrivileged')
+        ->withArgs(fn (Server $server, string $cmd, ...$rest) => str_contains($cmd, 'cache flush'))
+        ->andReturn(sentinelOutput('', 0));
+
+    [$installer, $method, $site] = pushSecretHarness($ssh);
+    $result = $method->invoke($installer, $site, '/sites/example.com/files', 'the-real-secret');
+
+    expect($result['exit'])->toBe(0)
+        ->and($captured['script'])->not->toContain('the-real-secret')
+        ->and($captured['script'])->not->toContain('sudo-pw')
+        ->and($captured['stdin'])->toContain("VALUES ('clockwork_companion_secret', 'the-real-secret', 'no')")
+        ->and($captured['stdin'])->toContain("DELETE FROM `wp_options` WHERE option_name = 'clockwork_companion_secret_pending'")
+        ->and($captured['stdin'])->toStartWith('START TRANSACTION;')
+        ->and($captured['stdin'])->toContain('COMMIT;');
 });

@@ -30,6 +30,14 @@ class SshConnector
      * concept (one shared operator key for every server) that doesn't
      * apply to a per-site managed-host SSH gateway.
      *
+     * The server's host key is always read (and its signature checked)
+     * before any credential is sent. When $pinnedHostKeyFingerprint is given
+     * (an "SHA256:..." fingerprint the caller recorded earlier) a server
+     * presenting any other key is refused with SshHostKeyMismatch. Callers
+     * record the key on first use with SshHostKey::presentedBy($ssh) on the
+     * session this returns.
+     *
+     * @throws SshHostKeyMismatch when the presented host key is not the pinned one
      * @throws RuntimeException on connect or auth failure
      */
     public function connect(
@@ -42,6 +50,8 @@ class SshConnector
         int $connectTimeout = 10,
         int $execTimeout = 30,
         float $preflightTimeout = 2.0,
+        ?string $pinnedHostKeyFingerprint = null,
+        ?string $pinnedHostKeyType = null,
     ): SSH2 {
         if ($host === '' || $username === '') {
             throw new RuntimeException('SshConnector::connect() requires a non-empty host and username.');
@@ -59,8 +69,11 @@ class SshConnector
         }
         fclose($preflight);
 
-        $ssh = new SSH2($host, $port, $connectTimeout);
+        $ssh = $this->newSession($host, $port, $connectTimeout);
         $ssh->setTimeout($execTimeout);
+        SshHostKey::configureSession($ssh, $pinnedHostKeyType);
+
+        $this->verifyHostKey($ssh, $host, $port, $pinnedHostKeyFingerprint);
 
         $errors = [];
 
@@ -69,17 +82,25 @@ class SshConnector
                 $key = $privateKeyPassphrase !== null && $privateKeyPassphrase !== ''
                     ? PublicKeyLoader::load($privateKey, $privateKeyPassphrase)
                     : PublicKeyLoader::load($privateKey);
-                if ($ssh->login($username, $key)) {
-                    return $ssh;
+                $loggedIn = $ssh->login($username, $key);
+                if (! $loggedIn) {
+                    $errors[] = 'private key rejected by server';
                 }
-                $errors[] = 'private key rejected by server';
             } catch (\Throwable $e) {
+                $loggedIn = false;
                 $errors[] = 'private key load failed: '.$e->getMessage();
+            }
+            if ($loggedIn) {
+                $this->verifyHostKey($ssh, $host, $port, $pinnedHostKeyFingerprint);
+
+                return $ssh;
             }
         }
 
         if ($password !== null && $password !== '') {
             if ($ssh->login($username, $password)) {
+                $this->verifyHostKey($ssh, $host, $port, $pinnedHostKeyFingerprint);
+
                 return $ssh;
             }
             $errors[] = 'password rejected by server';
@@ -92,6 +113,26 @@ class SshConnector
         throw new RuntimeException(
             "SSH login failed for {$username}@{$host}:{$port}. Details: ".implode(' | ', $errors)
         );
+    }
+
+    protected function newSession(string $host, int $port, int $connectTimeout): SSH2
+    {
+        return new SSH2($host, $port, $connectTimeout);
+    }
+
+    private function verifyHostKey(SSH2 $ssh, string $host, int $port, ?string $pinned): void
+    {
+        $presented = SshHostKey::presentedBy($ssh);
+
+        if ($pinned !== null && $pinned !== '' && ! $presented->matches($pinned)) {
+            $ssh->disconnect();
+
+            throw new SshHostKeyMismatch(
+                "SSH host key for {$host}:{$port} has changed: expected {$pinned}, server presented {$presented->describe()}. No credentials were sent.",
+                $pinned,
+                $presented->fingerprint,
+            );
+        }
     }
 
     /**

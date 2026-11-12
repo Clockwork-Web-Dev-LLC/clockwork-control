@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Modules\AiRemedy\Models\AiRemedyRun;
+use phpseclib3\Net\SSH2;
 use Throwable;
 
 class RemedyExecutor
@@ -136,26 +137,27 @@ class RemedyExecutor
     }
 
     /**
-     * SSH users on most fleet servers need a password for sudo. Mirror the
-     * ServerUpdater / Fail2banProvisioner pattern: pass the stored password via
-     * an env var and pipe it to `sudo -S`, using plain sudo when the user has
-     * NOPASSWD. The password never appears in the command text we log.
+     * SSH users on most fleet servers need a password for sudo. A `sudo ...`
+     * command runs through SshClient::runPrivileged(), which hands the stored
+     * password to the remote shell on stdin (never on the command line, where
+     * every local user could read it from /proc), using plain sudo when the
+     * user has NOPASSWD. Anything else runs as-is.
      *
      * Embedding $cmd in the script is safe: CommandSafetyGuard has already
      * rejected shell metacharacters (; & | ` $ > < ( ) and newlines).
      */
-    protected function wrapSudo(string $cmd, Server $server): string
+    protected function runOnSession(SSH2 $session, string $cmd, Server $server): string
     {
         $cmd = trim($cmd);
         if (! str_starts_with($cmd, 'sudo ') || empty($server->ssh_password)) {
-            return $cmd;
+            return (string) $session->exec($cmd);
         }
 
         $args = substr($cmd, strlen('sudo '));
         $script = 'if sudo -n true 2>/dev/null; then sudo '.$args.'; '
             .'else printf \'%s\\n\' "$CW_SUDO_PW" | sudo -S -p \'\' '.$args.'; fi';
 
-        return sprintf('CW_SUDO_PW=%s bash -c %s 2>&1', escapeshellarg((string) $server->ssh_password), escapeshellarg($script));
+        return SshClient::runPrivileged($session, $server->ssh_password, $script, 30);
     }
 
     /**
@@ -190,7 +192,7 @@ class RemedyExecutor
                         $session->setTimeout(30);
                     }
 
-                    $cmdOutput = (string) $session->exec($this->wrapSudo($cmd, $server));
+                    $cmdOutput = $this->runOnSession($session, $cmd, $server);
                     $route = 'ssh';
 
                     $exitStatus = 0;

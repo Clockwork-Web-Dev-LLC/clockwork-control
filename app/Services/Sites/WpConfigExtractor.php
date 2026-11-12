@@ -32,12 +32,7 @@ class WpConfigExtractor
                 ? ' -u '.escapeshellarg($siteUser)
                 : '';
             $script = "printf '%s\\n' \"\$CW_SUDO_PW\" | sudo -S -p ''{$userFlag} sh -c 'test ! -L \"\$1\" && cat \"\$1\"' _ {$escaped} 2>/dev/null";
-            $cmd = sprintf(
-                'CW_SUDO_PW=%s bash -c %s',
-                escapeshellarg((string) $site->server->ssh_password),
-                escapeshellarg($script),
-            );
-            $contents = $this->ssh->exec($site->server, $cmd);
+            $contents = $this->ssh->execPrivileged($site->server, $script);
         }
 
         if ($contents === '') {

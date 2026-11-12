@@ -176,17 +176,11 @@ class WpCoreChecksumVerifier
             $sentinel,
         );
 
-        $cmd = sprintf(
-            'CW_SUDO_PW=%s bash -c %s',
-            escapeshellarg((string) $site->server->ssh_password),
-            escapeshellarg($inner),
-        );
-
         try {
             // verify-checksums hashes every core file; on small VPSes this can
             // run 60-90 seconds. The default 30s read-timeout truncates output
             // and we lose the sentinel, so we extend it for this command.
-            $raw = $this->ssh->exec($site->server, $cmd, 180);
+            $raw = $this->ssh->execPrivileged($site->server, $inner, 180);
         } catch (Throwable $e) {
             return $this->result($site, SiteSecurityScan::STATUS_FAILED,
                 summary: 'SSH connection failed.',

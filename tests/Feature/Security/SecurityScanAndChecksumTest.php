@@ -57,7 +57,7 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
     it('filters a should-not-exist file matching a KNOWN_SAFE_UNEXPECTED_PREFIXES entry with no allowlist row needed', function () {
         $site = spinupSiteForChecksumVerify();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             fakeSshRawOutput('Warning: File should not exist: wp-includes/php-ai-client/client.php', 1)
         );
         $this->mock(PressableCommandRunner::class)->shouldNotReceive('run');
@@ -72,7 +72,7 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
     it('filters WP 7.x wp-includes .htaccess hardening stubs matching KNOWN_SAFE_UNEXPECTED_PATTERN', function () {
         $site = spinupSiteForChecksumVerify();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             fakeSshRawOutput(
                 "Warning: File should not exist: wp-includes/.htaccess\n".
                 'Warning: File should not exist: wp-includes/js/tinymce/.htaccess',
@@ -93,7 +93,7 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
     it('does NOT filter a should-not-exist file that merely resembles but does not match a known-safe prefix', function () {
         $site = spinupSiteForChecksumVerify();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             fakeSshRawOutput('Warning: File should not exist: wp-content/uploads/wp-shell.php', 1)
         );
         $this->mock(PressableCommandRunner::class)->shouldNotReceive('run');
@@ -108,7 +108,7 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
     it('filters an EXPECTED_ABSENT disclosure file from the missing list', function () {
         $site = spinupSiteForChecksumVerify();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             fakeSshRawOutput('Warning: File is missing: license.txt', 1)
         );
         $this->mock(PressableCommandRunner::class)->shouldNotReceive('run');
@@ -122,7 +122,7 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
     it('flags a genuinely missing core file that is not in EXPECTED_ABSENT', function () {
         $site = spinupSiteForChecksumVerify();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             fakeSshRawOutput('Warning: File is missing: wp-admin/includes/file.php', 1)
         );
         $this->mock(PressableCommandRunner::class)->shouldNotReceive('run');
@@ -136,7 +136,7 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
     it('always flags a modified core file — no allowlist/known-safe filtering applies to the modified bucket', function () {
         $site = spinupSiteForChecksumVerify();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             fakeSshRawOutput("Warning: File doesn't verify against checksum: wp-includes/load.php", 1)
         );
         $this->mock(PressableCommandRunner::class)->shouldNotReceive('run');
@@ -154,7 +154,7 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
         // "..". Alongside an ignored warning (here the readme every hardened
         // site removes) nothing was left to flag, and a planted file was
         // recorded as "All core files match".
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             fakeSshRawOutput(
                 "Warning: File doesn't exist: readme.html\n"
                 .'Warning: File should not exist: wp-includes/shell..php',
@@ -173,7 +173,7 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
     it('keeps findings with traversal-shaped, absolute or backslashed paths in their bucket', function () {
         $site = spinupSiteForChecksumVerify();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             fakeSshRawOutput(
                 "Warning: File doesn't verify against checksum: wp-includes/../wp-config.php\n"
                 ."Warning: File should not exist: /etc/passwd\n"
@@ -194,7 +194,7 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
     it('strips control characters from a reported path but still records the finding', function () {
         $site = spinupSiteForChecksumVerify();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             fakeSshRawOutput("Warning: File should not exist: wp-includes/a\x00b\x1b[31m.php", 1)
         );
         $this->mock(PressableCommandRunner::class)->shouldNotReceive('run');
@@ -208,7 +208,7 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
     it('reports clean when wp-cli exits 0 with no warnings at all', function () {
         $site = spinupSiteForChecksumVerify();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             fakeSshRawOutput('', 0)
         );
         $this->mock(PressableCommandRunner::class)->shouldNotReceive('run');

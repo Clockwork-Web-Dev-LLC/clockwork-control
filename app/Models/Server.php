@@ -36,6 +36,9 @@ use Illuminate\Support\Carbon;
  * @property ?Carbon $provider_missing_since set the first time a poll finds this server's provider_id absent from the cloud provider's own inventory; cleared on the next successful poll
  * @property ?Carbon $last_alert_at
  * @property ?Carbon $last_ssh_ok_at
+ * @property ?string $ssh_host_key_fingerprint SHA256 fingerprint of the SSH host key this server must present (pinned on first successful connection)
+ * @property ?string $ssh_host_key_type key type of the pinned host key, e.g. ssh-ed25519
+ * @property ?Carbon $ssh_host_key_pinned_at
  * @property ?Carbon $clockwork_jail_provisioned_at
  * @property ?string $last_provision_log
  * @property bool $auto_ban_llar
@@ -169,6 +172,7 @@ class Server extends Model
             'provider_missing_since' => 'datetime',
             'last_alert_at' => 'datetime',
             'last_ssh_ok_at' => 'datetime',
+            'ssh_host_key_pinned_at' => 'datetime',
             'ssh_password_updated_at' => 'datetime',
             'clockwork_jail_provisioned_at' => 'datetime',
             'last_llar_pull_at' => 'datetime',

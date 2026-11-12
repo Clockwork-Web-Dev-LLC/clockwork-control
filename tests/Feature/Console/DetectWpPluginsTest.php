@@ -34,7 +34,7 @@ describe('clockwork:detect-wp-plugins — real detection through a mocked SSH bo
     it('marks both llar and wordfence enabled when wp-cli reports both active, and stamps wp_plugins_detected_at', function () {
         $site = wpPluginSite();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             "limit-login-attempts-reloaded\nwordfence\n__CLOCKWORK_WP_EXIT__:0"
         );
 
@@ -51,7 +51,7 @@ describe('clockwork:detect-wp-plugins — real detection through a mocked SSH bo
     it('marks both disabled when wp-cli reports neither plugin active', function () {
         $site = wpPluginSite();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             '__CLOCKWORK_WP_EXIT__:0'
         );
 
@@ -67,7 +67,7 @@ describe('clockwork:detect-wp-plugins — real detection through a mocked SSH bo
     it('counts a nonzero wp-cli exit as failed and exits FAILURE, without writing plugin state', function () {
         $site = wpPluginSite();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             "some error\n__CLOCKWORK_WP_EXIT__:1"
         );
 
@@ -81,7 +81,7 @@ describe('clockwork:detect-wp-plugins — real detection through a mocked SSH bo
     it('handles SSH connection exceptions gracefully as failed without crashing', function () {
         $site = wpPluginSite();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andThrow(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andThrow(
             new RuntimeException('TCP connect failed in 2s (Operation timed out)')
         );
 

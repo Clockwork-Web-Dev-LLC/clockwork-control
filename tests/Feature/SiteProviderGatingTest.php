@@ -81,7 +81,7 @@ class SiteProviderGatingTest extends TestCase
         ]);
 
         $ssh = $this->mock(SshClient::class);
-        $ssh->shouldReceive('exec')->withArgs(fn ($s) => $s->is($server))->once()
+        $ssh->shouldReceive('execPrivileged')->withArgs(fn ($s) => $s->is($server))->once()
             ->andReturn('__CLOCKWORK_WP_EXIT__:0');
         $pressableRunner = $this->mock(PressableCommandRunner::class);
         $pressableRunner->shouldNotReceive('run');

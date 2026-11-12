@@ -358,18 +358,29 @@ BASH;
         }
         $optionsTable = $tablePrefix.'options';
 
-        $sqlEsc = str_replace("'", "''", $secret);
-        $sql = "INSERT INTO `{$optionsTable}` (option_name, option_value, autoload) "
+        // The SQL carries the secret, so it goes to `wp db query` on stdin
+        // rather than as an argument: a command line is readable by every
+        // local user in /proc/<pid>/cmdline while it runs.
+        //
+        // The plugin also accepts a not-yet-confirmed secret stored under
+        // clockwork_companion_secret_pending (two-phase rotation). Writing the
+        // secret directly here bypasses that handshake, so drop any pending
+        // value in the same transaction; otherwise a stale pending secret
+        // would stay valid alongside the new one.
+        $sqlEsc = str_replace(['\\', "'"], ['\\\\', "''"], $secret);
+        $sql = "START TRANSACTION;\n"
+            ."INSERT INTO `{$optionsTable}` (option_name, option_value, autoload) "
             ."VALUES ('clockwork_companion_secret', '{$sqlEsc}', 'no') "
-            ."ON DUPLICATE KEY UPDATE option_value = '{$sqlEsc}', autoload = 'no'";
+            ."ON DUPLICATE KEY UPDATE option_value = '{$sqlEsc}', autoload = 'no';\n"
+            ."DELETE FROM `{$optionsTable}` WHERE option_name = 'clockwork_companion_secret_pending';\n"
+            ."COMMIT;\n";
 
         $script = sprintf(
-            '/usr/local/bin/wp --path=%s db query %s && echo OK: secret upserted',
+            '/usr/local/bin/wp --path=%s db query && echo OK: secret upserted',
             escapeshellarg($wpPath),
-            escapeshellarg($sql),
         );
 
-        $result = $this->runAsSiteUser($site, $script);
+        $result = $this->runAsSiteUser($site, $script, $sql);
 
         // Best-effort cache flush, run separately and its result ignored —
         // chaining it with && used to fail this whole step whenever the
@@ -383,8 +394,9 @@ BASH;
     }
 
     /**
-     * Run an arbitrary bash script as the site_user via sudo. Handles the
-     * sudo password via an env var, never on the command line.
+     * Run an arbitrary bash script as the site_user via sudo. The sudo
+     * password reaches the remote shell on stdin (SshClient::execPrivileged),
+     * never on the command line.
      *
      * `echo` (not `printf %s`) for the password feed: `printf %s` omits the
      * trailing newline, so sudo -S waits on EOF rather than seeing a
@@ -424,14 +436,40 @@ BASH;
         return $this->runAsSiteUser($site, $script);
     }
 
-    private function runAsSiteUser(Site $site, string $script): array
+    /**
+     * $input, when given, becomes the script's stdin. It travels over the
+     * SSH channel's stdin, never in a command line, so it can carry secrets.
+     */
+    private function runAsSiteUser(Site $site, string $script, ?string $input = null): array
     {
         $sentinel = '__CLOCKWORK_COMPANION_EXIT__';
 
         if ($site->server && $site->server->ssh_user === $site->site_user) {
             $cmd = sprintf('bash -c %s 2>&1; echo "%s:$?"', escapeshellarg($script), $sentinel);
 
-            return $this->parseSentinelOutput($this->ssh->exec($site->server, $cmd), $sentinel);
+            $raw = $input === null
+                ? $this->ssh->exec($site->server, $cmd)
+                : $this->ssh->execWithStdin($site->server, $cmd, $input);
+
+            return $this->parseSentinelOutput($raw, $sentinel);
+        }
+
+        if ($input !== null) {
+            // The rest of stdin (after the password line the preamble took)
+            // is $input. When sudo needs no password it hands its own stdin
+            // straight to the command; when it does, it reads exactly one
+            // line (byte by byte) for the password and the command gets the
+            // rest. Checking with `sudo -n` first keeps the password line out
+            // of the command's input either way.
+            $inner = sprintf(
+                'if sudo -n -u %1$s true 2>/dev/null; then sudo -n -u %1$s bash -c %2$s 2>&1; '
+                .'else { printf "%%s\n" "$CW_SUDO_PW"; cat; } | sudo -S -p "" -u %1$s bash -c %2$s 2>&1; fi; echo "%3$s:$?"',
+                escapeshellarg((string) $site->site_user),
+                escapeshellarg($script),
+                $sentinel,
+            );
+
+            return $this->parseSentinelOutput($this->ssh->execPrivileged($site->server, $inner, stdin: $input), $sentinel);
         }
 
         $inner = sprintf(
@@ -440,13 +478,8 @@ BASH;
             escapeshellarg($script),
             $sentinel,
         );
-        $cmd = sprintf(
-            'CW_SUDO_PW=%s bash -c %s',
-            escapeshellarg((string) $site->server->ssh_password),
-            escapeshellarg($inner),
-        );
 
-        return $this->parseSentinelOutput($this->ssh->exec($site->server, $cmd), $sentinel);
+        return $this->parseSentinelOutput($this->ssh->execPrivileged($site->server, $inner), $sentinel);
     }
 
     /**

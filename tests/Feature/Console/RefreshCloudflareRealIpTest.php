@@ -30,7 +30,7 @@ function refreshCfMockDetector(): void
 describe('RefreshCloudflareRealIp', function () {
     it('reports no match and exits successfully when no server has a provisioned jail', function () {
         refreshCfMockDetector();
-        $this->mock(SshClient::class, fn ($mock) => $mock->shouldNotReceive('exec'));
+        $this->mock(SshClient::class, fn ($mock) => $mock->shouldNotReceive('execPrivileged'));
 
         Server::factory()->create(['clockwork_jail_provisioned_at' => null]);
 
@@ -41,7 +41,7 @@ describe('RefreshCloudflareRealIp', function () {
 
     it('--dry-run prints the snippet and targets without touching SSH', function () {
         refreshCfMockDetector();
-        $this->mock(SshClient::class, fn ($mock) => $mock->shouldNotReceive('exec'));
+        $this->mock(SshClient::class, fn ($mock) => $mock->shouldNotReceive('execPrivileged'));
 
         $server = Server::factory()->create([
             'clockwork_jail_provisioned_at' => now(),
@@ -61,7 +61,7 @@ describe('RefreshCloudflareRealIp', function () {
         $b = Server::factory()->create(['clockwork_jail_provisioned_at' => now(), 'ssh_password' => 'secret', 'name' => 'server-b.example.com']);
 
         $this->mock(SshClient::class, function ($mock) {
-            $mock->shouldReceive('exec')
+            $mock->shouldReceive('execPrivileged')
                 ->twice()
                 ->andReturn('STATUS: refreshed');
         });
@@ -78,7 +78,7 @@ describe('RefreshCloudflareRealIp', function () {
         Server::factory()->create(['clockwork_jail_provisioned_at' => now(), 'ssh_password' => 'secret', 'name' => 'not-me.example.com']);
 
         $this->mock(SshClient::class, function ($mock) use ($target) {
-            $mock->shouldReceive('exec')
+            $mock->shouldReceive('execPrivileged')
                 ->once()
                 ->withArgs(fn (Server $server) => $server->is($target))
                 ->andReturn('STATUS: unchanged');
@@ -91,7 +91,7 @@ describe('RefreshCloudflareRealIp', function () {
 
     it('fails and reports the missing-password server without calling SSH at all', function () {
         refreshCfMockDetector();
-        $this->mock(SshClient::class, fn ($mock) => $mock->shouldNotReceive('exec'));
+        $this->mock(SshClient::class, fn ($mock) => $mock->shouldNotReceive('execPrivileged'));
 
         Server::factory()->create(['clockwork_jail_provisioned_at' => now(), 'ssh_password' => null, 'name' => 'no-password.example.com']);
 
@@ -107,7 +107,7 @@ describe('RefreshCloudflareRealIp', function () {
         Server::factory()->create(['clockwork_jail_provisioned_at' => now(), 'ssh_password' => 'secret', 'name' => 'unreachable.example.com']);
 
         $this->mock(SshClient::class, function ($mock) {
-            $mock->shouldReceive('exec')->once()->andThrow(new \RuntimeException('TCP connect failed'));
+            $mock->shouldReceive('execPrivileged')->once()->andThrow(new \RuntimeException('TCP connect failed'));
         });
 
         $this->artisan('clockwork:refresh-cloudflare-real-ip')

@@ -32,8 +32,6 @@ class Fail2banProvisioner
             ];
         }
 
-        $session->setTimeout(120);
-
         // Inject the live whitelist (CF ranges + our own server IPs) into the jail
         // template via placeholder so the nowdoc below stays literal-safe.
         $script = str_replace(
@@ -41,13 +39,7 @@ class Fail2banProvisioner
             $this->ignoreIpList->render(),
             $this->buildScript(),
         );
-        $cmd = sprintf(
-            'CW_SUDO_PW=%s bash -c %s 2>&1',
-            escapeshellarg((string) $server->ssh_password),
-            escapeshellarg($script),
-        );
-
-        $output = (string) $session->exec($cmd);
+        $output = SshClient::runPrivileged($session, $server->ssh_password, $script, 120);
         $session->disconnect();
 
         $alreadyProvisioned = str_contains($output, 'STATUS: already-provisioned');
@@ -71,7 +63,7 @@ class Fail2banProvisioner
 
     protected function buildScript(): string
     {
-        // The CW_SUDO_PW env var is supplied by the PHP caller via the SSH command line.
+        // $CW_SUDO_PW is read from stdin by SshClient::runPrivileged()'s preamble.
         // KEY DESIGN POINT: we never put a heredoc directly on a do_sudo command.
         // do_sudo internally pipes the password to sudo via stdin, so any heredoc
         // attached to the outer call gets discarded and replaced by the password.

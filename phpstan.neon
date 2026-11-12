@@ -17,6 +17,10 @@ parameters:
         - app/Services/Forms/MonthlyStats.php
         - app/Http/Controllers/FormsController.php
 
+    # Corrections to third-party PHPDoc (see each stub's comment).
+    stubFiles:
+        - stubs/phpseclib-ssh2.stub
+
     paths:
         - app
         - routes

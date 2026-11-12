@@ -85,16 +85,10 @@ class BlockUserAgent extends Command
         $domains = $sites->pluck('domain')->all();
         $script = $this->buildScript($mapSnippet, $siteSnippet, $domains, $remove);
 
-        $cmd = sprintf(
-            'CW_SUDO_PW=%s bash -c %s 2>&1',
-            escapeshellarg((string) $server->ssh_password),
-            escapeshellarg($script),
-        );
-
         $this->line("Connecting to {$server->name}…");
 
         try {
-            $output = $ssh->exec($server, $cmd, 60);
+            $output = $ssh->execPrivileged($server, $script, 60);
         } catch (\Throwable $e) {
             $this->error('SSH failed: '.$e->getMessage());
 
