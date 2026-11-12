@@ -4,6 +4,8 @@ use App\Mail\SiteVulnerabilityReportMail;
 use App\Models\ActionLog;
 use App\Models\BlockedIp;
 use App\Models\NotificationRecipient;
+use App\Models\PluginUpdateIgnore;
+use App\Models\PluginUpdateJob;
 use App\Models\Server;
 use App\Models\Site;
 use App\Models\SiteIngestExclusion;
@@ -25,6 +27,7 @@ use App\Services\Uptime\UptimeProber;
 use App\Services\Uptime\UptimeProbeResult;
 use App\Services\Uptime\UptimeStateUpdater;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
@@ -903,6 +906,7 @@ describe('ssoLaunch', function () {
 });
 
 describe('updatePlugin', function () {
+    beforeEach(fn () => Http::preventStrayRequests());
     it('returns 422 when Companion is not installed', function () {
         [, $site] = spinupSite(['companion_installed' => false]);
 
@@ -981,6 +985,67 @@ describe('updatePlugin', function () {
         $log = ActionLog::query()->where('site_id', $site->id)->where('action_type', ActionLog::TYPE_PLUGIN_UPDATE)->first();
         expect($log->details['messages'][0])->toBe('Downloading update from https://updates.example.com/[redacted]&#8230;')
             ->and(json_encode($log->details))->not->toContain($fakeLicense);
+    });
+});
+
+describe('updatePlugin goes through the update job', function () {
+    it('records a job row and refuses while the site update lock is held by another update', function () {
+        $site = companionSite(['companion_capabilities' => ['updates']]);
+        Http::fake();
+
+        $holder = Cache::lock("site_update:{$site->id}", 200, 'someone-else');
+        expect($holder->get())->toBeTrue();
+
+        $response = $this->actingAs(User::factory()->create())
+            ->post(route('sites.companion.plugin-update', $site), ['slug' => 'akismet']);
+
+        $response->assertStatus(409)->assertJsonPath('ok', false);
+        Http::assertNothingSent();
+        expect(PluginUpdateJob::query()->count())->toBe(0);
+        $holder->release();
+    });
+
+    it('refuses a plugin on the site ignore list', function () {
+        $site = companionSite(['companion_capabilities' => ['updates']]);
+        PluginUpdateIgnore::create(['site_id' => $site->id, 'target_kind' => 'plugin', 'target_slug' => 'akismet', 'source' => PluginUpdateIgnore::SOURCE_IDENTITY_MISMATCH]);
+        Http::fake();
+
+        $this->actingAs(User::factory()->create())
+            ->post(route('sites.companion.plugin-update', $site), ['slug' => 'akismet'])
+            ->assertStatus(422);
+
+        Http::assertNothingSent();
+    });
+
+    it('reports an upgrader error as a failure, not "already up to date"', function () {
+        $site = companionSite([
+            'companion_capabilities' => ['updates'],
+            'companion_snapshot' => ['plugins' => ['plugins' => [
+                ['slug' => 'akismet', 'name' => 'Akismet', 'version' => '5.3', 'new_version' => '5.4', 'update_available' => true],
+            ]]],
+        ]);
+        Http::fake([
+            "https://{$site->domain}/wp-json/clockwork/v1/plugins/update*" => Http::response([
+                'ok' => true,
+                'slug' => 'akismet',
+                'before_version' => '5.3',
+                'after_version' => '5.3',
+                'was_active' => true,
+                'reactivated' => true,
+                'messages' => ['Could not copy file. /wp-content/plugins/akismet/akismet.php'],
+                'elapsed_ms' => 900,
+            ], 200, ['Content-Type' => 'application/json']),
+            '*' => Http::response(['ok' => true], 200, ['Content-Type' => 'application/json']),
+        ]);
+
+        $response = $this->actingAs(User::factory()->create())
+            ->post(route('sites.companion.plugin-update', $site), ['slug' => 'akismet']);
+
+        $response->assertOk()->assertJsonPath('ok', false);
+        $row = PluginUpdateJob::query()->where('site_id', $site->id)->sole();
+        expect($row->status)->toBe(PluginUpdateJob::STATUS_FAILED);
+        expect(ActionLog::query()->where('site_id', $site->id)->where('action_type', ActionLog::TYPE_PLUGIN_UPDATE)->sole()->summary)
+            ->not->toContain('already up to date');
     });
 });
 
