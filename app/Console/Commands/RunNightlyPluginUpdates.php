@@ -153,6 +153,7 @@ class RunNightlyPluginUpdates extends Command
                     'is_vulnerable' => $isVulnerable,
                     'patched_in' => $isVulnerable ? $vulnSlugs[$dirSlug] : null,
                     'pause_bypass' => null,
+                    'snapshot_item' => $entry,
                 ];
             }
 
@@ -189,10 +190,11 @@ class RunNightlyPluginUpdates extends Command
         // Drop tuples that already have a live PluginUpdateJob for this kind/slug.
         $tuples = $this->filterAlreadyLive($tuples);
 
-        // Hold back theme updates that would put a different theme in place
-        // of the installed one (a custom theme sharing its folder name with
-        // an unrelated wordpress.org theme). Checked last, so ignored and
-        // already-queued themes cost no directory lookup.
+        // Hold back theme and plugin updates that would put a different
+        // theme or plugin in place of the installed one (custom code sharing
+        // its folder name with an unrelated wordpress.org entry), and those
+        // wordpress.org could not be asked about tonight. Checked last, so
+        // ignored and already-queued items cost no directory lookup.
         [$tuples, $refused] = $this->splitIdentityMismatches($tuples, $themeGuard);
 
         if ($tuples === [] && $refused === []) {
@@ -238,7 +240,7 @@ class RunNightlyPluginUpdates extends Command
 
         if ($refused !== []) {
             $this->warn(sprintf(
-                'Holding back %d theme update%s: the installed theme does not look like the theme on offer.',
+                'Holding back %d update%s: the installed theme or plugin does not look like the one on offer, or could not be checked.',
                 count($refused),
                 count($refused) === 1 ? '' : 's',
             ));
@@ -371,44 +373,49 @@ class RunNightlyPluginUpdates extends Command
     }
 
     /**
-     * Split theme tuples whose installed theme doesn't look like the theme
-     * on offer (see ThemeIdentityGuard) off the queue. Plugin tuples pass
-     * through: the snapshot carries nothing comparable for plugins, and
-     * wordpress.org plugin names carry taglines and edition names ("Lite"),
-     * so comparing them would hold back legitimate updates.
-     *
-     * A failed lookup never stops the night: the tuple is queued as before.
+     * Split theme and plugin tuples whose installed item doesn't look like
+     * the one on offer, or that wordpress.org couldn't be asked about (see
+     * ThemeIdentityGuard), off the queue. Both fail closed: overwriting a
+     * custom theme or private plugin with an unrelated directory package
+     * takes a site down, while a held update is only a night late.
      *
      * @param  list<array<string, mixed>>  $tuples
-     * @return array{0: list<array<string, mixed>>, 1: list<array<string, mixed>>} [to queue, held back with 'refusal']
+     * @return array{0: list<array<string, mixed>>, 1: list<array<string, mixed>>} [to queue, held back with 'refusal' + 'refusal_code']
      */
     private function splitIdentityMismatches(array $tuples, ThemeIdentityGuard $guard): array
     {
         $queue = [];
         $refused = [];
+        $checkPlugins = (bool) config('clockwork.site_updates.plugin_identity_check', true);
 
         foreach ($tuples as $t) {
-            if ($t['kind'] !== PluginUpdateJob::KIND_THEME) {
+            $isTheme = $t['kind'] === PluginUpdateJob::KIND_THEME;
+            if (! $isTheme && ! ($checkPlugins && $t['kind'] === PluginUpdateJob::KIND_PLUGIN)) {
                 $queue[] = $t;
 
                 continue;
             }
 
             try {
-                $reason = $guard->mismatchReason((array) ($t['snapshot_item'] ?? ['slug' => $t['slug']]));
+                $verdict = $guard->assess($t['kind'], (array) ($t['snapshot_item'] ?? ['slug' => $t['slug']]));
             } catch (\Throwable $e) {
-                Log::warning('plugin_update.theme_identity_check_failed', [
+                Log::warning('plugin_update.identity_check_failed', [
                     'site_id' => $t['site']->id,
+                    'kind' => $t['kind'],
                     'slug' => $t['slug'],
                     'error' => $e->getMessage(),
                 ]);
-                $reason = null;
+                $verdict = [
+                    'code' => ThemeIdentityGuard::REASON_CODE_UNVERIFIED,
+                    'reason' => 'The identity check failed ('.mb_strimwidth($e->getMessage(), 0, 200, '…').'), so the update was not applied. It will be checked again next time.',
+                ];
             }
 
-            if ($reason === null) {
+            if ($verdict === null) {
                 $queue[] = $t;
             } else {
-                $t['refusal'] = $reason;
+                $t['refusal'] = $verdict['reason'];
+                $t['refusal_code'] = $verdict['code'];
                 $refused[] = $t;
             }
         }
@@ -417,13 +424,16 @@ class RunNightlyPluginUpdates extends Command
     }
 
     /**
-     * Record a held-back theme update once, where ops will see it:
+     * Record a held-back theme or plugin update once, where ops will see it:
      *   - a skipped plugin_update_jobs row in tonight's batch (reason_code
-     *     identity_mismatch), so the nightly summary email lists it;
-     *   - an ignore (source identity_mismatch, not shown in wp-admin), so
-     *     the slug stays out of later nights and of the Updates page's bulk
-     *     actions until an operator lifts it;
-     *   - a local-only action log and one chat message.
+     *     identity_mismatch or identity_unverified), so the nightly summary
+     *     email lists it;
+     *   - for a mismatch only: an ignore (source identity_mismatch, not shown
+     *     in wp-admin), so the slug stays out of later nights and of the
+     *     Updates page's bulk actions until an operator lifts it, and one
+     *     chat message. An unverified item (wordpress.org unreachable) is
+     *     simply tried again the next night;
+     *   - a local-only action log.
      * Nothing here touches failure streaks or auto-pauses: no update ran.
      *
      * @param  array<string, mixed>  $t
@@ -433,10 +443,13 @@ class RunNightlyPluginUpdates extends Command
         /** @var Site $site */
         $site = $t['site'];
         $reason = (string) $t['refusal'];
+        $code = (string) ($t['refusal_code'] ?? ThemeIdentityGuard::REASON_CODE);
+        $isMismatch = $code === ThemeIdentityGuard::REASON_CODE;
         $name = (string) ($t['name'] ?: $t['slug']);
+        $kindLabel = $t['kind'] === PluginUpdateJob::KIND_THEME ? 'theme' : 'plugin';
 
         try {
-            DB::transaction(function () use ($t, $site, $reason, $batchId) {
+            DB::transaction(function () use ($t, $site, $reason, $batchId, $code, $isMismatch) {
                 PluginUpdateJob::create([
                     'site_id' => $site->id,
                     'target_kind' => $t['kind'],
@@ -446,12 +459,16 @@ class RunNightlyPluginUpdates extends Command
                     'before_version' => $t['before_version'],
                     'target_version' => $t['target_version'],
                     'error' => $reason,
-                    'reason_code' => ThemeIdentityGuard::REASON_CODE,
+                    'reason_code' => $code,
                     'requested_by_user_id' => null,
                     'batch_id' => $batchId,
                     'queued_at' => Carbon::now(),
                     'completed_at' => Carbon::now(),
                 ]);
+
+                if (! $isMismatch) {
+                    return;
+                }
 
                 PluginUpdateIgnore::updateOrCreate(
                     ['site_id' => $site->id, 'target_kind' => $t['kind'], 'target_slug' => $t['slug']],
@@ -479,7 +496,9 @@ class RunNightlyPluginUpdates extends Command
 
         app(ActionLogger::class)->record(
             actionType: ActionLog::TYPE_THEME_UPDATE_REFUSED,
-            summary: sprintf('Theme update held back: %s %s → %s does not look like the installed theme', $name, $t['before_version'] ?: '?', $t['target_version'] ?: '?'),
+            summary: $isMismatch
+                ? sprintf('%s update held back: %s %s → %s does not look like the installed %s', ucfirst($kindLabel), $name, $t['before_version'] ?: '?', $t['target_version'] ?: '?', $kindLabel)
+                : sprintf('%s update held for tonight: %s %s → %s could not be checked against wordpress.org', ucfirst($kindLabel), $name, $t['before_version'] ?: '?', $t['target_version'] ?: '?'),
             site: $site,
             target: $t['slug'],
             details: [
@@ -487,7 +506,8 @@ class RunNightlyPluginUpdates extends Command
                 'name' => $t['name'],
                 'from_version' => $t['before_version'],
                 'to_version' => $t['target_version'],
-                'reason_code' => ThemeIdentityGuard::REASON_CODE,
+                'kind' => $t['kind'],
+                'reason_code' => $code,
                 'reason' => $reason,
                 'batch_id' => $batchId,
             ],
@@ -496,17 +516,19 @@ class RunNightlyPluginUpdates extends Command
         );
 
         // Same gate as the other nightly alerts: inactive sites stay quiet.
-        if ($site->is_inactive) {
+        // An unverified item is retried tomorrow and listed in the nightly
+        // summary; a wordpress.org outage must not post one message per item.
+        if ($site->is_inactive || ! $isMismatch) {
             return;
         }
 
         try {
-            $title = sprintf(':no_entry: Held back a theme update on %s: %s', $site->domain, $name);
+            $title = sprintf(':no_entry: Held back a %s update on %s: %s', $kindLabel, $site->domain, $name);
             app(ChatNotifier::class)->send($title, [[
                 'fallback' => $title,
                 'color' => '#f59e0b',
                 'title' => $title,
-                'text' => $reason.' Automatic updates for this theme are now held on this site. If the theme really is the one on offer, unignore it on the site\'s Updates tab and update it by hand.',
+                'text' => $reason.' Automatic updates for this '.$kindLabel.' are now held on this site. If the '.$kindLabel.' really is the one on offer, unignore it on the site\'s Updates tab and update it by hand.',
                 'fields' => [
                     ['title' => 'Site', 'value' => $site->domain, 'short' => true],
                     ['title' => 'Offered', 'value' => sprintf('%s → %s', $t['before_version'] ?: '?', $t['target_version'] ?: '?'), 'short' => true],

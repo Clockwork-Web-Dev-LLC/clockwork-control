@@ -79,12 +79,37 @@ describe('ThemeIdentityGuard', function () {
         });
     });
 
-    it('falls back to the snapshot checks when the directory cannot be reached', function () {
+    it('holds a theme as unverified when the directory cannot be reached, and a child theme as a mismatch', function () {
         Http::fake(['api.wordpress.org/themes/*' => Http::response('', 503)]);
         $guard = new ThemeIdentityGuard;
 
-        expect($guard->mismatchReason(guardTheme()))->toBeNull()
-            ->and($guard->mismatchReason(guardTheme(['slug' => 'other-child', 'name' => 'Other Child'])))->toContain('child theme');
+        expect($guard->assess('theme', guardTheme()))->toMatchArray(['code' => ThemeIdentityGuard::REASON_CODE_UNVERIFIED])
+            ->and($guard->assess('theme', guardTheme(['slug' => 'other-child', 'name' => 'Other Child'])))->toMatchArray(['code' => ThemeIdentityGuard::REASON_CODE]);
+    });
+
+    it('treats a rate-limited directory answer as unverified, not as unlisted', function () {
+        Http::fake(['api.wordpress.org/themes/*' => Http::response('Too Many Requests', 429)]);
+
+        expect((new ThemeIdentityGuard)->assess('theme', guardTheme())['code'] ?? null)->toBe(ThemeIdentityGuard::REASON_CODE_UNVERIFIED);
+    });
+
+    it('stops asking an unreachable directory after a few failures in a row', function () {
+        Http::fake(['api.wordpress.org/*' => Http::response('', 503)]);
+        $guard = new ThemeIdentityGuard;
+
+        foreach (range(1, 10) as $i) {
+            expect($guard->assess('theme', guardTheme(['slug' => "slug-{$i}"]))['code'] ?? null)->toBe(ThemeIdentityGuard::REASON_CODE_UNVERIFIED);
+        }
+
+        // Three slugs, two attempts each; the other seven are never asked.
+        Http::assertSentCount(6);
+    });
+
+    it('matches plugin names leniently but not across unrelated plugins', function () {
+        expect(ThemeIdentityGuard::namesOverlap('UpdraftPlus - Backup/Restore', 'UpdraftPlus: WP Backup &amp; Migration Plugin'))->toBeTrue()
+            ->and(ThemeIdentityGuard::namesOverlap('Example Security', 'Example Security – Firewall'))->toBeTrue()
+            ->and(ThemeIdentityGuard::namesOverlap('Acme Client Area', 'Portal Kit – Membership Pages'))->toBeFalse()
+            ->and(ThemeIdentityGuard::namesOverlap('Acme Pro', 'Example Pro Plugin'))->toBeFalse();
     });
 
     it('asks the directory once per folder name', function () {

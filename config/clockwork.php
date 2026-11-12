@@ -552,6 +552,14 @@ return [
         'cache_ttl' => (int) env('CLOCKWORK_UPDATES_CACHE_TTL', 43200), // 12 hours
     ],
 
+    // Fleet plugin/theme update queueing (nightly loop, Updates page).
+    'site_updates' => [
+        // Before queueing a plugin update, ask wordpress.org whether the
+        // plugin's folder belongs to an unrelated directory plugin (a private
+        // plugin sharing a public slug). Themes are always checked.
+        'plugin_identity_check' => (bool) env('CLOCKWORK_UPDATES_PLUGIN_IDENTITY_CHECK', true),
+    ],
+
     // RDAP Domain Expiration & Registrar tracking settings.
     'rdap' => [
         'timeout' => (int) env('CLOCKWORK_RDAP_TIMEOUT', 10),
