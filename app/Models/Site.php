@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Jobs\CaptureSiteScreenshotJob;
 use App\Services\HostingProvider\HostingProviderRegistry;
+use App\Services\Screenshots\SiteScreenshotService;
 use App\Services\Updates\ObservedUpdateRecorder;
 use App\Services\Uptime\UptimeStatsCalculator;
 use App\Support\Monitoring\DomainIgnoreList;
@@ -17,7 +18,6 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Storage;
 use Modules\BillCom\BillComCustomer;
 use Modules\ClientManagement\Models\Client;
 use Modules\Core\Contracts\HostingProvider;
@@ -1438,8 +1438,12 @@ class Site extends Model
      */
     public function screenshotUrl(): string
     {
-        if ($this->screenshot_path && Storage::disk('public')->exists($this->screenshot_path)) {
-            return '/storage/'.ltrim($this->screenshot_path, '/');
+        // Cached screenshots are private; see SiteScreenshotService::DISK.
+        if ($this->screenshot_path && app(SiteScreenshotService::class)->storedPath($this) !== null) {
+            return route('sites.screenshot', [
+                'site' => $this,
+                'v' => $this->screenshot_captured_at?->getTimestamp(),
+            ]);
         }
 
         // Automattic mShots: free public high-quality screenshot renderer

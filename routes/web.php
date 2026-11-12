@@ -40,6 +40,7 @@ use App\Http\Controllers\SetupController;
 use App\Http\Controllers\Sites\DomainExpirationController;
 use App\Http\Controllers\Sites\SeoPreflightController;
 use App\Http\Controllers\SitesController;
+use App\Http\Controllers\SiteScreenshotController;
 use App\Http\Controllers\SiteWorkLogsController;
 use App\Http\Controllers\StyleguideController;
 use App\Http\Controllers\SystemUpdatesController;
@@ -319,6 +320,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/sites/{site}/{tab?}', [SitesController::class, 'show'])
         ->whereIn('tab', ['overview', 'traffic', 'bans', 'security', 'performance', 'settings', 'forms', 'updates'])
         ->name('sites.show');
+    Route::get('/sites/{site}/screenshot', [SiteScreenshotController::class, 'show'])->name('sites.screenshot');
     Route::patch('/sites/{site}/cert', [SitesController::class, 'updateCert'])->name('sites.cert.update');
     Route::patch('/sites/{site}/notes', [SitesController::class, 'updateNotes'])->name('sites.notes.update');
     Route::post('/sites/{site}/work-logs', [SiteWorkLogsController::class, 'store'])->name('sites.work-logs.store');
