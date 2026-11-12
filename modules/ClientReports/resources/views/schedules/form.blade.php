@@ -112,7 +112,8 @@
                     Dispatch Cadence <span class="text-rose-500">*</span>
                 </label>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    @php $freq = old('frequency', $schedule->frequency ?? 'monthly'); @endphp
+                    {{-- Reports are monthly: each run covers the previous calendar month. --}}
+                    @php $freq = 'monthly'; @endphp
                     <label class="card p-3.5 flex items-start gap-3 cursor-pointer hover:bg-[var(--color-surface-alt)]/60 transition-colors border border-[var(--color-border-light)] rounded-xl">
                         <input type="radio" name="frequency" value="monthly" {{ $freq === 'monthly' ? 'checked' : '' }} class="mt-1 text-[var(--color-brand)] focus:ring-[var(--color-brand)]">
                         <div>
@@ -120,18 +121,6 @@
                             <p class="text-xs text-[var(--color-ink-muted)] mt-0.5">Aggregates the previous full calendar month.</p>
                         </div>
                     </label>
-                    {{-- Every run reports on the previous calendar month, so "weekly" only
-                         re-checks it each week. Offered only to a schedule already set to it
-                         (from wp-admin, say), with what it really does. --}}
-                    @if ($freq === 'weekly')
-                    <label class="card p-3.5 flex items-start gap-3 cursor-pointer hover:bg-[var(--color-surface-alt)]/60 transition-colors border border-[var(--color-border-light)] rounded-xl">
-                        <input type="radio" name="frequency" value="weekly" checked class="mt-1 text-[var(--color-brand)] focus:ring-[var(--color-brand)]">
-                        <div>
-                            <span class="text-sm font-semibold text-[var(--color-ink-strong)]">Weekly</span>
-                            <p class="text-xs text-[var(--color-ink-muted)] mt-0.5">Runs weekly but still reports on the previous calendar month, and never emails the same month twice. Switch to Monthly.</p>
-                        </div>
-                    </label>
-                    @endif
                 </div>
             </div>
 

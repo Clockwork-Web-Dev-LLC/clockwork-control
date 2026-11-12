@@ -42,9 +42,7 @@ class ReportRecipientsSyncService
         if ($schedule !== null) {
             return [
                 'report_recipients' => $this->sanitizeEmails($schedule->recipients ?? []),
-                'report_frequency' => in_array($schedule->frequency, ['weekly', 'monthly'], true)
-                    ? $schedule->frequency
-                    : ClientReportSchedule::FREQUENCY_MONTHLY,
+                'report_frequency' => ClientReportSchedule::FREQUENCY_MONTHLY,
                 'report_enabled' => (bool) $schedule->is_enabled,
                 'report_last_sent_at' => $schedule->last_sent_at?->toIso8601String(),
                 'report_recipients_updated_at' => ($schedule->recipients_changed_at ?? $schedule->updated_at ?? now())->toIso8601String(),
@@ -135,9 +133,10 @@ class ReportRecipientsSyncService
             0,
             self::MAX_WP_RECIPIENTS,
         );
-        $wpFrequency = in_array($cn['report_frequency'] ?? 'monthly', ['weekly', 'monthly'], true)
-            ? (string) $cn['report_frequency']
-            : ClientReportSchedule::FREQUENCY_MONTHLY;
+        // Reports are monthly. The plugins still offer "weekly"; it is taken
+        // as monthly, said so in the sync's log entry, and WordPress is told.
+        $weeklyRequested = ($cn['report_frequency'] ?? null) === ClientReportSchedule::FREQUENCY_WEEKLY;
+        $wpFrequency = ClientReportSchedule::FREQUENCY_MONTHLY;
         $wpEnabled = array_key_exists('report_enabled', $cn) ? (bool) $cn['report_enabled'] : true;
         // WordPress may pause a schedule but can't enable one for a site without an active care plan.
         $wpEnabled = $wpEnabled && $site->isCarePlanActive();
@@ -195,7 +194,10 @@ class ReportRecipientsSyncService
                     'next_run_at' => (new ClientReportSchedule(['frequency' => $wpFrequency]))->computeNextRun(),
                 ]);
 
-                $this->logWpSync($site, [], $wpRecipients, $wpFrequency, $schedule->is_enabled);
+                $this->logWpSync($site, [], $wpRecipients, $wpFrequency, $schedule->is_enabled, $weeklyRequested);
+                if ($this->wordpressDiffers($schedule, $cn)) {
+                    $this->pushToSite($site, $schedule);
+                }
 
                 return;
             }
@@ -241,12 +243,13 @@ class ReportRecipientsSyncService
                 $schedule->fill($updates);
                 $schedule->save();
 
-                $this->logWpSync($site, $currentRecipients, $wpRecipients, $wpFrequency, $wpEnabled);
+                $this->logWpSync($site, $currentRecipients, $wpRecipients, $wpFrequency, $wpEnabled, $weeklyRequested);
+            }
 
-                // Echo back anything we clamped (recipient cap, care-plan gate) so WordPress shows the truth.
-                if ($this->wordpressDiffers($schedule, $cn)) {
-                    $this->pushToSite($site, $schedule);
-                }
+            // Echo back anything we clamped (recipient cap, care-plan gate,
+            // weekly taken as monthly) so WordPress shows the truth.
+            if ($this->wordpressDiffers($schedule, $cn)) {
+                $this->pushToSite($site, $schedule);
             }
 
             return;
@@ -316,17 +319,18 @@ class ReportRecipientsSyncService
      * @param  list<string>  $previous
      * @param  list<string>  $current
      */
-    private function logWpSync(Site $site, array $previous, array $current, string $frequency, bool $enabled): void
+    private function logWpSync(Site $site, array $previous, array $current, string $frequency, bool $enabled, bool $weeklyRequested = false): void
     {
         try {
             app(ActionLogger::class)->record(
                 actionType: 'client_report_recipients_synced',
                 summary: sprintf(
-                    'Synced Care Plan report settings from WordPress on %s (%s, %s: %s)',
+                    'Synced Care Plan report settings from WordPress on %s (%s, %s: %s)%s',
                     $site->domain,
                     $enabled ? 'enabled' : 'paused',
                     $frequency,
                     $current !== [] ? implode(', ', $current) : 'no recipients',
+                    $weeklyRequested ? '. WordPress asked for weekly reports; reports are monthly, so it was set to monthly.' : '',
                 ),
                 site: $site,
                 target: 'client-notifications',
@@ -335,6 +339,7 @@ class ReportRecipientsSyncService
                     'recipients' => $current,
                     'frequency' => $frequency,
                     'is_enabled' => $enabled,
+                    'weekly_requested' => $weeklyRequested,
                     'source' => 'wp_admin',
                 ],
             );

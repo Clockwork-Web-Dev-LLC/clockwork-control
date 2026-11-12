@@ -7,6 +7,7 @@ use App\Models\User;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Modules\ClientManagement\Models\Client;
@@ -141,7 +142,7 @@ describe('Schedules UI & CRUD', function () {
         $response = $this->actingAs($user)->post(route('client-reports.schedules.store'), [
             'site_id' => $site->id,
             'template_id' => $template?->id,
-            'frequency' => ClientReportSchedule::FREQUENCY_WEEKLY,
+            'frequency' => ClientReportSchedule::FREQUENCY_MONTHLY,
             'delivery_mode' => ClientReportSchedule::MODE_AUTO,
             'recipients' => "client1@example.com\nclient2@example.com",
             'is_enabled' => 1,
@@ -151,7 +152,7 @@ describe('Schedules UI & CRUD', function () {
             ->assertSessionHas('status', "Reporting schedule for {$site->domain} created successfully.");
 
         $schedule = ClientReportSchedule::where('site_id', $site->id)->firstOrFail();
-        expect($schedule->frequency)->toBe(ClientReportSchedule::FREQUENCY_WEEKLY)
+        expect($schedule->frequency)->toBe(ClientReportSchedule::FREQUENCY_MONTHLY)
             ->and($schedule->delivery_mode)->toBe(ClientReportSchedule::MODE_AUTO)
             ->and($schedule->recipients)->toBe(['client1@example.com', 'client2@example.com'])
             ->and($schedule->is_enabled)->toBeTrue()
@@ -220,6 +221,7 @@ describe('Schedules UI & CRUD', function () {
         ]);
 
         $response = $this->actingAs($user)->put(route('client-reports.schedules.update', $schedule), [
+            // An old form can still post weekly; reports are monthly.
             'frequency' => ClientReportSchedule::FREQUENCY_WEEKLY,
             'delivery_mode' => ClientReportSchedule::MODE_DRAFT,
             'recipients' => 'new@example.com',
@@ -230,7 +232,7 @@ describe('Schedules UI & CRUD', function () {
             ->assertSessionHas('status', "Schedule for {$site->domain} updated successfully.");
 
         $schedule->refresh();
-        expect($schedule->frequency)->toBe(ClientReportSchedule::FREQUENCY_WEEKLY)
+        expect($schedule->frequency)->toBe(ClientReportSchedule::FREQUENCY_MONTHLY)
             ->and($schedule->delivery_mode)->toBe(ClientReportSchedule::MODE_DRAFT)
             ->and($schedule->recipients)->toBe(['new@example.com'])
             ->and($schedule->is_enabled)->toBeFalse();
@@ -439,8 +441,8 @@ describe('Console Command: clockwork:send-client-reports', function () {
         $schedule->refresh();
         expect($schedule->last_sent_at->isToday())->toBeTrue()
             ->and($schedule->next_run_at->isFuture())->toBeTrue()
-            // Weekly advancement should be ~ 7 days in future
-            ->and($schedule->next_run_at->greaterThan(now()->addDays(6)))->toBeTrue();
+            // Created as weekly, run as monthly: next run is the 1st of next month.
+            ->and($schedule->next_run_at->toDateString())->toBe(now()->addMonthNoOverflow()->startOfMonth()->toDateString());
     });
 
     it('processes due schedules in draft mode: generates report without emailing, and advances next_run_at', function () {
@@ -595,11 +597,12 @@ describe('ClientReportSchedule next-run cadence', function () {
             ->toBe('2027-02-01 00:00:00');
     });
 
-    it('snaps weekly runs to midnight seven days out', function () {
+    it('runs a schedule set to weekly as monthly, since every run reports on the previous month', function () {
         $schedule = new ClientReportSchedule(['frequency' => ClientReportSchedule::FREQUENCY_WEEKLY]);
 
-        expect($schedule->computeNextRun(Carbon::parse('2026-11-02 06:03:00', 'UTC'))->toDateTimeString())
-            ->toBe('2026-11-09 00:00:00');
+        expect($schedule->frequency)->toBe(ClientReportSchedule::FREQUENCY_MONTHLY)
+            ->and($schedule->computeNextRun(Carbon::parse('2026-11-02 06:03:00', 'UTC'))->toDateTimeString())
+            ->toBe('2026-12-01 00:00:00');
     });
 
     it('is due again at the next month\'s 06:00 tick after a slow send', function () {
@@ -1189,7 +1192,8 @@ describe('bidirectional WordPress report recipient sync', function () {
 
         $schedule->refresh();
         expect($schedule->recipients)->toBe(['new1@wp-sync.test', 'new2@wp-sync.test'])
-            ->and($schedule->frequency)->toBe('weekly')
+            // Reports are monthly; WordPress's "weekly" is taken as monthly.
+            ->and($schedule->frequency)->toBe('monthly')
             ->and($schedule->is_enabled)->toBeTrue();
     });
 
@@ -1242,7 +1246,7 @@ describe('bidirectional WordPress report recipient sync', function () {
             ->and($schedule->frequency)->toBe('monthly')
             ->and($schedule->is_enabled)->toBeTrue();
     });
-    it('caps recipients, recomputes next_run_at on frequency change, and will not enable without an active care plan', function () {
+    it('caps recipients, keeps reports monthly, and will not enable without an active care plan', function () {
         $site = reportableSite(['domain' => 'clamp.test']);
         $schedule = ClientReportSchedule::create([
             'site_id' => $site->id,
@@ -1269,8 +1273,7 @@ describe('bidirectional WordPress report recipient sync', function () {
 
         $schedule->refresh();
         expect($schedule->recipients)->toHaveCount(ReportRecipientsSyncService::MAX_WP_RECIPIENTS)
-            ->and($schedule->frequency)->toBe('weekly')
-            ->and($schedule->next_run_at->lt(now()->addDays(8)))->toBeTrue();
+            ->and($schedule->frequency)->toBe('monthly');
     });
 
     it('does not tell WordPress reports are active for a site with no Control schedule', function () {
@@ -1490,4 +1493,43 @@ it('lets the next morning\'s report run go ahead after a run died holding its ov
         // Well under a day, so a lock left on the 1st has gone by the 2nd's 06:00 run.
         ->and($event->expiresAt)->toBeLessThan(24 * 60)
         ->and($event->expiresAt)->toBe(ClientReportsServiceProvider::RUN_LOCK_MINUTES);
+});
+
+it('takes a weekly request from wp-admin as monthly, says so, and tells WordPress', function () {
+    Http::fake(['*' => Http::response(['ok' => true], 200)]);
+    $site = reportableSite(['domain' => 'weekly-asked.example.com', 'companion_installed' => true, 'companion_secret' => 'secret']);
+    $schedule = ClientReportSchedule::create([
+        'site_id' => $site->id, 'frequency' => ClientReportSchedule::FREQUENCY_MONTHLY, 'delivery_mode' => ClientReportSchedule::MODE_AUTO,
+        'recipients' => ['jane@weekly-asked.example.com'], 'is_enabled' => true, 'recipients_changed_at' => now()->subDay(),
+    ]);
+
+    app(ReportRecipientsSyncService::class)->reconcileFromSnapshot($site, [
+        'client_notifications' => [
+            'report_recipients' => ['jane@weekly-asked.example.com', 'joe@weekly-asked.example.com'],
+            'report_frequency' => 'weekly', 'report_enabled' => true,
+            'report_recipients_updated_at' => now()->toIso8601String(), 'report_recipients_updated_by' => 'wp_admin',
+        ],
+    ]);
+
+    expect($schedule->refresh()->frequency)->toBe('monthly')
+        ->and(ActionLog::query()->where('action_type', 'client_report_recipients_synced')->sole()->summary)
+        ->toContain('WordPress asked for weekly reports; reports are monthly');
+    Http::assertSent(fn ($request) => str_contains($request->url(), '/client-notifications') && $request['report_frequency'] === 'monthly');
+});
+
+it('turns weekly schedules into monthly ones, next run on the 1st', function () {
+    $this->travelTo(Carbon::parse('2026-11-11 09:00:00'));
+    $site = reportableSite();
+    $id = DB::table('client_report_schedules')->insertGetId([
+        'site_id' => $site->id, 'frequency' => 'weekly', 'delivery_mode' => 'auto', 'recipients' => '["jane@example.com"]',
+        'is_enabled' => true, 'next_run_at' => '2026-11-16 00:00:00', 'recipients_changed_at' => '2026-10-01 00:00:00',
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    (require base_path('modules/ClientReports/database/migrations/2026_11_11_130400_make_weekly_client_report_schedules_monthly.php'))->up();
+
+    $row = DB::table('client_report_schedules')->find($id);
+    expect($row->frequency)->toBe('monthly')
+        ->and(Carbon::parse($row->next_run_at)->toDateTimeString())->toBe('2026-12-01 00:00:00')
+        ->and(Carbon::parse($row->recipients_changed_at)->toDateString())->toBe('2026-10-01');
 });

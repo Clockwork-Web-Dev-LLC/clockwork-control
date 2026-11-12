@@ -54,7 +54,7 @@ class ClientReportsServiceProvider extends ModuleServiceProvider
             name: 'Client Reports',
             description: 'Automated executive client reporting aggregating updates, uptime, security, backups, performance, and forms into white-labeled reports.',
             status: ModuleManifest::STATUS_VERIFIED,
-            statusNote: 'Verified and active for client monthly/weekly maintenance reporting.',
+            statusNote: 'Verified and active for client monthly maintenance reporting.',
         );
     }
 

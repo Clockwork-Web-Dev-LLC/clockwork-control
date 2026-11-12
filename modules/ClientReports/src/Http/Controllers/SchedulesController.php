@@ -140,7 +140,8 @@ class SchedulesController extends Controller
         $validated = $request->validate([
             'site_id' => ['required', 'integer', 'exists:sites,id', 'unique:client_report_schedules,site_id'],
             'template_id' => ['nullable', 'integer', 'exists:client_report_templates,id'],
-            'frequency' => ['required', 'string', 'in:weekly,monthly'],
+            // Reports are monthly; "weekly" from an old form is stored as monthly.
+            'frequency' => ['sometimes', 'string', 'in:weekly,monthly'],
             'delivery_mode' => ['required', 'string', 'in:auto,draft'],
             'recipients' => ['nullable', 'string'],
             'is_enabled' => ['sometimes', 'boolean'],
@@ -162,7 +163,7 @@ class SchedulesController extends Controller
             }
         }
 
-        $frequency = $validated['frequency'];
+        $frequency = ClientReportSchedule::FREQUENCY_MONTHLY;
         $nextRun = (new ClientReportSchedule(['frequency' => $frequency]))->computeNextRun();
 
         $schedule = ClientReportSchedule::create([
@@ -203,7 +204,8 @@ class SchedulesController extends Controller
     {
         $validated = $request->validate([
             'template_id' => ['nullable', 'integer', 'exists:client_report_templates,id'],
-            'frequency' => ['required', 'string', 'in:weekly,monthly'],
+            // Reports are monthly; "weekly" from an old form is stored as monthly.
+            'frequency' => ['sometimes', 'string', 'in:weekly,monthly'],
             'delivery_mode' => ['required', 'string', 'in:auto,draft'],
             'recipients' => ['nullable', 'string'],
             'is_enabled' => ['sometimes', 'boolean'],
@@ -227,7 +229,7 @@ class SchedulesController extends Controller
 
         $updates = [
             'template_id' => $validated['template_id'] ?? null,
-            'frequency' => $validated['frequency'],
+            'frequency' => ClientReportSchedule::FREQUENCY_MONTHLY,
             'delivery_mode' => $validated['delivery_mode'],
             'recipients' => $recipients,
             'is_enabled' => $request->boolean('is_enabled', true),
@@ -235,7 +237,7 @@ class SchedulesController extends Controller
 
         // If schedule has no next_run_at, set one based on updated frequency
         if ($schedule->next_run_at === null) {
-            $updates['next_run_at'] = (new ClientReportSchedule(['frequency' => $validated['frequency']]))->computeNextRun();
+            $updates['next_run_at'] = (new ClientReportSchedule)->computeNextRun();
         }
 
         // Saving the form is the operator's check of the recipients, so a

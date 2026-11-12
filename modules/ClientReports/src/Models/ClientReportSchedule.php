@@ -3,6 +3,7 @@
 namespace Modules\ClientReports\Models;
 
 use App\Models\Site;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -34,6 +35,12 @@ class ClientReportSchedule extends Model
 
     public const MODE_DRAFT = 'draft';
 
+    /**
+     * No longer offered. Every run reports on the previous calendar month,
+     * so a weekly schedule only recompiled that month each week and the
+     * client still got one report a month. The value can still arrive (from
+     * WordPress, an old form, an old row): it is stored and run as monthly.
+     */
     public const FREQUENCY_WEEKLY = 'weekly';
 
     public const FREQUENCY_MONTHLY = 'monthly';
@@ -100,6 +107,15 @@ class ClientReportSchedule extends Model
         });
     }
 
+    /** Always monthly: see FREQUENCY_WEEKLY. */
+    protected function frequency(): Attribute
+    {
+        return Attribute::make(
+            get: fn (?string $value) => self::FREQUENCY_MONTHLY,
+            set: fn (?string $value) => self::FREQUENCY_MONTHLY,
+        );
+    }
+
     public function needsRecipientReview(): bool
     {
         return $this->recipients_review_reason !== null && $this->recipients_review_reason !== '';
@@ -127,12 +143,9 @@ class ClientReportSchedule extends Model
         // Snap to midnight so the next run is due before the 06:00 scheduler tick.
         // Using the send time itself (e.g. 06:03 after a long batch) meant the next
         // tick at 06:00:00 saw it as not-yet-due and slipped a day every cycle.
-        // Monthly always lands on the 1st, which matches the report period
-        // (previous calendar month).
-        return match ($this->frequency) {
-            self::FREQUENCY_WEEKLY => $base->addWeek()->startOfDay(),
-            default => $base->addMonthNoOverflow()->startOfMonth(),
-        };
+        // Always the 1st, which matches the report period (the previous
+        // calendar month).
+        return $base->addMonthNoOverflow()->startOfMonth();
     }
 
     public function advanceNextRun(): void
