@@ -263,11 +263,11 @@ No auth, ~30 req/min ceiling — `clockwork:scan-sitecheck` sleeps 250 ms betwee
 
 ## Google Cloud Web Risk — `https://webrisk.googleapis.com/v1/uris:search`
 
-`GET` with `key=CLOCKWORK_GOOGLE_WEB_RISK_KEY` and repeating `threatTypes=`. Primary source for `clockwork:check-blacklists`. Empty JSON `{}` means clean.
+`GET` with `uri=` and repeating `threatTypes=`; the key (`CLOCKWORK_GOOGLE_WEB_RISK_KEY`) goes in the `X-goog-api-key` header. Primary source for `clockwork:check-blacklists`. Empty JSON `{}` means clean.
 
 ## Google Safe Browsing v4 — `https://safebrowsing.googleapis.com/v4/threatMatches:find`
 
-`POST` with `key=CLOCKWORK_GOOGLE_SAFE_BROWSING_KEY`. Used only when `CLOCKWORK_GOOGLE_WEB_RISK_KEY` is empty. The v4 secret must not be copied into the Web Risk env var — they are different APIs, and stuffing a v4 key into the Web Risk slot would call `webrisk.googleapis.com` with a key that API will reject.
+`POST`; the key (`CLOCKWORK_GOOGLE_SAFE_BROWSING_KEY`) goes in the `X-goog-api-key` header. Used only when `CLOCKWORK_GOOGLE_WEB_RISK_KEY` is empty. The v4 secret must not be copied into the Web Risk env var — they are different APIs, and stuffing a v4 key into the Web Risk slot would call `webrisk.googleapis.com` with a key that API will reject.
 
 ## URLhaus — `https://urlhaus-api.abuse.ch/v1/host/`
 

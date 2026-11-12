@@ -41,8 +41,8 @@ API key as a query parameter (`key=...`).
 
 ## Endpoints we call
 
-- **Web Risk API (Primary)**: `GET https://webrisk.googleapis.com/v1/uris:search?uri=...&threatTypes=MALWARE&threatTypes=SOCIAL_ENGINEERING&threatTypes=UNWANTED_SOFTWARE&key=...`
-- **Safe Browsing v4 (Fallback)**: `POST https://safebrowsing.googleapis.com/v4/threatMatches:find?key=...`
+- **Web Risk API (Primary)**: `GET https://webrisk.googleapis.com/v1/uris:search?uri=...&threatTypes=MALWARE&threatTypes=SOCIAL_ENGINEERING&threatTypes=UNWANTED_SOFTWARE`, key in the `X-goog-api-key` header
+- **Safe Browsing v4 (Fallback)**: `POST https://safebrowsing.googleapis.com/v4/threatMatches:find`, key in the `X-goog-api-key` header
 
 ## Files
 
@@ -65,7 +65,7 @@ API key as a query parameter (`key=...`).
 
 - **Do not reuse a v4 key as `CLOCKWORK_GOOGLE_WEB_RISK_KEY`.** Config no longer copies the Safe Browsing secret into the Web Risk slot. `BlacklistChecker::effectiveGoogleSource()` picks Web Risk only when that key is non-empty (after trim); otherwise it uses v4. Empty/whitespace keys skip Google entirely — Spamhaus and URLhaus still run.
 - **Diagnostics follow the same hierarchy.** `/settings/diagnostics` and Settings → Integrations probe Web Risk when that key is set; otherwise they POST `threatMatches:find`. A Web Risk–only install is no longer reported as “unconfigured.”
-- **The key still travels in the query string here.** Unlike the PageSpeed Insights / CrUX clients (which moved the key to the `X-goog-api-key` header and redact stored errors), Web Risk and Safe Browsing v4 calls still put `key=` in the URL. Exception text stored on a scan row is cut to 120 characters but not redacted, so a connection error could carry part of the URL. Treat the key as low-value and restrict it to the Web Risk / Safe Browsing APIs in Google Cloud.
+- **The key travels in a header.** Like the PageSpeed Insights / CrUX clients, Web Risk and Safe Browsing v4 calls send the key in `X-goog-api-key`, never in the URL, so a connection error's message (which includes the URL and is stored on the scan row) cannot carry it. Still restrict the key to the Web Risk / Safe Browsing APIs in Google Cloud.
 - **Empty key disables Google silently.** No error in the logs — by design, since Google is opt-in. Check `/settings/security-scans` if you expect data and don't see any.
 - **Result is per-domain, not per-URL.** We don't pass per-page URLs. A clean response means Google has nothing on the bare hostname.
 - **Google classifies aggressively.** A false positive (rare but it happens) will appear as a `blacklist` row with `status=issues_found` until Google de-lists. The Companion Security page shows which provider flagged.

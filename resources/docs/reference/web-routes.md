@@ -407,10 +407,10 @@ php artisan route:list --middleware=admin   # just the admin-only ones
 | PATCH | `/settings/exploit-shield` | **admin** | `ExploitShieldSettingsController@update` |
 | GET | `/settings/exploit-shield/lookup/{ip}` | operator | `ExploitShieldSettingsController@lookupIp` |
 | POST | `/settings/exploit-shield/prune` | **admin** | `ExploitShieldSettingsController@prune` |
-| POST | `/settings/exploit-shield/scan` | operator | `ExploitShieldSettingsController@scan` |
+| POST | `/settings/exploit-shield/scan` | **admin** | `ExploitShieldSettingsController@scan` |
 | POST | `/settings/exploit-shield/servers/{server}/toggle` | **admin** | `ExploitShieldSettingsController@toggleServer` |
-| POST | `/settings/exploit-shield/toggle-ban/{blockedIp}` | operator | `ExploitShieldSettingsController@toggleBan` |
-| POST | `/settings/exploit-shield/unban/{blockedIp}` | operator | `ExploitShieldSettingsController@unban` |
+| POST | `/settings/exploit-shield/toggle-ban/{blockedIp}` | **admin** | `ExploitShieldSettingsController@toggleBan` |
+| POST | `/settings/exploit-shield/unban/{blockedIp}` | **admin** | `ExploitShieldSettingsController@unban` |
 | GET | `/settings/gatekeeper` | operator | `GatekeeperSettingsController@index` |
 | PATCH | `/settings/gatekeeper` | **admin** | `GatekeeperSettingsController@update` |
 | POST | `/settings/gatekeeper/sync` | **admin** | `GatekeeperSettingsController@syncNow` |

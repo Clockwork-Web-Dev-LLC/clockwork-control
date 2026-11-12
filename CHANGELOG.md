@@ -26,6 +26,11 @@ Do these in order when deploying this release:
 14. **Live acceptance test before fleet use**: the SSH layer now sends the sudo password on stdin and pins host keys, and this was verified only against a fake SSH connection. On one real server, run one server OS update, one wp-config read (e.g. a site refresh that reads DB credentials) and one fail2ban provision before letting the nightly jobs touch the fleet.
 
 ### Security
+- **Exploit Shield**: unban, re-ban (toggle) and the retroactive scan are admin-only, like the other ban actions, and their controls are hidden from operators.
+- **Google Web Risk and Safe Browsing**: the API key is sent in the `X-goog-api-key` header instead of the URL, so a stored connection error can no longer contain it.
+- **Kinsta**: the environment's SSH password is regenerated only when Kinsta rejects it — not on a timeout or network error — and concurrent jobs share one new password.
+- **AiRemedy**: a fix command that times out fails the run (its exit status is unknown) instead of being read as a success; the SSH session timeout is restored after sudo commands.
+- **Companion installs**: Kinsta and WP Engine send the Companion secret on stdin instead of the command line, and every installer clears any pending rotation secret when it writes the secret.
 - **Companion channel**
   - **TLS verification is on by default**: `CLOCKWORK_COMPANION_VERIFY_TLS` now defaults to `true` (1.12.4 introduced the setting but left it `false`, so every Companion call still skipped certificate validation). Each site gains a **Verify TLS certificate** switch (`sites.companion_tls_verify`, admin-only, logged) so one origin with an incomplete certificate chain can be exempted without turning validation off for the fleet. While a site is exempt, SSO login links and HTTP secret rotation are refused for it, because those responses carry credentials over a connection that cannot be authenticated. New `clockwork:companion-tls-check` (`--site`, `--disable-failing`, `--enable-passing`) lists the sites that would fail validation.
   - SSO links returned by a site are validated and rebuilt rather than followed as returned (backslashes, userinfo and unknown hosts are refused); the wp-admin update fallback only signs in as an agency administrator.
