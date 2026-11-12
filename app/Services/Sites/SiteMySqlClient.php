@@ -97,33 +97,50 @@ class SiteMySqlClient
             $dbPort,
         );
 
-        // base64-encode so the credentials transit the SSH command line as opaque bytes.
-        $encoded = base64_encode($defaults);
-
-        // Build a remote shell pipeline that:
-        //  1. writes the defaults to a 600-mode tempfile
+        // The defaults file travels on the remote shell's stdin, never in the
+        // command string (sshd runs that as `sh -c "<string>"`, readable by
+        // any local user in /proc/<pid>/cmdline while it runs). The remote
+        // script:
+        //  1. writes stdin to a 600-mode tempfile (umask before mktemp)
         //  2. runs mysql --defaults-file=$TMP --disable-local-infile -B -e "$SQL" -- "$DB"
         //  3. removes the tempfile (trap covers errors)
         // -B = batch (TSV) output, NULLs become "NULL".
+        // The sentinel carries mysql's exit status, so any failure ("command
+        // not found", an unknown option, a lost connection) is an error rather
+        // than output to be parsed as a header row. It is only printed once
+        // the setup steps have succeeded; no sentinel means failure too.
+        $sentinel = '__CLOCKWORK_MYSQL_EXIT__';
         $remoteScript = sprintf(
-            'set -e; TMP=$(mktemp); chmod 600 "$TMP"; trap \'rm -f "$TMP"\' EXIT; '
-            .'printf %%s %s | base64 -d > "$TMP"; '
-            .'mysql --defaults-file="$TMP" --disable-local-infile -B -e %s -- %s',
-            escapeshellarg($encoded),
+            'set -e; umask 077; TMP=$(mktemp); trap \'rm -f "$TMP"\' EXIT; '
+            .'cat > "$TMP"; set +e; '
+            .'mysql --defaults-file="$TMP" --disable-local-infile -B -e %s -- %s 2>&1; '
+            .'echo "%s:$?"',
             escapeshellarg($sql),
             escapeshellarg((string) $site->db_name),
+            $sentinel,
         );
 
-        $cmd = sprintf('bash -c %s 2>&1', escapeshellarg($remoteScript));
+        $raw = $this->ssh->execWithStdin($site->server, $remoteScript, $defaults);
 
-        $output = $this->ssh->exec($site->server, $cmd);
+        $exit = null;
+        $output = $raw;
+        if (preg_match('/(?:^|\n)'.$sentinel.':(\d+)\s*$/', $raw, $m, PREG_OFFSET_CAPTURE)) {
+            $exit = (int) $m[1][0];
+            $output = substr($raw, 0, $m[0][1]);
+        }
 
-        // Detect mysql client errors. The CLI prints "ERROR ..." to stderr, which we've
-        // merged via 2>&1. Treat any line starting with ERROR as a hard failure.
+        // The CLI prints "ERROR ..." to stderr, which we've merged via 2>&1.
         foreach (explode("\n", $output) as $line) {
             if (str_starts_with(ltrim($line), 'ERROR')) {
                 throw new RuntimeException("MySQL error on {$site->domain}: ".trim($line));
             }
+        }
+
+        if ($exit !== 0) {
+            $detail = trim($output) !== '' ? trim(strtok(trim($output), "\n")) : 'no output';
+            throw new RuntimeException(
+                "MySQL query failed on {$site->domain} (".($exit === null ? 'no exit status' : "exit {$exit}")."): {$detail}"
+            );
         }
 
         return $output;
@@ -151,7 +168,9 @@ class SiteMySqlClient
         if (
             $dbHost !== 'localhost'
             && filter_var($dbHost, FILTER_VALIDATE_IP) === false
-            && ! preg_match('/^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/i', $dbHost)
+            // `_` is not valid in DNS hostnames but is common in container
+            // and /etc/hosts names, and worked before this check existed.
+            && ! preg_match('/^[a-z0-9_](?:[a-z0-9_.-]{0,251}[a-z0-9_])?$/i', $dbHost)
         ) {
             throw new RuntimeException("Site {$site->domain} has an invalid db_host.");
         }

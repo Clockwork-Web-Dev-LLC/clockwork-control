@@ -34,7 +34,7 @@ describe('clockwork:detect-wp-plugins — real detection through a mocked SSH bo
     it('marks both llar and wordfence enabled when wp-cli reports both active, and stamps wp_plugins_detected_at', function () {
         $site = wpPluginSite();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             "limit-login-attempts-reloaded\nwordfence\n__CLOCKWORK_WP_EXIT__:0"
         );
 
@@ -51,7 +51,7 @@ describe('clockwork:detect-wp-plugins — real detection through a mocked SSH bo
     it('marks both disabled when wp-cli reports neither plugin active', function () {
         $site = wpPluginSite();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             '__CLOCKWORK_WP_EXIT__:0'
         );
 
@@ -67,7 +67,7 @@ describe('clockwork:detect-wp-plugins — real detection through a mocked SSH bo
     it('counts a nonzero wp-cli exit as failed and exits FAILURE, without writing plugin state', function () {
         $site = wpPluginSite();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             "some error\n__CLOCKWORK_WP_EXIT__:1"
         );
 
@@ -81,7 +81,7 @@ describe('clockwork:detect-wp-plugins — real detection through a mocked SSH bo
     it('handles SSH connection exceptions gracefully as failed without crashing', function () {
         $site = wpPluginSite();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andThrow(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andThrow(
             new RuntimeException('TCP connect failed in 2s (Operation timed out)')
         );
 
@@ -134,5 +134,53 @@ describe('clockwork:detect-wp-plugins — site selection', function () {
         $this->artisan('clockwork:detect-wp-plugins')
             ->expectsOutputToContain('No sites match.')
             ->assertSuccessful();
+    });
+});
+
+describe('clockwork:detect-wp-plugins — probe script', function () {
+    /**
+     * Runs the real probe locally with stub sudo/wp binaries.
+     */
+    function wpPluginProbeLocally(string $wpBody): string
+    {
+        $root = sys_get_temp_dir().'/cw-plug-'.bin2hex(random_bytes(4));
+        mkdir($root.'/bin', 0700, true);
+        file_put_contents($root.'/bin/sudo', "#!/bin/sh\nwhile [ \"\${1#-}\" != \"\$1\" ]; do case \"\$1\" in -p|-u) shift;; esac; shift; done\nexec \"\$@\"\n");
+        file_put_contents($root.'/bin/wp', "#!/bin/sh\n{$wpBody}\n");
+        chmod($root.'/bin/sudo', 0755);
+        chmod($root.'/bin/wp', 0755);
+
+        $site = wpPluginSite();
+        $captured = '';
+        test()->mock(SshClient::class)->shouldReceive('execPrivileged')->once()
+            ->andReturnUsing(function ($server, string $script) use ($root, &$captured) {
+                $script = str_replace('/usr/local/bin/wp', $root.'/bin/wp', $script);
+                $proc = proc_open(['/bin/bash', '-c', SshClient::privilegedPreamble()."\n".$script], [0 => ['pipe', 'r'], 1 => ['pipe', 'w']], $pipes, null, ['PATH' => $root.'/bin:/usr/bin:/bin']);
+                fwrite($pipes[0], "pw\n");
+                fclose($pipes[0]);
+                $captured = stream_get_contents($pipes[1]);
+                proc_close($proc);
+
+                return $captured;
+            });
+
+        app(WpPluginDetector::class)->detect($site);
+        exec('rm -rf '.escapeshellarg($root));
+
+        return $captured;
+    }
+
+    it('reports wp-cli failing instead of "neither plugin active"', function () {
+        $out = wpPluginProbeLocally('echo "PHP Fatal error: boom"; exit 255');
+
+        expect($out)->toContain('__CLOCKWORK_WP_EXIT__:255')->toContain('PHP Fatal error');
+        expect(Site::query()->first()->wp_plugins_detected_at)->toBeNull();
+    });
+
+    it('still reports the active plugins when wp-cli succeeds', function () {
+        $out = wpPluginProbeLocally('printf "akismet\nwordfence\n"; exit 0');
+
+        expect($out)->toBe("wordfence\n__CLOCKWORK_WP_EXIT__:0\n");
+        expect(Site::query()->first()->wordfence_enabled)->toBeTrue();
     });
 });

@@ -175,8 +175,15 @@ class RefreshCloudflareRealIp extends Command
         # BEFORE reloading so a bad snippet never reaches a running nginx.
         # (An external bridge includes $TARGET, so refreshing its content and
         # reloading keeps CF ranges current there too — without a second link.)
+        # The backup is taken on every run (not `cp -n` once, ever), so a
+        # failed nginx -t goes back to the previous version rather than the
+        # very first one; a target this run created is simply removed.
+        HAD_TARGET=0
         if [ "$CONTENT_CHANGED" = "1" ]; then
-            do_sudo cp -n "$TARGET" "$TARGET.bak" 2>/dev/null || true
+            if [ -f "$TARGET" ]; then
+                do_sudo cp -p "$TARGET" "$TARGET.bak"
+                HAD_TARGET=1
+            fi
             do_sudo cp "$STAGE/snippet.conf" "$TARGET"
             do_sudo chmod 644 "$TARGET"
             do_sudo chown root:root "$TARGET"
@@ -193,8 +200,12 @@ class RefreshCloudflareRealIp extends Command
 
         if ! do_sudo nginx -t 2>&1; then
             echo "ERROR: nginx -t failed. Reverting."
-            if [ "$CONTENT_CHANGED" = "1" ] && [ -f "$TARGET.bak" ]; then
-                do_sudo cp "$TARGET.bak" "$TARGET"
+            if [ "$CONTENT_CHANGED" = "1" ]; then
+                if [ "$HAD_TARGET" = "1" ]; then
+                    do_sudo cp -p "$TARGET.bak" "$TARGET"
+                else
+                    do_sudo rm -f "$TARGET"
+                fi
             fi
             if [ "$BRIDGE_ADDED" = "1" ]; then
                 do_sudo rm -f "$BRIDGE"
@@ -208,14 +219,8 @@ class RefreshCloudflareRealIp extends Command
 
         $script = str_replace('__CLOCKWORK_NGINX_SNIPPET__', $snippet, $script);
 
-        $cmd = sprintf(
-            'CW_SUDO_PW=%s bash -c %s 2>&1',
-            escapeshellarg((string) $server->ssh_password),
-            escapeshellarg($script),
-        );
-
         try {
-            $output = $ssh->exec($server, $cmd);
+            $output = $ssh->execPrivileged($server, $script);
         } catch (\Throwable $e) {
             return ['ok' => false, 'output' => '', 'message' => 'SSH connect failed: '.$e->getMessage()];
         }

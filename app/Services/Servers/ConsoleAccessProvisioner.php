@@ -39,15 +39,7 @@ class ConsoleAccessProvisioner
             ];
         }
 
-        $session->setTimeout(60);
-
-        $cmd = sprintf(
-            'CW_SUDO_PW=%s bash -c %s 2>&1',
-            escapeshellarg((string) $server->ssh_password),
-            escapeshellarg($this->buildScript()),
-        );
-
-        $output = (string) $session->exec($cmd);
+        $output = SshClient::runPrivileged($session, $server->ssh_password, $this->buildScript(), 60);
         $session->disconnect();
 
         $output = preg_replace('/\[sudo\] password for [^:]+:\s*/', '', $output) ?? $output;

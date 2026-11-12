@@ -1,0 +1,18 @@
+<?php
+
+namespace phpseclib3\Net;
+
+class SSH2
+{
+    /**
+     * phpseclib documents `false` as "open the channel and send the exec
+     * request, then return without reading" (the caller then uses read() /
+     * write()), but its own @param omits it. App\Services\Ssh\SshClient
+     * relies on that mode to put secrets on stdin.
+     *
+     * @param string $command
+     * @param callable|false|null $callback
+     * @return string|bool
+     */
+    public function exec($command, $callback = null) {}
+}

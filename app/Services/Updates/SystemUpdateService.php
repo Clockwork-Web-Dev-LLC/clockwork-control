@@ -8,6 +8,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
@@ -25,6 +26,11 @@ class SystemUpdateService
     public const SETTING_LAST_CHECKED = 'updates.last_checked_at';
 
     public const SETTING_LAST_APPLY_RESULT = 'updates.last_apply_result';
+
+    private const LOCK_KEY = 'clockwork.system_updates.apply';
+
+    /** Longer than every step's timeout added together. */
+    private const LOCK_SECONDS = 1800;
 
     public function __construct(
         private readonly Settings $settings,
@@ -187,6 +193,7 @@ class SystemUpdateService
                 // Store in cache
                 Cache::put(self::CACHE_KEY_RELEASE, [
                     'version' => $latestVersion,
+                    'tag' => $rawTag,
                     'has_update' => $hasUpdate,
                     'name' => $releaseName,
                     'notes' => $releaseNotes,
@@ -301,9 +308,35 @@ class SystemUpdateService
      * updates composer dependencies if changed, executes migrations with
      * rollback protection, and warms caches.
      *
+     * Updates to exactly the release the UI showed ($targetVersion, or the
+     * release cached by the last checkForUpdates() when none is given),
+     * never to whatever the branch head happens to be. One update at a
+     * time: a second request while one runs is refused.
+     *
      * @return array{success: bool, steps: list<array{step: string, success: bool, output: string}>, error?: string}
      */
-    public function applyUpdate(): array
+    public function applyUpdate(?string $targetVersion = null): array
+    {
+        $lock = Cache::lock(self::LOCK_KEY, self::LOCK_SECONDS);
+        if (! $lock->get()) {
+            return [
+                'success' => false,
+                'steps' => [],
+                'error' => 'Another update is already running. Wait for it to finish, then check the result on this page.',
+            ];
+        }
+
+        try {
+            return $this->applyUpdateLocked($targetVersion);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * @return array{success: bool, steps: list<array{step: string, success: bool, output: string}>, error?: string}
+     */
+    private function applyUpdateLocked(?string $targetVersion): array
     {
         $basePath = base_path();
         $gitInfo = $this->getGitInfo();
@@ -323,6 +356,21 @@ class SystemUpdateService
 
         $subprocessEnv = $this->subprocessEnv();
         $prePullCommit = null;
+        // What this run has changed besides the checked-out code, so a
+        // failure can undo it too (see rollBack()).
+        $state = ['composer_ran' => false, 'build_ran' => false, 'new_migrations' => []];
+
+        $targetTag = null;
+        if ($gitInfo['is_git']) {
+            $targetTag = $this->resolveTargetTag($targetVersion);
+            if ($targetTag === null) {
+                return [
+                    'success' => false,
+                    'steps' => [],
+                    'error' => 'Update aborted: no release to update to is known. Use "Check again" first, then update to the release shown.',
+                ];
+            }
+        }
 
         // Enter maintenance mode during the update window to prevent race conditions on live requests
         $maintenanceActive = false;
@@ -340,39 +388,46 @@ class SystemUpdateService
         }
 
         try {
-            // 2. Git Fetch & Pull (if git repo)
+            // 2. Fetch the release tag and fast-forward to it (if git repo).
+            // A tag that is not ahead of the current commit (a diverged or
+            // older checkout) fails here instead of merging or rewinding.
             if ($gitInfo['is_git']) {
                 $branch = $gitInfo['branch'] ?: 'main';
                 $prePullCommit = $this->getCurrentCommitHash();
 
                 Log::info('system_update.started', [
                     'branch' => $branch,
+                    'tag' => $targetTag,
                     'from_commit' => $prePullCommit,
                 ]);
 
-                $result = Process::path($basePath)->timeout(120)->env($subprocessEnv)->run(['git', 'pull', 'origin', $branch]);
+                $ref = 'refs/tags/'.$targetTag;
+                $fetch = Process::path($basePath)->timeout(120)->env($subprocessEnv)->run(['git', 'fetch', '--no-tags', 'origin', $ref.':'.$ref]);
+                $result = $fetch->successful()
+                    ? Process::path($basePath)->timeout(120)->env($subprocessEnv)->run(['git', 'merge', '--ff-only', $ref])
+                    : $fetch;
 
                 $success = $result->successful();
-                $pullOutput = trim($result->output().' '.$result->errorOutput());
+                $pullOutput = trim($fetch->output().' '.$fetch->errorOutput().($fetch === $result ? '' : ' '.$result->output().' '.$result->errorOutput()));
                 $steps[] = [
-                    'step' => 'Pulling latest updates from git (origin/'.$branch.')',
+                    'step' => 'Updating to release '.$targetTag.' (git fetch + fast-forward)',
                     'success' => $success,
                     'output' => $pullOutput,
                 ];
 
                 if (! $success) {
-                    Log::error('system_update.git_pull_failed', ['output' => $pullOutput]);
+                    Log::error('system_update.git_update_failed', ['output' => $pullOutput, 'tag' => $targetTag]);
                     $finalResult = [
                         'success' => false,
                         'steps' => $steps,
-                        'error' => 'Git pull failed: '.trim($result->errorOutput() ?: $result->output()),
+                        'error' => "Could not update to {$targetTag}: ".trim($result->errorOutput() ?: $result->output()).' Nothing was changed.',
                     ];
                     $this->persistApplyResult($finalResult, $prePullCommit);
 
                     return $finalResult;
                 }
 
-                Log::info('system_update.git_pull_succeeded', ['output' => $pullOutput]);
+                Log::info('system_update.git_update_succeeded', ['output' => $pullOutput, 'tag' => $targetTag]);
             }
 
             $postPullCommit = $this->getCurrentCommitHash();
@@ -398,6 +453,7 @@ class SystemUpdateService
                 Log::info('system_update.composer_skipped', ['reason' => 'composer.json and composer.lock unchanged']);
             } else {
                 Log::info('system_update.composer_started');
+                $state['composer_ran'] = true;
                 $composerResult = Process::path($basePath)->timeout(300)->env($subprocessEnv)->run(['composer', 'install', '--no-dev', '--optimize-autoloader']);
                 $composerSuccess = $composerResult->successful();
                 $composerOutput = trim($composerResult->output().' '.$composerResult->errorOutput());
@@ -406,21 +462,7 @@ class SystemUpdateService
                     Log::error('system_update.composer_failed', ['output' => $composerOutput]);
 
                     // Roll back working copy so disk isn't stranded on uninstalled dependencies
-                    $rollbackNote = '';
-                    if ($gitInfo['is_git'] && $prePullCommit) {
-                        $rollback = Process::path($basePath)->env($subprocessEnv)->run(['git', 'reset', '--hard', $prePullCommit]);
-                        if ($rollback->successful()) {
-                            $rollbackNote = " Codebase was automatically rolled back to {$prePullCommit}.";
-                            Log::warning('system_update.rolled_back_after_composer_failure', ['to_commit' => $prePullCommit]);
-                            try {
-                                Artisan::call('optimize:clear');
-                            } catch (Throwable) {
-                            }
-                        } else {
-                            $rollbackNote = ' Automatic rollback failed: '.$rollback->errorOutput();
-                            Log::error('system_update.rollback_failed', ['error' => $rollback->errorOutput()]);
-                        }
-                    }
+                    $rollbackNote = $this->rollBack($basePath, $subprocessEnv, $gitInfo['is_git'] ? $prePullCommit : null, $state);
 
                     $steps[] = [
                         'step' => 'Installing updated dependencies (composer install --no-dev)',
@@ -476,20 +518,7 @@ class SystemUpdateService
                     if (! $npmInstallSuccess) {
                         Log::error('system_update.npm_install_failed', ['output' => $npmInstallOutput]);
 
-                        $rollbackNote = '';
-                        if ($gitInfo['is_git'] && $prePullCommit) {
-                            $rollback = Process::path($basePath)->env($subprocessEnv)->run(['git', 'reset', '--hard', $prePullCommit]);
-                            if ($rollback->successful()) {
-                                $rollbackNote = " Codebase was automatically rolled back to {$prePullCommit}.";
-                                Log::warning('system_update.rolled_back_after_npm_install_failure', ['to_commit' => $prePullCommit]);
-                                try {
-                                    Artisan::call('optimize:clear');
-                                } catch (Throwable) {
-                                }
-                            } else {
-                                $rollbackNote = ' Automatic rollback failed: '.$rollback->errorOutput();
-                            }
-                        }
+                        $rollbackNote = $this->rollBack($basePath, $subprocessEnv, $gitInfo['is_git'] ? $prePullCommit : null, $state);
 
                         $steps[] = [
                             'step' => 'Installing frontend dependencies (npm install)',
@@ -528,6 +557,7 @@ class SystemUpdateService
 
                 if ($needsBuild) {
                     Log::info('system_update.npm_build_started');
+                    $state['build_ran'] = true;
                     $buildResult = Process::path($basePath)->timeout(300)->env($subprocessEnv)->run(['npm', 'run', 'build']);
                     $buildSuccess = $buildResult->successful();
                     $buildOutput = trim($buildResult->output().' '.$buildResult->errorOutput());
@@ -535,20 +565,7 @@ class SystemUpdateService
                     if (! $buildSuccess) {
                         Log::error('system_update.npm_build_failed', ['output' => $buildOutput]);
 
-                        $rollbackNote = '';
-                        if ($gitInfo['is_git'] && $prePullCommit) {
-                            $rollback = Process::path($basePath)->env($subprocessEnv)->run(['git', 'reset', '--hard', $prePullCommit]);
-                            if ($rollback->successful()) {
-                                $rollbackNote = " Codebase was automatically rolled back to {$prePullCommit}.";
-                                Log::warning('system_update.rolled_back_after_npm_build_failure', ['to_commit' => $prePullCommit]);
-                                try {
-                                    Artisan::call('optimize:clear');
-                                } catch (Throwable) {
-                                }
-                            } else {
-                                $rollbackNote = ' Automatic rollback failed: '.$rollback->errorOutput();
-                            }
-                        }
+                        $rollbackNote = $this->rollBack($basePath, $subprocessEnv, $gitInfo['is_git'] ? $prePullCommit : null, $state);
 
                         $steps[] = [
                             'step' => 'Building frontend production assets (npm run build)',
@@ -591,6 +608,7 @@ class SystemUpdateService
             }
 
             // 5. Database migrations
+            $migrationsBefore = $this->appliedMigrations();
             try {
                 Log::info('system_update.migrate_started');
                 $exitCode = Artisan::call('migrate', ['--force' => true]);
@@ -604,25 +622,13 @@ class SystemUpdateService
                 ];
 
                 if (! $migrateSuccess) {
+                    $state['new_migrations'] = array_values(array_diff($this->appliedMigrations(), $migrationsBefore));
                     Log::error('system_update.migrate_failed', [
                         'exit_code' => $exitCode,
                         'output' => $migrateOutput,
                     ]);
 
-                    $rollbackNote = '';
-                    if ($gitInfo['is_git'] && $prePullCommit) {
-                        $rollback = Process::path($basePath)->env($subprocessEnv)->run(['git', 'reset', '--hard', $prePullCommit]);
-                        if ($rollback->successful()) {
-                            $rollbackNote = " Codebase was automatically rolled back to {$prePullCommit}.";
-                            Log::warning('system_update.rolled_back_after_migrate_failure', ['to_commit' => $prePullCommit]);
-                            try {
-                                Artisan::call('optimize:clear');
-                            } catch (Throwable) {
-                            }
-                        } else {
-                            $rollbackNote = ' Automatic rollback failed: '.$rollback->errorOutput();
-                        }
-                    }
+                    $rollbackNote = $this->rollBack($basePath, $subprocessEnv, $gitInfo['is_git'] ? $prePullCommit : null, $state);
 
                     $finalResult = [
                         'success' => false,
@@ -636,20 +642,10 @@ class SystemUpdateService
 
                 Log::info('system_update.migrate_succeeded', ['output' => $migrateOutput]);
             } catch (Throwable $e) {
+                $state['new_migrations'] = array_values(array_diff($this->appliedMigrations(), $migrationsBefore));
                 Log::error('system_update.migrate_exception', ['error' => $e->getMessage()]);
 
-                $rollbackNote = '';
-                if ($gitInfo['is_git'] && $prePullCommit) {
-                    $rollback = Process::path($basePath)->env($subprocessEnv)->run(['git', 'reset', '--hard', $prePullCommit]);
-                    if ($rollback->successful()) {
-                        $rollbackNote = " Codebase was automatically rolled back to {$prePullCommit}.";
-                        Log::warning('system_update.rolled_back_after_migrate_exception', ['to_commit' => $prePullCommit]);
-                        try {
-                            Artisan::call('optimize:clear');
-                        } catch (Throwable) {
-                        }
-                    }
-                }
+                $rollbackNote = $this->rollBack($basePath, $subprocessEnv, $gitInfo['is_git'] ? $prePullCommit : null, $state);
 
                 $steps[] = [
                     'step' => 'Running database migrations',
@@ -708,6 +704,115 @@ class SystemUpdateService
                 }
             }
         }
+    }
+
+    /**
+     * The git tag to update to: the release the operator was shown. Only a
+     * plain version-like tag is accepted, since it ends up in a refspec.
+     */
+    private function resolveTargetTag(?string $targetVersion): ?string
+    {
+        $cached = Cache::get(self::CACHE_KEY_RELEASE);
+        $tag = null;
+
+        if ($targetVersion !== null && $targetVersion !== '') {
+            $want = ltrim($targetVersion, 'v');
+            // Prefer the exact tag spelling GitHub reported for that version.
+            $tag = is_array($cached) && ltrim((string) ($cached['version'] ?? ''), 'v') === $want && ! empty($cached['tag'])
+                ? (string) $cached['tag']
+                : 'v'.$want;
+        } elseif (is_array($cached) && ! empty($cached['has_update'])) {
+            $tag = (string) ($cached['tag'] ?? '') ?: 'v'.ltrim((string) ($cached['version'] ?? ''), 'v');
+        }
+
+        if ($tag === null || ! preg_match('/^v?\d+(\.\d+){1,3}([-+][0-9A-Za-z.-]+)?$/', $tag)) {
+            return null;
+        }
+
+        return $tag;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function appliedMigrations(): array
+    {
+        try {
+            return DB::table('migrations')->pluck('migration')->map(fn ($m) => (string) $m)->all();
+        } catch (Throwable) {
+            return [];
+        }
+    }
+
+    /**
+     * Undo what a failed update changed, in the order that keeps code,
+     * dependencies and schema consistent with each other, and say exactly
+     * what state was left behind:
+     *
+     *  1. Roll back migrations this run applied (needs the new code's
+     *     migration files, so before the code is reset). If that fails the
+     *     code is NOT reset either: new code with the new schema is a
+     *     working combination, old code with a newer schema may not be.
+     *  2. Reset the code to the commit it was on.
+     *  3. Reinstall dependencies for that commit if composer had run.
+     *  4. Rebuild front-end assets if a build had run.
+     *
+     * @param  array{composer_ran: bool, build_ran: bool, new_migrations: list<string>}  $state
+     * @param  array<string, string>  $env
+     */
+    private function rollBack(string $basePath, array $env, ?string $toCommit, array $state): string
+    {
+        if ($toCommit === null) {
+            return ' No automatic rollback (not a git checkout); the installation may be partly updated.';
+        }
+
+        $note = '';
+
+        if ($state['new_migrations'] !== []) {
+            try {
+                $rc = Artisan::call('migrate:rollback', ['--step' => count($state['new_migrations']), '--force' => true]);
+            } catch (Throwable $e) {
+                $rc = 1;
+                Log::error('system_update.migrate_rollback_exception', ['error' => $e->getMessage()]);
+            }
+            if ($rc !== 0) {
+                Log::error('system_update.migrate_rollback_failed', ['migrations' => $state['new_migrations']]);
+
+                return ' These migrations were applied and could not be rolled back: '.implode(', ', $state['new_migrations'])
+                    .'. The code was left at the new version so it matches the database; fix the failed migration and run the update again.';
+            }
+            $note .= ' Rolled back migrations: '.implode(', ', $state['new_migrations']).'.';
+        }
+
+        $reset = Process::path($basePath)->env($env)->run(['git', 'reset', '--hard', $toCommit]);
+        if (! $reset->successful()) {
+            Log::error('system_update.rollback_failed', ['error' => $reset->errorOutput()]);
+
+            return $note.' Automatic rollback failed: '.trim($reset->errorOutput()).' The installation may be partly updated.';
+        }
+        $note .= " Codebase was automatically rolled back to {$toCommit}.";
+        Log::warning('system_update.rolled_back', ['to_commit' => $toCommit]);
+
+        if ($state['composer_ran']) {
+            $composer = Process::path($basePath)->timeout(300)->env($env)->run(['composer', 'install', '--no-dev', '--optimize-autoloader']);
+            $note .= $composer->successful()
+                ? ' Dependencies reinstalled for that version.'
+                : ' Dependencies could NOT be reinstalled for that version (vendor/ may not match the code): run `composer install --no-dev` by hand.';
+        }
+
+        if ($state['build_ran']) {
+            $build = Process::path($basePath)->timeout(300)->env($env)->run(['npm', 'run', 'build']);
+            $note .= $build->successful()
+                ? ' Front-end assets rebuilt for that version.'
+                : ' Front-end assets could NOT be rebuilt for that version: run `npm run build` by hand.';
+        }
+
+        try {
+            Artisan::call('optimize:clear');
+        } catch (Throwable) {
+        }
+
+        return $note;
     }
 
     /**

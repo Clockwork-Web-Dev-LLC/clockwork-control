@@ -229,14 +229,9 @@ class RemoveWflsPlugin extends Command
             escapeshellarg($script),
             $sentinel,
         );
-        $cmd = sprintf(
-            'CW_SUDO_PW=%s bash -c %s',
-            escapeshellarg((string) $site->server->ssh_password),
-            escapeshellarg($inner),
-        );
 
         try {
-            $raw = $ssh->exec($site->server, $cmd);
+            $raw = $ssh->execPrivileged($site->server, $inner);
         } catch (Throwable $e) {
             return ['ok' => false, 'message' => "SSH transport failure: {$e->getMessage()}", 'output' => ''];
         }

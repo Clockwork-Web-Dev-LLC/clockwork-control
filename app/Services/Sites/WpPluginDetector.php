@@ -50,39 +50,30 @@ class WpPluginDetector
 
         // One wp-cli invocation lists every active plugin matching either slug.
         // Single SSH connect, single wp-cli boot — much cheaper than two probes.
-        $slugList = implode('\n', array_values(self::SLUGS));
-        $wpArgs = sprintf(
-            'plugin list --status=active --field=name --format=csv 2>&1 | grep -xE %s || true',
-            escapeshellarg('('.implode('|', array_map('preg_quote', self::SLUGS)).')'),
-        );
-
         $sentinel = '__CLOCKWORK_WP_EXIT__';
         // `echo` (not `printf %s`) for the sudo password feed — printf omits
         // the trailing newline, so sudo -S waits on EOF rather than seeing a
         // complete line, and some wp-cli subcommands start before sudo's
-        // stdin handler unblocks, producing empty output. This detector's
-        // own `| grep ... || true` used to mask that as a clean "nothing
-        // active" result instead of a failure — confirmed live 2026-09-09 on
-        // a client site, which reported llar_enabled=false while LLAR
-        // was demonstrably active in wp-admin. `-p ""` suppresses sudo's
-        // password prompt so it can't leak into the piped stdout. See
-        // CompanionInstaller::runAsSiteUser()'s docblock for the same fix.
+        // stdin handler unblocks, producing empty output. `-p ""` suppresses
+        // sudo's password prompt so it can't leak into the captured output.
+        // See CompanionInstaller::runAsSiteUser()'s docblock for the same fix.
+        //
+        // The sentinel carries wp-cli's own exit status, captured before the
+        // grep: a `wp ... | grep ... || true` pipeline always exits 0, which
+        // used to turn a wp-cli fatal, a rejected sudo password or a missing
+        // `wp` into "neither plugin active" and switch the lockout pullers
+        // off for the site.
         $inner = sprintf(
-            'echo "$CW_SUDO_PW" | sudo -S -p "" -u %s /usr/local/bin/wp --path=%s %s; echo "%s:$?"',
+            'OUT=$(echo "$CW_SUDO_PW" | sudo -S -p "" -u %s /usr/local/bin/wp --path=%s plugin list --status=active --field=name --format=csv 2>&1); RC=$?; '
+            .'if [ "$RC" -eq 0 ]; then printf "%%s\n" "$OUT" | grep -xE %s; else printf "%%s\n" "$OUT"; fi; echo "%s:$RC"',
             escapeshellarg($site->site_user),
             escapeshellarg($wpPath),
-            $wpArgs,
+            escapeshellarg('('.implode('|', array_map('preg_quote', self::SLUGS)).')'),
             $sentinel,
         );
 
-        $cmd = sprintf(
-            'CW_SUDO_PW=%s bash -c %s',
-            escapeshellarg((string) $site->server->ssh_password),
-            escapeshellarg($inner),
-        );
-
         try {
-            $raw = $this->ssh->exec($site->server, $cmd);
+            $raw = $this->ssh->execPrivileged($site->server, $inner);
         } catch (\Throwable $e) {
             return [
                 'result' => self::RESULT_FAILED,

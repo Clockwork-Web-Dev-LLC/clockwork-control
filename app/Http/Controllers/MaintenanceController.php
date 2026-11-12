@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\ActionLog;
 use App\Services\ActionLog\ActionLogger;
+use App\Services\Maintenance\DatabaseDumper;
 use App\Services\Telemetry\TelemetryPayloadBuilder;
 use App\Support\Settings;
 use Illuminate\Http\RedirectResponse;
@@ -77,9 +78,9 @@ class MaintenanceController extends Controller
     }
 
     /**
-     * Stream a gzipped mysqldump straight to the browser. No temp file
-     * on the server side — passthru pipes mysqldump | gzip directly into
-     * the response body.
+     * Stream a gzipped mysqldump straight to the browser. No temp file on
+     * the server side; DatabaseDumper runs mysqldump without a shell and
+     * keeps the database password off its command line.
      *
      * --single-transaction: consistent InnoDB snapshot without locking.
      * --quick: stream rows, don't buffer the whole table in memory.
@@ -87,7 +88,7 @@ class MaintenanceController extends Controller
      *                   tablespaces metadata (Herd's MySQL root may not
      *                   have it, and we don't need that data).
      */
-    public function downloadBackup(ActionLogger $logger): StreamedResponse
+    public function downloadBackup(ActionLogger $logger, DatabaseDumper $dumper): StreamedResponse
     {
         $cfg = config('database.connections.'.config('database.default'));
         $filename = 'clockwork-backup-'.now()->format('Ymd-His').'.sql.gz';
@@ -99,39 +100,12 @@ class MaintenanceController extends Controller
             actor: (string) (Auth::user()->email ?? 'unknown'),
         );
 
-        $cmd = $this->buildDumpCommand($cfg);
-
-        return response()->streamDownload(function () use ($cmd) {
-            // Run with the "MYSQL_PWD" env var when a password is configured
-            // (avoids it appearing in `ps` output). passthru lets the dump
-            // bytes flow straight to the response body.
-            passthru($cmd);
+        return response()->streamDownload(function () use ($dumper, $cfg) {
+            $dumper->streamGzipped((array) $cfg);
         }, $filename, [
             'Content-Type' => 'application/gzip',
             'Cache-Control' => 'no-store',
         ]);
-    }
-
-    /**
-     * @param  array<string, mixed>  $cfg
-     */
-    private function buildDumpCommand(array $cfg): string
-    {
-        $user = (string) ($cfg['username'] ?? 'root');
-        $host = (string) ($cfg['host'] ?? '127.0.0.1');
-        $port = (string) ($cfg['port'] ?? '3306');
-        $name = (string) ($cfg['database'] ?? 'clockwork');
-        $pwd = (string) ($cfg['password'] ?? '');
-
-        $envPrefix = $pwd !== '' ? 'MYSQL_PWD='.escapeshellarg($pwd).' ' : '';
-
-        return $envPrefix.sprintf(
-            'mysqldump --user=%s --host=%s --port=%s --single-transaction --quick --no-tablespaces %s | gzip',
-            escapeshellarg($user),
-            escapeshellarg($host),
-            escapeshellarg($port),
-            escapeshellarg($name),
-        );
     }
 
     public function updateTelemetry(Request $request, Settings $settings): RedirectResponse

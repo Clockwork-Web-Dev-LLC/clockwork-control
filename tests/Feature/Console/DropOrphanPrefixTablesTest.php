@@ -40,7 +40,7 @@ describe('clockwork:drop-orphan-prefix-tables — argument validation', function
     it('refuses a prefix with characters outside [a-zA-Z0-9_] without touching SSH', function () {
         $site = dropOrphanSite();
 
-        $this->mock(SshClient::class)->shouldNotReceive('exec');
+        $this->mock(SshClient::class)->shouldNotReceive('execPrivileged');
 
         $this->artisan('clockwork:drop-orphan-prefix-tables', [
             'site' => $site->domain,
@@ -51,7 +51,7 @@ describe('clockwork:drop-orphan-prefix-tables — argument validation', function
     });
 
     it('fails when no site matches the given id-or-domain', function () {
-        $this->mock(SshClient::class)->shouldNotReceive('exec');
+        $this->mock(SshClient::class)->shouldNotReceive('execPrivileged');
 
         $this->artisan('clockwork:drop-orphan-prefix-tables', [
             'site' => 'no-such-site.example.com',
@@ -64,7 +64,7 @@ describe('clockwork:drop-orphan-prefix-tables — argument validation', function
     it('fails when the site is missing server/site_user/ssh_password prerequisites', function () {
         $site = dropOrphanSite(['site_user' => null]);
 
-        $this->mock(SshClient::class)->shouldNotReceive('exec');
+        $this->mock(SshClient::class)->shouldNotReceive('execPrivileged');
 
         $this->artisan('clockwork:drop-orphan-prefix-tables', [
             'site' => $site->domain,
@@ -79,7 +79,7 @@ describe('clockwork:drop-orphan-prefix-tables — live-prefix safety rail', func
     it('fails when wp-config.php\'s $table_prefix cannot be read at all', function () {
         $site = dropOrphanSite();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')
             ->once()
             ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'table_prefix'))
             ->andReturn(dropSentinel(''));
@@ -95,7 +95,7 @@ describe('clockwork:drop-orphan-prefix-tables — live-prefix safety rail', func
     it('refuses to drop a prefix that IS the live wp-config.php prefix', function () {
         $site = dropOrphanSite();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')
             ->once()
             ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'table_prefix'))
             ->andReturn(dropSentinel("\$table_prefix = 'wp_';"));
@@ -114,11 +114,11 @@ describe('clockwork:drop-orphan-prefix-tables — listing + dry-run', function (
         $site = dropOrphanSite();
         $ssh = $this->mock(SshClient::class);
 
-        $ssh->shouldReceive('exec')
+        $ssh->shouldReceive('execPrivileged')
             ->once()
             ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'table_prefix'))
             ->andReturn(dropSentinel("\$table_prefix = 'wp_';"));
-        $ssh->shouldReceive('exec')
+        $ssh->shouldReceive('execPrivileged')
             ->once()
             ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'SHOW TABLES LIKE'))
             ->andReturn(dropSentinel(''));
@@ -135,11 +135,11 @@ describe('clockwork:drop-orphan-prefix-tables — listing + dry-run', function (
         $site = dropOrphanSite();
         $ssh = $this->mock(SshClient::class);
 
-        $ssh->shouldReceive('exec')
+        $ssh->shouldReceive('execPrivileged')
             ->once()
             ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'table_prefix'))
             ->andReturn(dropSentinel("\$table_prefix = 'wp_';"));
-        $ssh->shouldReceive('exec')
+        $ssh->shouldReceive('execPrivileged')
             ->once()
             ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'SHOW TABLES LIKE'))
             ->andReturn(dropSentinel('db connection error', 1));
@@ -156,11 +156,11 @@ describe('clockwork:drop-orphan-prefix-tables — listing + dry-run', function (
         $site = dropOrphanSite();
         $ssh = $this->mock(SshClient::class);
 
-        $ssh->shouldReceive('exec')
+        $ssh->shouldReceive('execPrivileged')
             ->once()
             ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'table_prefix'))
             ->andReturn(dropSentinel("\$table_prefix = 'wp_';"));
-        $ssh->shouldReceive('exec')
+        $ssh->shouldReceive('execPrivileged')
             ->once()
             ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'SHOW TABLES LIKE'))
             ->andReturn(dropSentinel("delete_this_options\ndelete_this_posts"));
@@ -184,15 +184,15 @@ describe('clockwork:drop-orphan-prefix-tables — --force', function () {
         $site = dropOrphanSite();
         $ssh = $this->mock(SshClient::class);
 
-        $ssh->shouldReceive('exec')
+        $ssh->shouldReceive('execPrivileged')
             ->once()
             ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'table_prefix'))
             ->andReturn(dropSentinel("\$table_prefix = 'wp_';"));
-        $ssh->shouldReceive('exec')
+        $ssh->shouldReceive('execPrivileged')
             ->once()
             ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'SHOW TABLES LIKE'))
             ->andReturn(dropSentinel("delete_this_options\ndelete_this_posts"));
-        $ssh->shouldReceive('exec')
+        $ssh->shouldReceive('execPrivileged')
             ->once()
             ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'DROP TABLE IF EXISTS') && str_contains($cmd, '`delete_this_options`') && str_contains($cmd, '`delete_this_posts`'))
             ->andReturn(dropSentinel(''));
@@ -210,15 +210,15 @@ describe('clockwork:drop-orphan-prefix-tables — --force', function () {
         $site = dropOrphanSite();
         $ssh = $this->mock(SshClient::class);
 
-        $ssh->shouldReceive('exec')
+        $ssh->shouldReceive('execPrivileged')
             ->once()
             ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'table_prefix'))
             ->andReturn(dropSentinel("\$table_prefix = 'wp_';"));
-        $ssh->shouldReceive('exec')
+        $ssh->shouldReceive('execPrivileged')
             ->once()
             ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'SHOW TABLES LIKE'))
             ->andReturn(dropSentinel('delete_this_options'));
-        $ssh->shouldReceive('exec')
+        $ssh->shouldReceive('execPrivileged')
             ->once()
             ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'DROP TABLE IF EXISTS'))
             ->andReturn(dropSentinel('permission denied', 1));
@@ -230,5 +230,48 @@ describe('clockwork:drop-orphan-prefix-tables — --force', function () {
         ])
             ->expectsOutputToContain('DROP failed')
             ->assertFailed();
+    });
+});
+
+describe('clockwork:drop-orphan-prefix-tables — prefix overlap', function () {
+    it('refuses an orphan prefix that the live prefix starts with', function (string $live) {
+        $site = dropOrphanSite();
+        $ssh = $this->mock(SshClient::class);
+        $ssh->shouldReceive('execPrivileged')->once()
+            ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'table_prefix'))
+            ->andReturn(dropSentinel("\$table_prefix = '{$live}';"));
+
+        $this->artisan('clockwork:drop-orphan-prefix-tables', ['site' => $site->domain, 'prefix' => 'wp_', '--force' => true])
+            ->expectsOutputToContain('every live table would match')
+            ->assertFailed();
+    })->with(['wp_live_', 'WP_live_']);
+
+    it('escapes LIKE wildcards and never drops a table outside the orphan prefix', function () {
+        $site = dropOrphanSite();
+        $ssh = $this->mock(SshClient::class);
+        $listCmd = null;
+
+        $ssh->shouldReceive('execPrivileged')->once()
+            ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'table_prefix'))
+            ->andReturn(dropSentinel("\$table_prefix = 'wpab_';"));
+        $ssh->shouldReceive('execPrivileged')->once()
+            ->withArgs(function ($server, $cmd) use (&$listCmd) {
+                if (! str_contains($cmd, 'SHOW TABLES LIKE')) {
+                    return false;
+                }
+                $listCmd = $cmd;
+
+                return true;
+            })
+            // A server whose LIKE ignored the escaping would return these.
+            ->andReturn(dropSentinel("wp_options\nwpab_posts"));
+        $ssh->shouldReceive('execPrivileged')->once()
+            ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'DROP TABLE IF EXISTS') && str_contains($cmd, '`wp_options`') && ! str_contains($cmd, 'wpab_posts'))
+            ->andReturn(dropSentinel(''));
+
+        $this->artisan('clockwork:drop-orphan-prefix-tables', ['site' => $site->domain, 'prefix' => 'wp_', '--force' => true])
+            ->assertSuccessful();
+
+        expect($listCmd)->toContain('wp\\_%');
     });
 });

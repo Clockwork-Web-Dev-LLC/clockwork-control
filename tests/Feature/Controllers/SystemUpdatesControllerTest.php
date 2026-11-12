@@ -8,6 +8,7 @@ use App\Support\Settings;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
 use Tests\Concerns\RendersAuthenticatedPages;
@@ -31,7 +32,25 @@ beforeEach(function () {
     Cache::flush();
 });
 
+/**
+ * The release the Updates page showed: applyUpdate() updates to exactly
+ * this tag rather than to the branch head.
+ */
+function sysUpdateSeedRelease(string $tag = 'v9.9.9'): void
+{
+    Cache::put(SystemUpdateService::CACHE_KEY_RELEASE, [
+        'version' => ltrim($tag, 'v'),
+        'tag' => $tag,
+        'has_update' => true,
+        'name' => 'Version '.ltrim($tag, 'v'),
+        'notes' => '',
+        'published_at' => null,
+        'html_url' => null,
+    ], 600);
+}
+
 it('redirects unauthenticated requests to login', function () {
+    sysUpdateSeedRelease();
     $this->get(route('settings.updates.index'))->assertRedirect(route('login'));
     $this->post(route('settings.updates.check'))->assertRedirect(route('login'));
     $this->post(route('settings.updates.apply'))->assertRedirect(route('login'));
@@ -128,6 +147,7 @@ it('handles operator-triggered check again when up to date', function () {
 });
 
 it('handles operator-triggered apply update action safely', function () {
+    sysUpdateSeedRelease();
     // Process::fake() is load-bearing here, not decoration: without it this
     // test would run a real `git pull` and `composer install` against
     // whatever checkout `./vendor/bin/pest` happens to run in.
@@ -154,6 +174,7 @@ it('forbids operators from applying a system update', function () {
 });
 
 it('forwards HOME/COMPOSER_HOME to the git and composer subprocesses regardless of the ambient environment', function () {
+    sysUpdateSeedRelease();
     // Regression coverage: `php artisan serve` run without --no-reload
     // strips almost every env var (including HOME) from its worker
     // process to support hot-reload-on-.env-change, leaving Composer with
@@ -184,6 +205,7 @@ it('forwards HOME/COMPOSER_HOME to the git and composer subprocesses regardless 
 });
 
 it('falls back to a Clockwork-owned directory when HOME/COMPOSER_HOME are entirely unset', function () {
+    sysUpdateSeedRelease();
     // Proves the actual bug scenario, not just that *some* ambient HOME
     // gets threaded through: with both unset (exactly what an unpatched
     // `php artisan serve` worker sees), the fallback must still produce a
@@ -217,6 +239,7 @@ it('falls back to a Clockwork-owned directory when HOME/COMPOSER_HOME are entire
 });
 
 it('aborts the apply action without touching git or composer when the working copy is dirty', function () {
+    sysUpdateSeedRelease();
     // Fake everything and forbid strays: a partial fake lets unmatched commands
     // run for real, so if the dirty check ever misfires this would otherwise
     // execute a real `composer install --no-dev` against the test checkout.
@@ -305,6 +328,7 @@ it('enriches subprocess PATH with Homebrew, Herd, Composer, and Node paths', fun
 });
 
 it('skips composer install when composer.json and composer.lock have not changed', function () {
+    sysUpdateSeedRelease();
     $revParseCount = 0;
     Process::fake(function ($process) use (&$revParseCount) {
         $cmd = is_array($process->command) ? implode(' ', $process->command) : (string) $process->command;
@@ -329,7 +353,7 @@ it('skips composer install when composer.json and composer.lock have not changed
 
     $response->assertRedirect(route('settings.updates.index'));
 
-    Process::assertRan(fn ($p) => is_array($p->command) && str($p->command[0] ?? '')->contains('git') && ($p->command[1] ?? '') === 'pull');
+    Process::assertRan(fn ($p) => is_array($p->command) && str($p->command[0] ?? '')->contains('git') && ($p->command[1] ?? '') === 'merge');
     Process::assertNotRan(fn ($p) => is_array($p->command) && str($p->command[0] ?? '')->contains('composer'));
 
     $service = app(SystemUpdateService::class);
@@ -343,6 +367,7 @@ it('skips composer install when composer.json and composer.lock have not changed
 });
 
 it('runs composer install when composer.lock changes in git pull', function () {
+    sysUpdateSeedRelease();
     $revParseCount = 0;
     Process::fake(function ($process) use (&$revParseCount) {
         $cmd = is_array($process->command) ? implode(' ', $process->command) : (string) $process->command;
@@ -376,6 +401,7 @@ it('runs composer install when composer.lock changes in git pull', function () {
 });
 
 it('automatically rolls back git working copy when composer install fails', function () {
+    sysUpdateSeedRelease();
     $revParseCount = 0;
     Process::fake(function ($process) use (&$revParseCount) {
         $cmd = is_array($process->command) ? implode(' ', $process->command) : (string) $process->command;
@@ -423,6 +449,7 @@ it('automatically rolls back git working copy when composer install fails', func
 });
 
 it('automatically rolls back git working copy when migrations fail', function () {
+    sysUpdateSeedRelease();
     $revParseCount = 0;
     Process::fake(function ($process) use (&$revParseCount) {
         $cmd = is_array($process->command) ? implode(' ', $process->command) : (string) $process->command;
@@ -534,6 +561,7 @@ it('renders authenticated pages without 500 error even if IssueCounter throws an
 });
 
 it('brackets update execution in maintenance mode (down and up)', function () {
+    sysUpdateSeedRelease();
     Artisan::spy();
 
     Process::fake(function ($process) {
@@ -555,6 +583,7 @@ it('brackets update execution in maintenance mode (down and up)', function () {
 });
 
 it('runs npm install when package.json changes in git pull', function () {
+    sysUpdateSeedRelease();
     $revParseCount = 0;
     Process::fake(function ($process) use (&$revParseCount) {
         $cmd = is_array($process->command) ? implode(' ', $process->command) : (string) $process->command;
@@ -601,6 +630,7 @@ it('runs npm install when package.json changes in git pull', function () {
 });
 
 it('automatically rolls back git working copy when npm build fails', function () {
+    sysUpdateSeedRelease();
     $revParseCount = 0;
     Process::fake(function ($process) use (&$revParseCount) {
         $cmd = is_array($process->command) ? implode(' ', $process->command) : (string) $process->command;
@@ -656,6 +686,7 @@ it('automatically rolls back git working copy when npm build fails', function ()
 });
 
 it('records notice step when npm is not installed in the environment', function () {
+    sysUpdateSeedRelease();
     Process::fake(function ($process) {
         $cmd = is_array($process->command) ? implode(' ', $process->command) : (string) $process->command;
 
@@ -678,4 +709,112 @@ it('records notice step when npm is not installed in the environment', function 
     $buildStep = collect($lastResult['steps'])->firstWhere('step', 'Building frontend production assets (npm run build)');
     expect($buildStep)->not->toBeNull()
         ->and($buildStep['output'])->toContain('Node.js / npm not detected in environment; skipped asset build.');
+});
+
+it('updates to the release tag the page showed, not the branch head', function () {
+    sysUpdateSeedRelease('v9.9.9');
+    Process::fake();
+
+    app(SystemUpdateService::class)->applyUpdate();
+
+    Process::assertRan(fn ($p) => is_array($p->command) && $p->command === ['git', 'fetch', '--no-tags', 'origin', 'refs/tags/v9.9.9:refs/tags/v9.9.9']);
+    Process::assertRan(fn ($p) => is_array($p->command) && $p->command === ['git', 'merge', '--ff-only', 'refs/tags/v9.9.9']);
+    Process::assertNotRan(fn ($p) => is_array($p->command) && ($p->command[1] ?? '') === 'pull');
+});
+
+it('refuses to update when no release is known, without touching git', function () {
+    Process::fake();
+
+    $result = app(SystemUpdateService::class)->applyUpdate();
+
+    expect($result['success'])->toBeFalse()->and($result['error'])->toContain('Check again');
+    Process::assertNotRan(fn ($p) => is_array($p->command) && in_array($p->command[1] ?? '', ['fetch', 'merge', 'pull'], true));
+});
+
+it('refuses a second update while one is running', function () {
+    sysUpdateSeedRelease();
+    Process::fake();
+    $held = Cache::lock('clockwork.system_updates.apply', 60);
+    $held->get();
+
+    try {
+        $result = app(SystemUpdateService::class)->applyUpdate();
+    } finally {
+        $held->release();
+    }
+
+    expect($result['success'])->toBeFalse()->and($result['error'])->toContain('already running');
+    Process::assertNothingRan();
+});
+
+it('rolls back migrations this run applied before resetting the code, and reinstalls dependencies', function () {
+    sysUpdateSeedRelease();
+    $order = [];
+    $revParseCount = 0;
+    Process::fake(function ($process) use (&$revParseCount, &$order) {
+        $cmd = implode(' ', (array) $process->command);
+        if (str_contains($cmd, 'git rev-parse HEAD')) {
+            return Process::result(++$revParseCount === 1 ? 'commit_before' : 'commit_after');
+        }
+        if (str_contains($cmd, 'git diff')) {
+            return Process::result("composer.lock\n");
+        }
+        if (str_contains($cmd, 'git reset --hard') || str_contains($cmd, 'composer install')) {
+            $order[] = $cmd;
+        }
+
+        return Process::result('');
+    });
+
+    Artisan::shouldReceive('call')->with('down', Mockery::any())->andReturn(0);
+    Artisan::shouldReceive('call')->with('up')->andReturn(0);
+    Artisan::shouldReceive('call')->with('optimize:clear')->andReturn(0);
+    Artisan::shouldReceive('call')->with('migrate', ['--force' => true])->once()->andReturnUsing(function () {
+        DB::table('migrations')->insert(['migration' => '2099_01_01_000000_half_applied', 'batch' => 999]);
+
+        return 1;
+    });
+    Artisan::shouldReceive('call')->with('migrate:rollback', ['--step' => 1, '--force' => true])->once()->andReturnUsing(function () use (&$order) {
+        $order[] = 'migrate:rollback';
+
+        return 0;
+    });
+    Artisan::shouldReceive('output')->andReturn('boom');
+
+    $result = app(SystemUpdateService::class)->applyUpdate();
+
+    expect($result['success'])->toBeFalse()
+        ->and($result['error'])->toContain('Rolled back migrations: 2099_01_01_000000_half_applied')
+        ->and($result['error'])->toContain('rolled back to commit_before')
+        ->and($result['error'])->toContain('Dependencies reinstalled');
+    // composer install (update) -> migrate fails -> migrate:rollback -> git reset -> composer install (old)
+    expect(array_slice($order, 1))->toBe(['migrate:rollback', 'git reset --hard commit_before', 'composer install --no-dev --optimize-autoloader']);
+});
+
+it('leaves the code at the new version when the migrations cannot be rolled back', function () {
+    sysUpdateSeedRelease();
+    $revParseCount = 0;
+    Process::fake(function ($process) use (&$revParseCount) {
+        $cmd = implode(' ', (array) $process->command);
+        if (str_contains($cmd, 'git rev-parse HEAD')) {
+            return Process::result(++$revParseCount === 1 ? 'commit_before' : 'commit_after');
+        }
+
+        return Process::result('');
+    });
+
+    Artisan::shouldReceive('call')->with('down', Mockery::any())->andReturn(0);
+    Artisan::shouldReceive('call')->with('up')->andReturn(0);
+    Artisan::shouldReceive('call')->with('migrate', ['--force' => true])->andReturnUsing(function () {
+        DB::table('migrations')->insert(['migration' => '2099_01_01_000000_half_applied', 'batch' => 999]);
+
+        return 1;
+    });
+    Artisan::shouldReceive('call')->with('migrate:rollback', Mockery::any())->andReturn(1);
+    Artisan::shouldReceive('output')->andReturn('boom');
+
+    $result = app(SystemUpdateService::class)->applyUpdate();
+
+    expect($result['error'])->toContain('could not be rolled back')->toContain('left at the new version');
+    Process::assertNotRan(fn ($p) => str_contains(implode(' ', (array) $p->command), 'git reset'));
 });

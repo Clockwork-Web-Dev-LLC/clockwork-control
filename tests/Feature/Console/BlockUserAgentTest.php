@@ -1,5 +1,6 @@
 <?php
 
+use App\Console\Commands\BlockUserAgent;
 use App\Models\Server;
 use App\Models\Site;
 use App\Services\Ssh\SshClient;
@@ -39,7 +40,7 @@ describe('clockwork:block-ua — argument/lookup validation', function () {
     it('warns and succeeds when the matched server has no sites', function () {
         $server = uaServer();
 
-        $this->mock(SshClient::class)->shouldNotReceive('exec');
+        $this->mock(SshClient::class)->shouldNotReceive('execPrivileged');
 
         $this->artisan('clockwork:block-ua', ['--server' => $server->name])
             ->expectsOutputToContain("No sites found on server {$server->name}.")
@@ -52,7 +53,7 @@ describe('clockwork:block-ua --dry-run', function () {
         $server = uaServer();
         Site::factory()->create(['server_id' => $server->id, 'domain' => 'dryrun.example.com']);
 
-        $this->mock(SshClient::class)->shouldNotReceive('exec');
+        $this->mock(SshClient::class)->shouldNotReceive('execPrivileged');
 
         // NOTE: the map header text ("map $http_user_agent...") and the
         // "~*Chrome..." line both live inside the SAME single multi-line
@@ -64,7 +65,7 @@ describe('clockwork:block-ua --dry-run', function () {
         // built correctly) and the domain (a separate, earlier write call)
         // instead of also asserting the header text redundantly.
         $this->artisan('clockwork:block-ua', ['--server' => $server->name, '--dry-run' => true])
-            ->expectsOutputToContain('~*Chrome/126\\.0\\.0\\.0 1;')
+            ->expectsOutputToContain('"~*Chrome/126\\\\.0\\\\.0\\\\.0" 1;')
             ->expectsOutputToContain('dryrun.example.com')
             ->assertSuccessful();
     });
@@ -73,7 +74,7 @@ describe('clockwork:block-ua --dry-run', function () {
         $server = uaServer();
         Site::factory()->create(['server_id' => $server->id, 'domain' => 'dryrun-remove.example.com']);
 
-        $this->mock(SshClient::class)->shouldNotReceive('exec');
+        $this->mock(SshClient::class)->shouldNotReceive('execPrivileged');
 
         $this->artisan('clockwork:block-ua', ['--server' => $server->name, '--remove' => true, '--dry-run' => true])
             ->expectsOutputToContain('Would remove: /etc/nginx/conf.d/clockwork-ua-block.conf')
@@ -87,7 +88,7 @@ describe('clockwork:block-ua — live push', function () {
         $server = uaServer(['ssh_password' => null]);
         Site::factory()->create(['server_id' => $server->id]);
 
-        $this->mock(SshClient::class)->shouldNotReceive('exec');
+        $this->mock(SshClient::class)->shouldNotReceive('execPrivileged');
 
         $this->artisan('clockwork:block-ua', ['--server' => $server->name])
             ->expectsOutputToContain('has no sudo password stored.')
@@ -99,11 +100,11 @@ describe('clockwork:block-ua — live push', function () {
         Site::factory()->create(['server_id' => $server->id, 'domain' => 'blocked.example.com']);
 
         $this->mock(SshClient::class)
-            ->shouldReceive('exec')
+            ->shouldReceive('execPrivileged')
             ->once()
             ->with(
                 Mockery::on(fn ($s) => $s->is($server)),
-                Mockery::on(fn ($cmd) => str_contains($cmd, 'CW_SUDO_PW=') && str_contains($cmd, 'bash -c')),
+                Mockery::on(fn ($cmd) => ! str_contains($cmd, 'sudo-pass') && str_contains($cmd, '"$CW_SUDO_PW"')),
                 60,
             )
             ->andReturn("[cw-block-ua] Wrote /etc/nginx/conf.d/clockwork-ua-block.conf\nSTATUS: ok");
@@ -117,7 +118,7 @@ describe('clockwork:block-ua — live push', function () {
         $server = uaServer();
         Site::factory()->create(['server_id' => $server->id]);
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn('STATUS: ok');
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn('STATUS: ok');
 
         $this->artisan('clockwork:block-ua', ['--server' => $server->name, '--remove' => true])
             ->expectsOutputToContain('UA block removed and nginx reloaded.')
@@ -128,7 +129,7 @@ describe('clockwork:block-ua — live push', function () {
         $server = uaServer();
         Site::factory()->create(['server_id' => $server->id]);
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn('STATUS: unchanged');
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn('STATUS: unchanged');
 
         $this->artisan('clockwork:block-ua', ['--server' => $server->name])
             ->expectsOutputToContain('Already up to date — no reload needed.')
@@ -139,7 +140,7 @@ describe('clockwork:block-ua — live push', function () {
         $server = uaServer();
         Site::factory()->create(['server_id' => $server->id]);
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             "ERROR: nginx -t failed. Reverting map snippet.\nnginx: [emerg] unexpected end of file"
         );
 
@@ -152,7 +153,7 @@ describe('clockwork:block-ua — live push', function () {
         $server = uaServer();
         Site::factory()->create(['server_id' => $server->id]);
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andThrow(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andThrow(
             new RuntimeException('Cannot reach clockwork-deploy@203.0.113.10:22 — TCP connect failed')
         );
 
@@ -166,7 +167,7 @@ describe('clockwork:block-ua — live push', function () {
         Site::factory()->create(['server_id' => $server->id]);
 
         $this->mock(SshClient::class)
-            ->shouldReceive('exec')
+            ->shouldReceive('execPrivileged')
             ->once()
             // preg_quote() escapes the '.' in the UA string for the nginx
             // regex, so the command payload contains 'EvilBot/1\.0', not the
@@ -176,5 +177,66 @@ describe('clockwork:block-ua — live push', function () {
 
         $this->artisan('clockwork:block-ua', ['--server' => $server->name, '--ua' => ['EvilBot/1.0']])
             ->assertSuccessful();
+    });
+});
+
+describe('clockwork:block-ua — map syntax and rollback', function () {
+    it('emits each UA as one quoted map key, so spaces and semicolons cannot split it into a catch-all', function () {
+        $server = uaServer();
+        Site::factory()->create(['server_id' => $server->id]);
+
+        $this->artisan('clockwork:block-ua', ['--server' => $server->name, '--ua' => ['Mozilla/5.0 (compatible; Bytespider'], '--dry-run' => true])
+            ->expectsOutputToContain('    "~*Mozilla/5\\\\.0 \\\\(compatible; Bytespider" 1;')
+            ->doesntExpectOutputToContain('~*Mozilla/5\\.0 \\(compatible; Bytespider 1;')
+            ->assertSuccessful();
+
+        $this->artisan('clockwork:block-ua', ['--server' => $server->name, '--ua' => ['say "hi"\\x'], '--dry-run' => true])
+            ->expectsOutputToContain('    "~*say \\"hi\\"\\\\\\\\x" 1;')
+            ->assertSuccessful();
+    });
+
+    it('rejects control characters and patterns too short to be specific', function (string $ua) {
+        $server = uaServer();
+        Site::factory()->create(['server_id' => $server->id]);
+        $this->mock(SshClient::class)->shouldNotReceive('execPrivileged');
+
+        $this->artisan('clockwork:block-ua', ['--server' => $server->name, '--ua' => [$ua]])->assertFailed();
+    })->with(["Bot\nX", "Bot\tX", 'ab', '  ']);
+
+    it('puts the previous map back and removes the site snippets it wrote when nginx -t fails', function () {
+        $root = sys_get_temp_dir().'/cw-ua-'.bin2hex(random_bytes(4));
+        mkdir($root.'/nginx/conf.d', 0755, true);
+        mkdir($root.'/nginx/sites-available/a.example.com.d', 0755, true);
+        file_put_contents($root.'/nginx/nginx.conf', "http { include conf.d/*.conf; }\n");
+        file_put_contents($root.'/nginx/conf.d/clockwork-ua-block.conf', "previous map\n");
+        mkdir($root.'/bin');
+        foreach ([
+            'sudo' => 'while [ "${1#-}" != "$1" ]; do [ "$1" = "-p" ] && shift; shift; done; exec "$@"',
+            'nginx' => 'exit 1',
+            'systemctl' => 'echo "reload must not happen"; exit 0',
+            'chown' => 'exit 0',
+        ] as $name => $body) {
+            file_put_contents("{$root}/bin/{$name}", "#!/bin/sh\n{$body}\n");
+            chmod("{$root}/bin/{$name}", 0755);
+        }
+
+        $cmd = (new ReflectionClass(BlockUserAgent::class))->newInstanceWithoutConstructor();
+        $map = (new ReflectionMethod($cmd, 'buildMapSnippet'))->invoke($cmd, ['EvilBot']);
+        $site = (new ReflectionMethod($cmd, 'buildSiteSnippet'))->invoke($cmd);
+        $script = (new ReflectionMethod($cmd, 'buildScript'))->invoke($cmd, $map, $site, ['a.example.com'], false);
+        $script = str_replace('/etc/nginx', $root.'/nginx', $script);
+
+        $proc = proc_open(['/bin/bash', '-c', $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['PATH' => $root.'/bin:/usr/bin:/bin']);
+        $out = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+        $exit = proc_close($proc);
+
+        try {
+            expect($exit)->toBe(1)
+                ->and($out)->not->toContain('reload must not happen')
+                ->and(file_get_contents($root.'/nginx/conf.d/clockwork-ua-block.conf'))->toBe("previous map\n")
+                ->and(file_exists($root.'/nginx/sites-available/a.example.com.d/clockwork-ua-block.conf'))->toBeFalse();
+        } finally {
+            exec('rm -rf '.escapeshellarg($root));
+        }
     });
 });

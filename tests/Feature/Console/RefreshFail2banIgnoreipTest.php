@@ -33,7 +33,7 @@ describe('clockwork:refresh-fail2ban-ignoreip — targeting', function () {
             $mock->shouldReceive('build')->once()->andReturn(['127.0.0.1/8']);
             $mock->shouldReceive('render')->once()->andReturn('127.0.0.1/8');
         });
-        $this->mock(SshClient::class)->shouldNotReceive('exec');
+        $this->mock(SshClient::class)->shouldNotReceive('execPrivileged');
 
         $this->artisan('clockwork:refresh-fail2ban-ignoreip')
             ->expectsOutputToContain('No provisioned servers match.')
@@ -47,7 +47,7 @@ describe('clockwork:refresh-fail2ban-ignoreip — targeting', function () {
             $mock->shouldReceive('build')->once()->andReturn(['127.0.0.1/8']);
             $mock->shouldReceive('render')->once()->andReturn('127.0.0.1/8');
         });
-        $this->mock(SshClient::class)->shouldNotReceive('exec');
+        $this->mock(SshClient::class)->shouldNotReceive('execPrivileged');
 
         $this->artisan('clockwork:refresh-fail2ban-ignoreip')
             ->expectsOutputToContain('No provisioned servers match.')
@@ -64,7 +64,7 @@ describe('clockwork:refresh-fail2ban-ignoreip — targeting', function () {
         });
 
         $this->mock(SshClient::class)
-            ->shouldReceive('exec')
+            ->shouldReceive('execPrivileged')
             ->once()
             ->with(Mockery::on(fn ($s) => $s->is($target)), Mockery::any())
             ->andReturn('STATUS: refreshed');
@@ -83,7 +83,7 @@ describe('clockwork:refresh-fail2ban-ignoreip --dry-run', function () {
             $mock->shouldReceive('build')->once()->andReturn(['127.0.0.1/8', '::1', '203.0.113.5']);
             $mock->shouldReceive('render')->once()->andReturn('127.0.0.1/8 ::1 203.0.113.5');
         });
-        $this->mock(SshClient::class)->shouldNotReceive('exec');
+        $this->mock(SshClient::class)->shouldNotReceive('execPrivileged');
 
         $this->artisan('clockwork:refresh-fail2ban-ignoreip', ['--dry-run' => true])
             ->expectsOutputToContain('203.0.113.5')
@@ -102,11 +102,11 @@ describe('clockwork:refresh-fail2ban-ignoreip — live push', function () {
         });
 
         $this->mock(SshClient::class)
-            ->shouldReceive('exec')
+            ->shouldReceive('execPrivileged')
             ->once()
             ->with(
                 Mockery::on(fn ($s) => $s->is($server)),
-                Mockery::on(fn ($cmd) => str_contains($cmd, 'CW_SUDO_PW=') && str_contains($cmd, 'fail2ban-client reload clockwork')),
+                Mockery::on(fn ($cmd) => ! str_contains($cmd, 'sudo-pass') && str_contains($cmd, 'fail2ban-client reload clockwork')),
             )
             ->andReturn("Jail 'clockwork' reloaded\nSTATUS: refreshed\nactive ignoreip preview: 127.0.0.1/8");
 
@@ -122,7 +122,7 @@ describe('clockwork:refresh-fail2ban-ignoreip — live push', function () {
             $mock->shouldReceive('build')->once()->andReturn(['127.0.0.1/8']);
             $mock->shouldReceive('render')->once()->andReturn('127.0.0.1/8');
         });
-        $this->mock(SshClient::class)->shouldNotReceive('exec');
+        $this->mock(SshClient::class)->shouldNotReceive('execPrivileged');
 
         $this->artisan('clockwork:refresh-fail2ban-ignoreip')
             ->expectsOutputToContain('No sudo password stored.')
@@ -138,7 +138,7 @@ describe('clockwork:refresh-fail2ban-ignoreip — live push', function () {
             $mock->shouldReceive('render')->once()->andReturn('127.0.0.1/8');
         });
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andThrow(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andThrow(
             new RuntimeException('Cannot reach clockwork-deploy@203.0.113.10:22 — TCP connect failed')
         );
 
@@ -156,7 +156,7 @@ describe('clockwork:refresh-fail2ban-ignoreip — live push', function () {
             $mock->shouldReceive('render')->once()->andReturn('127.0.0.1/8');
         });
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             'ERROR: clockwork jail still not active after restart.'
         );
 
@@ -176,7 +176,7 @@ describe('clockwork:refresh-fail2ban-ignoreip — live push', function () {
         });
 
         $this->mock(SshClient::class)
-            ->shouldReceive('exec')
+            ->shouldReceive('execPrivileged')
             ->once()
             ->with(Mockery::on(fn ($s) => $s->is($ok)), Mockery::any())
             ->andReturn('STATUS: refreshed');

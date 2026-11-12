@@ -171,14 +171,8 @@ class RefreshFail2banIgnoreip extends Command
 
         $script = str_replace('__CLOCKWORK_IGNOREIP_LIST__', $renderedList, $script);
 
-        $cmd = sprintf(
-            'CW_SUDO_PW=%s bash -c %s 2>&1',
-            escapeshellarg((string) $server->ssh_password),
-            escapeshellarg($script),
-        );
-
         try {
-            $output = $ssh->exec($server, $cmd);
+            $output = $ssh->execPrivileged($server, $script);
         } catch (\Throwable $e) {
             return ['ok' => false, 'output' => '', 'message' => 'SSH connect failed: '.$e->getMessage()];
         }

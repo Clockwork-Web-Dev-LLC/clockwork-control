@@ -39,6 +39,7 @@ namespace {
 
     use App\Models\ActionLog;
     use App\Models\User;
+    use App\Services\Maintenance\DatabaseDumper;
     use App\Support\Settings;
     use Illuminate\Support\Facades\DB;
     use Tests\Concerns\RendersAuthenticatedPages;
@@ -107,8 +108,12 @@ namespace {
                 ->assertDontSee('hosting_provider_mix');
         });
 
-        it('streams a gzipped mysqldump download without ever invoking the real passthru/mysqldump', function () {
-            $GLOBALS['__maint_passthru_output'] = "\x1f\x8b-fake-gzip-bytes";
+        it('streams the gzipped dump from DatabaseDumper and logs the download', function () {
+            $this->mock(DatabaseDumper::class)
+                ->shouldReceive('streamGzipped')->once()
+                ->andReturnUsing(function () {
+                    echo "\x1f\x8b-fake-gzip-bytes";
+                });
 
             $response = $this->actingAs(User::factory()->create())
                 ->get(route('settings.maintenance.backup'));
@@ -119,21 +124,47 @@ namespace {
             expect($response->headers->get('Content-Disposition'))
                 ->toContain('attachment')
                 ->toContain('.sql.gz');
-
-            // Actually pull the streamed body through so we can prove the
-            // controller's own callback ran (and ran through our override,
-            // not a real mysqldump process).
             expect($response->streamedContent())->toBe("\x1f\x8b-fake-gzip-bytes");
 
-            expect($GLOBALS['__maint_passthru_calls'])->toHaveCount(1);
-            expect($GLOBALS['__maint_passthru_calls'][0])
-                ->toContain('mysqldump')
-                ->toContain('--single-transaction')
-                ->toContain('gzip');
+            // The old shell pipeline is gone entirely.
+            expect($GLOBALS['__maint_passthru_calls'])->toBe([]);
 
             $log = ActionLog::query()->where('action_type', ActionLog::TYPE_BACKUP_DOWNLOADED)->first();
             expect($log)->not->toBeNull()
                 ->and($log->ok)->toBeTrue();
+        });
+
+        it('keeps the database password out of the dump command line', function () {
+            $cmd = (new DatabaseDumper)->command([
+                'username' => 'clockwork', 'host' => '127.0.0.1', 'port' => 3306,
+                'database' => 'clockwork', 'password' => 'db-pass-fixture',
+            ]);
+
+            expect(implode(' ', $cmd['argv']))->not->toContain('db-pass-fixture')
+                ->and($cmd['argv'][0])->toBe('mysqldump')
+                ->and($cmd['env']['MYSQL_PWD'])->toBe('db-pass-fixture');
+        });
+
+        it('runs mysqldump without a shell and gzips its output in PHP', function () {
+            $bin = sys_get_temp_dir().'/cw-dump-'.bin2hex(random_bytes(4));
+            mkdir($bin);
+            file_put_contents($bin.'/mysqldump', "#!/bin/sh\nprintf 'dump of %s with %s' \"\$8\" \"\$MYSQL_PWD\"\n");
+            chmod($bin.'/mysqldump', 0755);
+            $oldPath = getenv('PATH');
+            putenv('PATH='.$bin.':'.$oldPath);
+
+            try {
+                ob_start();
+                (new DatabaseDumper)->streamGzipped([
+                    'username' => 'u', 'host' => 'h', 'port' => 1, 'database' => 'db name', 'password' => 'p w',
+                ]);
+                $gz = ob_get_clean();
+            } finally {
+                putenv('PATH='.$oldPath);
+                exec('rm -rf '.escapeshellarg($bin));
+            }
+
+            expect(gzdecode($gz))->toBe('dump of db name with p w');
         });
 
         it('forbids operators from downloading the database backup', function () {

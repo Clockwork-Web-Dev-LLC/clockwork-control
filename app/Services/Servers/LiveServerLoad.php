@@ -64,17 +64,8 @@ class LiveServerLoad
             return [...$empty, 'error' => $e->getMessage()];
         }
 
-        $session->setTimeout(20);
-
-        $script = $this->buildScript();
-        $cmd = sprintf(
-            'CW_SUDO_PW=%s bash -c %s 2>&1',
-            escapeshellarg((string) $server->ssh_password),
-            escapeshellarg($script),
-        );
-
         try {
-            $output = (string) $session->exec($cmd);
+            $output = SshClient::runPrivileged($session, $server->ssh_password, $this->buildScript(), 20);
         } catch (\Throwable $e) {
             $session->disconnect();
 
@@ -82,7 +73,7 @@ class LiveServerLoad
         }
         $session->disconnect();
 
-        return $this->parse($output);
+        return $this->parse($output, (string) $server->ssh_password);
     }
 
     /**
@@ -132,7 +123,7 @@ class LiveServerLoad
      *     error: ?string,
      * }
      */
-    private function parse(string $output): array
+    private function parse(string $output, string $sudoPassword = ''): array
     {
         $sections = $this->splitSections($output);
 
@@ -146,7 +137,7 @@ class LiveServerLoad
             }
         }
 
-        $top = $this->parseTop($sections['TOP'] ?? '', $cores);
+        $top = $this->parseTop($sections['TOP'] ?? '', $cores, $sudoPassword);
         [$mysqlOk, $mysql] = $this->parseMysql($sections['MYSQL'] ?? '');
 
         return [
@@ -184,10 +175,17 @@ class LiveServerLoad
     /**
      * @return array<int, array{user: string, pid: int, cpu: float, mem: float, etime: string, category: string, command: string}>
      */
-    private function parseTop(string $section, int $cores): array
+    private function parseTop(string $section, int $cores, string $sudoPassword = ''): array
     {
         $rows = [];
         foreach (preg_split('/\r?\n/', trim($section)) ?: [] as $line) {
+            // This probe's own shell (and sshd's `-c` wrapper around it) carry
+            // the script text; never show it. Any line that contains the
+            // stored sudo password itself is dropped outright.
+            if (str_contains($line, 'CW_SUDO_PW')
+                || ($sudoPassword !== '' && str_contains($line, $sudoPassword))) {
+                continue;
+            }
             if (! preg_match('/^\s*(\S+)\s+(\d+)\s+([\d.]+)\s+([\d.]+)\s+(\S+)\s+(\S+)\s+(.*)$/', $line, $m)) {
                 continue;
             }
@@ -221,7 +219,7 @@ class LiveServerLoad
                 'mem' => round((float) $mem, 1),
                 'etime' => $etime,
                 'category' => $this->categorize($comm, $args),
-                'command' => $this->shortenCommand($args),
+                'command' => $this->shortenCommand($this->redactSecrets($args)),
             ];
 
             if (count($rows) >= 12) {
@@ -306,6 +304,30 @@ class LiveServerLoad
         }
 
         return 'other';
+    }
+
+    /**
+     * Other processes on the box (backups, tenant cron jobs, panels) put
+     * credentials on their own command lines often enough that a process
+     * list shown in the UI has to mask the common shapes: `--password=x`,
+     * `-pSECRET` on MySQL clients, `NAME_PASSWORD=x`/`TOKEN=x` assignments
+     * and `user:pass@` in URLs.
+     */
+    private function redactSecrets(string $args): string
+    {
+        $patterns = [
+            '/(--(?:password|passwd|pass|token|secret|api[-_]?key)[= ])\S+/i' => '$1[redacted]',
+            '/(\b[\w-]*(?:PASSWORD|PASSWD|PWD|SECRET|TOKEN|API_?KEY)=)\S+/i' => '$1[redacted]',
+            '/(:\/\/[^\/\s:@]+:)[^\/\s@]+@/' => '$1[redacted]@',
+        ];
+        $args = (string) preg_replace(array_keys($patterns), array_values($patterns), $args);
+
+        // mysql/mysqldump/mariadb accept the password glued to -p.
+        if (preg_match('/\b(mysql|mysqldump|mariadb|mariadb-dump|mysqladmin)\b/', $args)) {
+            $args = (string) preg_replace('/(\s-p)\S+/', '$1[redacted]', $args);
+        }
+
+        return $args;
     }
 
     private function shortenCommand(string $cmd): string

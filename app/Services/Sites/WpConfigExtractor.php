@@ -17,34 +17,73 @@ class WpConfigExtractor
      */
     public function extract(Site $site): array
     {
-        $path = $this->wpConfigPath($site);
-        $escaped = escapeshellarg($path);
+        return $this->parse($this->readWpConfig($site, $this->wpConfigPath($site)));
+    }
 
-        // Try a plain read first (works for 0644 files, the SpinupWP default).
-        // Reject symlinks so a compromised tenant cannot symlink wp-config.php to /etc/shadow or another site's config.
-        $contents = $this->ssh->exec($site->server, "test ! -L {$escaped} && cat {$escaped} 2>/dev/null");
-
-        if ($contents === '' && $site->server->hasSudoAccess()) {
-            // Some sites have wp-config.php at mode 0600 owned by the site user — only sudo can read.
-            // Drop to site_user when valid so we never read files owned by root or another tenant.
-            $siteUser = (string) $site->site_user;
-            $userFlag = preg_match('/^[a-z_][a-z0-9_-]{0,31}$/i', $siteUser)
-                ? ' -u '.escapeshellarg($siteUser)
-                : '';
-            $script = "printf '%s\\n' \"\$CW_SUDO_PW\" | sudo -S -p ''{$userFlag} sh -c 'test ! -L \"\$1\" && cat \"\$1\"' _ {$escaped} 2>/dev/null";
-            $cmd = sprintf(
-                'CW_SUDO_PW=%s bash -c %s',
-                escapeshellarg((string) $site->server->ssh_password),
-                escapeshellarg($script),
-            );
-            $contents = $this->ssh->exec($site->server, $cmd);
+    /**
+     * Read a site's wp-config.php as the site's own system user, never as
+     * the (sudo-capable) SSH user or root: whatever a tenant can arrange with
+     * symlinks, this can then only read what that tenant could read anyway.
+     * On top of that the resolved file must sit inside the site's WordPress
+     * directory, or be the wp-config.php one level above it (where WordPress
+     * itself also looks, and where some hosts keep it, sometimes reached
+     * through a symlink in the docroot).
+     *
+     * Fails (throws) when the site has no usable system user or no way to
+     * become it, instead of falling back to a more privileged read.
+     */
+    public function readWpConfig(Site $site, string $path): string
+    {
+        $siteUser = (string) $site->site_user;
+        if (! SiteUserName::isValid($siteUser)) {
+            throw new RuntimeException("Site {$site->domain} has no valid site_user; refusing to read wp-config.php as another user.");
         }
 
+        $readScript = <<<'SH'
+P=$1; W=$2
+W_REAL=$(readlink -f -- "$W" 2>/dev/null) || W_REAL=
+T_REAL=$(readlink -f -- "$P" 2>/dev/null) || T_REAL=
+if [ -z "$W_REAL" ] || [ -z "$T_REAL" ] || [ ! -f "$T_REAL" ] || [ ! -r "$T_REAL" ]; then
+    echo "__CW_WPCONFIG_UNREADABLE__"; exit 3
+fi
+W_PARENT=$(dirname -- "$W_REAL")
+case "$T_REAL" in
+    "$W_REAL"/*|"$W_PARENT"/wp-config.php) ;;
+    *) echo "__CW_WPCONFIG_REFUSED__ $T_REAL"; exit 4 ;;
+esac
+echo "__CW_WPCONFIG_BEGIN__"
+cat -- "$T_REAL"
+SH;
+
+        $command = 'sh -c '.escapeshellarg($readScript).' _ '.escapeshellarg($path).' '.escapeshellarg(rtrim($this->wpDirPath($site), '/'));
+
+        if ($site->server->ssh_user === $siteUser) {
+            $raw = $this->ssh->exec($site->server, $command);
+        } elseif ($site->server->hasSudoAccess()) {
+            $raw = $this->ssh->execPrivileged(
+                $site->server,
+                'printf \'%s\n\' "$CW_SUDO_PW" | sudo -S -p \'\' -u '.escapeshellarg($siteUser).' '.$command,
+            );
+        } else {
+            throw new RuntimeException("Server for {$site->domain} has no sudo access; cannot read wp-config.php as {$siteUser}.");
+        }
+
+        $marker = "__CW_WPCONFIG_BEGIN__\n";
+        $at = strpos($raw, $marker);
+        if ($at === false) {
+            if (preg_match('/__CW_WPCONFIG_REFUSED__ (\S+)/', $raw, $m)) {
+                throw new RuntimeException("wp-config.php at {$path} resolves to {$m[1]}, outside the site's directory; refusing to read it.");
+            }
+
+            throw new RuntimeException("wp-config.php not found or unreadable at {$path}");
+        }
+
+        $contents = substr($raw, $at + strlen($marker));
         if ($contents === '') {
             throw new RuntimeException("wp-config.php not found or unreadable at {$path}");
         }
 
-        return $this->parse($contents);
+        return $contents;
     }
 
     public function extractAndStore(Site $site): array
@@ -87,10 +126,13 @@ class WpConfigExtractor
         ];
 
         foreach ($defines as $constant => $key) {
-            $pattern = '/define\s*\(\s*[\'"]'.preg_quote($constant, '/').'[\'"]\s*,\s*[\'"](.*?)[\'"]\s*\)/s';
+            // The value is a PHP string literal; match it escape-aware (so a
+            // `\'` inside does not end it) and decode it the way PHP would.
+            $pattern = '/define\s*\(\s*[\'"]'.preg_quote($constant, '/').'[\'"]\s*,\s*'
+                .'(?:\'((?:[^\'\\\\]|\\\\.)*)\'|"((?:[^"\\\\]|\\\\.)*)")\s*\)/s';
             if (preg_match($pattern, $contents, $m)) {
-                $val = str_replace(["\r", "\n", "\0"], '', $m[1]);
-                $result[$key] = $val;
+                $val = isset($m[2]) && $m[2] !== '' ? self::unescapeDoubleQuoted($m[2]) : self::unescapeSingleQuoted($m[1]);
+                $result[$key] = str_replace(["\r", "\n", "\0"], '', $val);
             }
         }
 
@@ -111,6 +153,18 @@ class WpConfigExtractor
         }
 
         return $result;
+    }
+
+    private static function unescapeSingleQuoted(string $v): string
+    {
+        return (string) preg_replace_callback('/\\\\([\\\\\'])/', fn (array $m) => $m[1], $v);
+    }
+
+    private static function unescapeDoubleQuoted(string $v): string
+    {
+        $map = ['\\' => '\\', '"' => '"', '$' => '$', 'n' => "\n", 't' => "\t", 'r' => "\r"];
+
+        return (string) preg_replace_callback('/\\\\(.)/s', fn (array $m) => $map[$m[1]] ?? '\\'.$m[1], $v);
     }
 
     /**
@@ -148,7 +202,7 @@ class WpConfigExtractor
         return trim($this->ssh->exec($site->server, "test -f {$escaped} && echo yes")) === 'yes';
     }
 
-    private function wpDirPath(Site $site): string
+    public function wpDirPath(Site $site): string
     {
         return $site->wp_path ?: '/sites/'.$site->domain.'/files';
     }

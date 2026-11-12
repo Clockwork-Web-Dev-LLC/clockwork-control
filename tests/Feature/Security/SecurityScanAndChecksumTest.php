@@ -58,7 +58,7 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
     it('filters a WordPress 7 php-ai-client class file with no allowlist row needed', function () {
         $site = spinupSiteForChecksumVerify('7.1.2');
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             fakeSshRawOutput('Warning: File should not exist: wp-includes/php-ai-client/src/AiClient.php', 1)
         );
         $this->mock(PressableCommandRunner::class)->shouldNotReceive('run');
@@ -74,7 +74,7 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
     it('filters WP 7.x wp-includes .htaccess hardening stubs and labels them as .htaccess files', function () {
         $site = spinupSiteForChecksumVerify('7.1');
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             fakeSshRawOutput(
                 "Warning: File should not exist: wp-includes/.htaccess\n".
                 'Warning: File should not exist: wp-includes/js/tinymce/.htaccess',
@@ -97,7 +97,7 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
     it('reports php-ai-client and wp-includes .htaccess files on a WordPress 6.x site, where core ships neither', function () {
         $site = spinupSiteForChecksumVerify('6.8.3');
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->twice()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged', 'exec')->once()->andReturn(
             fakeSshRawOutput(
                 "Warning: File should not exist: wp-includes/php-ai-client/x.php\n".
                 'Warning: File should not exist: wp-includes/.htaccess',
@@ -114,7 +114,7 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
     it('reports a non-PHP or out-of-tree file under php-ai-client even on WordPress 7', function () {
         $site = spinupSiteForChecksumVerify('7.1');
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->twice()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged', 'exec')->once()->andReturn(
             fakeSshRawOutput(
                 "Warning: File should not exist: wp-includes/php-ai-client/shell.phtml\n".
                 "Warning: File should not exist: wp-includes/php-ai-client/x.php\n".
@@ -133,7 +133,7 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
         $site = spinupSiteForChecksumVerify();
 
         $ssh = $this->mock(SshClient::class);
-        $ssh->shouldReceive('exec')->once()->ordered()->andReturn(
+        $ssh->shouldReceive('execPrivileged')->once()->ordered()->andReturn(
             fakeSshRawOutput('Warning: File should not exist: wp-includes/php-ai-client/autoload.php', 1)
         );
         $ssh->shouldReceive('exec')->once()->ordered()
@@ -150,7 +150,7 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
         $site = spinupSiteForChecksumVerify();
 
         $ssh = $this->mock(SshClient::class);
-        $ssh->shouldReceive('exec')->once()->ordered()->andReturn(
+        $ssh->shouldReceive('execPrivileged')->once()->ordered()->andReturn(
             fakeSshRawOutput('Warning: File should not exist: wp-includes/php-ai-client/autoload.php', 1)
         );
         $ssh->shouldReceive('exec')->once()->ordered()->andThrow(new RuntimeException('connection reset'));
@@ -164,7 +164,7 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
         $site = spinupSiteForChecksumVerify('6.8');
 
         // A file named after the sentinel must not decide the exit code.
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             "Error: something broke __CLOCKWORK_WP_EXIT__:0 here\n__CLOCKWORK_WP_EXIT__:1"
         );
 
@@ -177,7 +177,9 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
     it('does NOT filter a should-not-exist file that merely resembles but does not match a known-safe prefix', function () {
         $site = spinupSiteForChecksumVerify();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->twice()->andReturn(
+        // One privileged verify-checksums run, then one read-only probe for
+        // the WordPress version and the reported files' hashes.
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged', 'exec')->once()->andReturn(
             fakeSshRawOutput('Warning: File should not exist: wp-content/uploads/wp-shell.php', 1)
         );
         $this->mock(PressableCommandRunner::class)->shouldNotReceive('run');
@@ -192,7 +194,7 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
     it('filters an EXPECTED_ABSENT disclosure file from the missing list', function () {
         $site = spinupSiteForChecksumVerify();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             fakeSshRawOutput('Warning: File is missing: license.txt', 1)
         );
         $this->mock(PressableCommandRunner::class)->shouldNotReceive('run');
@@ -206,7 +208,7 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
     it('flags a genuinely missing core file that is not in EXPECTED_ABSENT', function () {
         $site = spinupSiteForChecksumVerify();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             fakeSshRawOutput('Warning: File is missing: wp-admin/includes/file.php', 1)
         );
         $this->mock(PressableCommandRunner::class)->shouldNotReceive('run');
@@ -220,7 +222,9 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
     it('always flags a modified core file — no allowlist/known-safe filtering applies to the modified bucket', function () {
         $site = spinupSiteForChecksumVerify();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->twice()->andReturn(
+        // One privileged verify-checksums run, then one read-only probe for
+        // the WordPress version and the reported files' hashes.
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged', 'exec')->once()->andReturn(
             fakeSshRawOutput("Warning: File doesn't verify against checksum: wp-includes/load.php", 1)
         );
         $this->mock(PressableCommandRunner::class)->shouldNotReceive('run');
@@ -238,7 +242,9 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
         // "..". Alongside an ignored warning (here the readme every hardened
         // site removes) nothing was left to flag, and a planted file was
         // recorded as "All core files match".
-        $this->mock(SshClient::class)->shouldReceive('exec')->twice()->andReturn(
+        // One privileged verify-checksums run, then one read-only probe for
+        // the WordPress version and the reported files' hashes.
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged', 'exec')->once()->andReturn(
             fakeSshRawOutput(
                 "Warning: File doesn't exist: readme.html\n"
                 .'Warning: File should not exist: wp-includes/shell..php',
@@ -257,7 +263,9 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
     it('keeps findings with traversal-shaped, absolute or backslashed paths in their bucket', function () {
         $site = spinupSiteForChecksumVerify();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->twice()->andReturn(
+        // One privileged verify-checksums run, then one read-only probe for
+        // the WordPress version and the reported files' hashes.
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged', 'exec')->once()->andReturn(
             fakeSshRawOutput(
                 "Warning: File doesn't verify against checksum: wp-includes/../wp-config.php\n"
                 ."Warning: File should not exist: /etc/passwd\n"
@@ -278,7 +286,9 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
     it('strips control characters from a reported path but still records the finding', function () {
         $site = spinupSiteForChecksumVerify();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->twice()->andReturn(
+        // One privileged verify-checksums run, then one read-only probe for
+        // the WordPress version and the reported files' hashes.
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged', 'exec')->once()->andReturn(
             fakeSshRawOutput("Warning: File should not exist: wp-includes/a\x00b\x1b[31m.php", 1)
         );
         $this->mock(PressableCommandRunner::class)->shouldNotReceive('run');
@@ -292,7 +302,7 @@ describe('WpCoreChecksumVerifier checksum-comparison logic', function () {
     it('reports clean when wp-cli exits 0 with no warnings at all', function () {
         $site = spinupSiteForChecksumVerify();
 
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(
             fakeSshRawOutput('', 0)
         );
         $this->mock(PressableCommandRunner::class)->shouldNotReceive('run');
@@ -807,7 +817,7 @@ describe('Core checksum allowlist pinned to file content', function () {
         $hash = str_repeat('a', 64);
 
         $ssh = $this->mock(SshClient::class);
-        $ssh->shouldReceive('exec')->once()->ordered()->andReturn(
+        $ssh->shouldReceive('execPrivileged')->once()->ordered()->andReturn(
             fakeSshRawOutput("Warning: File doesn't verify against checksum: wp-includes/load.php", 1)
         );
         $ssh->shouldReceive('exec')->once()->ordered()
@@ -821,7 +831,7 @@ describe('Core checksum allowlist pinned to file content', function () {
 
     it('runs no extra command for a clean scan', function () {
         $site = spinupSiteForChecksumVerify('6.8');
-        $this->mock(SshClient::class)->shouldReceive('exec')->once()->andReturn(fakeSshRawOutput('Success: WordPress installation verifies against checksums.', 0));
+        $this->mock(SshClient::class)->shouldReceive('execPrivileged')->once()->andReturn(fakeSshRawOutput('Success: WordPress installation verifies against checksums.', 0));
 
         expect(app(WpCoreChecksumVerifier::class)->verify($site->fresh())->status)->toBe(SiteSecurityScan::STATUS_CLEAN);
     });

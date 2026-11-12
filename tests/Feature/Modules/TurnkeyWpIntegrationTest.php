@@ -430,7 +430,7 @@ describe('passwordless sudo', function () {
         $site = Site::factory()->turnkeywp()->create(['server_id' => $server->id, 'site_user' => 'example']);
 
         $ssh = \Mockery::mock(SshClient::class);
-        $ssh->shouldReceive('exec')->once()->andReturn("Success: WordPress installation verifies against checksums.\n__CLOCKWORK_WP_EXIT__:0");
+        $ssh->shouldReceive('execPrivileged')->once()->andReturn("Success: WordPress installation verifies against checksums.\n__CLOCKWORK_WP_EXIT__:0");
         app()->instance(SshClient::class, $ssh);
 
         $result = app(WpCoreChecksumVerifier::class)->verify($site);

@@ -38,8 +38,6 @@ class DropletAgentProvisioner
             ];
         }
 
-        $session->setTimeout(60);
-
         $script = <<<'BASH'
         #!/usr/bin/env bash
         set -e
@@ -69,13 +67,7 @@ class DropletAgentProvisioner
         exit 1
         BASH;
 
-        $cmd = sprintf(
-            'CW_SUDO_PW=%s bash -c %s 2>&1',
-            escapeshellarg((string) $server->ssh_password),
-            escapeshellarg($script),
-        );
-
-        $output = (string) $session->exec($cmd);
+        $output = SshClient::runPrivileged($session, $server->ssh_password, $script, 60);
         $session->disconnect();
 
         $output = preg_replace('/\[sudo\] password for [^:]+:\s*/', '', $output) ?? $output;
@@ -103,15 +95,7 @@ class DropletAgentProvisioner
             ];
         }
 
-        $session->setTimeout(120);
-
-        $cmd = sprintf(
-            'CW_SUDO_PW=%s bash -c %s 2>&1',
-            escapeshellarg((string) $server->ssh_password),
-            escapeshellarg($this->buildScript()),
-        );
-
-        $output = (string) $session->exec($cmd);
+        $output = SshClient::runPrivileged($session, $server->ssh_password, $this->buildScript(), 120);
         $session->disconnect();
 
         $output = preg_replace('/\[sudo\] password for [^:]+:\s*/', '', $output) ?? $output;
