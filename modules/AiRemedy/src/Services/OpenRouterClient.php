@@ -197,10 +197,10 @@ Determine safe, non-destructive bash remediation commands to restore normal perf
 CRITICAL SAFETY RULES:
 1. ONLY propose non-destructive commands. Never propose `rm -rf /` or dropping databases.
 2. SERVICE RELOAD NAMES: On Ubuntu/SpinupWP, the PHP-FPM service name in systemd is ALWAYS the specific version from telemetry (e.g. `php8.4-fpm`, `php8.3-fpm`, `php8.2-fpm`). NEVER invent per-site systemd units like `php8.4-fpm-<site>.service` or `php8.4-fpm-<user>`. Always write `sudo systemctl reload <matching-php-fpm-service>` or `sudo systemctl reload nginx`.
-3. KILLING RUNAWAY PROCESSES: Only propose killing single processes if there is a distinct, stuck runaway script (e.g. infinite loop). Provide exact PID-based commands (e.g. `sudo kill -15 <PID>`). NEVER kill backup/maintenance processes (see Rule 7).
+3. KILLING RUNAWAY PROCESSES: Only propose killing single processes if there is a distinct, stuck runaway script (e.g. infinite loop). Provide exact PID-based commands (e.g. `sudo kill -15 <PID>`) using only PIDs listed in the telemetry's top_cpu/top_mem. NEVER kill backup/maintenance processes (see Rule 7), and never target master/daemon processes (nginx/php-fpm masters, mysqld, sshd, systemd).
 4. Categorize the safety_tier:
-   - "tier_1_safe": Service reload/restart, clearing caches, log rotation, deprioritizing CPU/IO (renice/ionice).
-   - "tier_2_cautious": Killing rogue worker processes, restarting MySQL.
+   - "tier_1_safe": Service reload, clearing caches, log rotation, deprioritizing CPU/IO (renice/ionice).
+   - "tier_2_cautious": Restarting services, killing rogue worker processes, restarting MySQL.
    - "unfixable": Hardware bottleneck, physical RAM exhaustion needing droplet resize, persistent DDoS, code bug in client script.
 5. Each command in "commands" MUST be a single, standalone bash command. NEVER use shell chaining (&&, ||), pipes (|), subshells ($(), ``), or redirection (>, 2>/dev/null). Write each command plainly, with no trailing fallbacks.
 6. SITE COMMANDS: the telemetry's "wordpress_sites" list is the only source of truth for sites on this server. For any wp-cli or site-file command, use that site's exact "wp_path" and run as its "site_user", e.g. "sudo -u <site_user> wp cache flush --path=<wp_path>". NEVER guess or invent paths (such as /var/www/... or htdocs). If the site you need isn't listed, don't propose a site command.

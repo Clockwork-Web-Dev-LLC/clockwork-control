@@ -103,6 +103,9 @@ class RemedyExecutor
             if (($siteProblem = $siteContext->problem($cmd, $server)) !== null) {
                 return ['ok' => false, 'output' => '', 'run' => $run, 'error' => $siteProblem];
             }
+            if (($pidProblem = $this->policy->pidProblem($cmd, $run)) !== null) {
+                return ['ok' => false, 'output' => '', 'run' => $run, 'error' => $pidProblem];
+            }
         }
 
         // One execution per server at a time: two fixes racing on the same box

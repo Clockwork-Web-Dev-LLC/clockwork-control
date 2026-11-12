@@ -19,6 +19,13 @@ class RunApprovalPolicy
      */
     public const MAX_AGE_MINUTES = 120;
 
+    /**
+     * Core daemons whose process must never be signalled or reprioritised by
+     * PID: killing one takes every site on the server down (or locks us out).
+     * Restart or reload the service instead.
+     */
+    public const PROTECTED_PROCESS_PATTERN = '/^(?:\S*\/)?(?:systemd|init|sshd|mysqld|mysqld_safe|mariadbd|containerd|dockerd|redis-server|memcached|fail2ban-server)\b|^sshd:|nginx: master|php-fpm: master/i';
+
     /** Statuses a run can be executed from. */
     public const EXECUTABLE_STATUSES = [
         AiRemedyRun::STATUS_PENDING,
@@ -103,6 +110,55 @@ class RunApprovalPolicy
     }
 
     /**
+     * Why a kill / renice / ionice command must not run for this run, or null
+     * when it may (or doesn't target PIDs). The model writes the PIDs, so each
+     * one must be a process the telemetry for this run actually captured, must
+     * not be a core daemon, and the diagnosis must be recent enough that the
+     * PID hasn't plausibly exited and been reused by something else.
+     */
+    public function pidProblem(string $command, AiRemedyRun $run): ?string
+    {
+        $pids = CommandSafetyGuard::targetPids($command);
+        if ($pids === null) {
+            return null;
+        }
+
+        if ($pids === []) {
+            return 'Process commands must name at least one PID.';
+        }
+
+        $maxAge = max(1, (int) config('clockwork.ai_remedy.pid_command_max_age_minutes', 10));
+        $takenAt = $run->started_at ?? $run->created_at;
+        if (! $takenAt || $takenAt->lt(now()->subMinutes($maxAge))) {
+            return "Process IDs in this diagnosis are more than {$maxAge} minutes old and may now belong to a different process. Diagnose the server again.";
+        }
+
+        $known = [];
+        $telemetry = $run->telemetry_snapshot ?? [];
+        foreach (['top_cpu', 'top_mem'] as $list) {
+            foreach ((array) ($telemetry[$list] ?? []) as $proc) {
+                if (is_array($proc) && isset($proc['pid']) && ctype_digit((string) $proc['pid'])) {
+                    $known[(int) $proc['pid']] = (string) ($proc['command'] ?? '');
+                }
+            }
+        }
+
+        foreach ($pids as $pid) {
+            if ($pid <= 1) {
+                return "PID {$pid} is never a valid target.";
+            }
+            if (! array_key_exists($pid, $known)) {
+                return "PID {$pid} isn't one of the processes captured in this run's telemetry.";
+            }
+            if (preg_match(self::PROTECTED_PROCESS_PATTERN, trim($known[$pid]))) {
+                return "PID {$pid} is a core service process ({$known[$pid]}); restart or reload the service instead.";
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Review payload for the approval panel.
      *
      * @return array{
@@ -131,6 +187,11 @@ class RunApprovalPolicy
                 $allowed = false;
                 $reason = $problem;
                 $suggestion = $this->sites->suggestion($command, $server);
+            }
+
+            if ($allowed && ($problem = $this->pidProblem($command, $run)) !== null) {
+                $allowed = false;
+                $reason = $problem;
             }
 
             $commands[] = [

@@ -647,6 +647,9 @@ return [
     'ai_remedy' => [
         'openrouter_api_key' => env('OPENROUTER_API_KEY'),
         'debounce_seconds' => (int) env('CLOCKWORK_AI_REMEDY_DEBOUNCE_SECONDS', 60),
+        // kill / renice / ionice fixes name PIDs from the diagnosis telemetry;
+        // past this age a PID may have been reused, so the fix is refused.
+        'pid_command_max_age_minutes' => (int) env('CLOCKWORK_AI_REMEDY_PID_MAX_AGE_MINUTES', 10),
     ],
 
     // Gatekeeper (login lockout) fleet defaults.

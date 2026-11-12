@@ -364,7 +364,10 @@ test('service restarts on SpinupWP servers go through the SpinupWP API, not SSH'
     $executed = [];
     airFakeSsh($executed);
     $this->server->forceFill(['spinupwp_id' => 987])->save();
-    $run = airCopilotRun($this->server->fresh(), ['proposed_commands' => ['sudo systemctl restart php8.3-fpm', 'sudo kill -15 4242']]);
+    $run = airCopilotRun($this->server->fresh(), [
+        'proposed_commands' => ['sudo systemctl restart php8.3-fpm', 'sudo kill -15 4242'],
+        'telemetry_snapshot' => ['top_cpu' => [['user' => 'example', 'pid' => '4242', 'cpu_pct' => '99.0', 'mem_pct' => '1.0', 'command' => 'php /sites/example.test/files/wp-cron.php']]],
+    ]);
 
     $review = app(RunApprovalPolicy::class)->review($run, $this->admin);
     expect(array_column($review['commands'], 'route'))->toBe(['spinupwp_api', 'ssh']);
