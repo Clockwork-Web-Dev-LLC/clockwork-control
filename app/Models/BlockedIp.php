@@ -105,6 +105,30 @@ class BlockedIp extends Model
             });
     }
 
+    /**
+     * Whether a fail2ban ban for $ip on $server is still needed by an active
+     * row other than $excludeIds. fail2ban holds one ban per IP per server,
+     * so releasing it for one row releases it for every row. A row on that
+     * server covers it; so does an active Exploit Shield row when Exploit
+     * Shield bans fleet-wide.
+     *
+     * @param  array<int, int>  $excludeIds
+     */
+    public static function coveredByOtherActiveBan(string $ip, Server $server, array $excludeIds = [], bool $exploitShieldFleetWide = true): bool
+    {
+        return static::query()
+            ->active()
+            ->where('ip', $ip)
+            ->when($excludeIds !== [], fn (Builder $q) => $q->whereNotIn('id', $excludeIds))
+            ->where(function (Builder $q) use ($server, $exploitShieldFleetWide) {
+                $q->where('server_id', $server->id);
+                if ($exploitShieldFleetWide) {
+                    $q->orWhere('source', self::SOURCE_EXPLOIT_SHIELD);
+                }
+            })
+            ->exists();
+    }
+
     public function isActive(): bool
     {
         if ($this->unbanned_at !== null) {
