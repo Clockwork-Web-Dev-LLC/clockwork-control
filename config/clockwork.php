@@ -387,7 +387,7 @@ return [
     ],
 
     'companion' => [
-        'version' => env('CLOCKWORK_COMPANION_VERSION', '1.43.2'),
+        'version' => env('CLOCKWORK_COMPANION_VERSION', '1.44.0'),
 
         // Where the Clockwork Companion mu-plugin .zip is published.
         // Empty during development — installer falls back to local rsync from companion_local_path.
