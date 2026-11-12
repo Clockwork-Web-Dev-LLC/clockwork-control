@@ -107,27 +107,7 @@ class GatekeeperSettingsController extends Controller
         ));
         $settings->put('gatekeeper.ignore_ips', $ignoreIps);
 
-        $ignoreCidrs = array_values(array_filter(
-            array_map('trim', preg_split('/[\r\n,]+/', (string) ($validated['ignore_cidrs'] ?? '')) ?: []),
-            static function (string $cidr): bool {
-                if (! str_contains($cidr, '/')) {
-                    return false;
-                }
-                [$subnet, $mask] = explode('/', $cidr, 2);
-                if (! ctype_digit($mask)) {
-                    return false;
-                }
-                $maskInt = (int) $mask;
-                if (filter_var($subnet, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
-                    return $maskInt >= 8 && $maskInt <= 32;
-                }
-                if (filter_var($subnet, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false) {
-                    return $maskInt >= 24 && $maskInt <= 128;
-                }
-
-                return false;
-            }
-        ));
+        $ignoreCidrs = self::parseIgnoreCidrs((string) ($validated['ignore_cidrs'] ?? ''));
         $settings->put('gatekeeper.ignore_cidrs', $ignoreCidrs);
 
         return redirect()->route('settings.gatekeeper.index')
@@ -159,5 +139,39 @@ class GatekeeperSettingsController extends Controller
 
         return redirect()->route('settings.modules.index')
             ->with('status_error', 'The Gatekeeper module is disabled. Enable it in the Module Directory to manage login lockout settings.');
+    }
+
+    /**
+     * Parse an ignore-CIDR list (newline or comma separated) into the ranges
+     * Gatekeeper may skip. Anything that is not a real network is dropped,
+     * and so are ranges broad enough to switch login lockouts off for most
+     * of the internet (0.0.0.0/0, ::/0 and anything wider than /8 for IPv4
+     * or /24 for IPv6). Shared by the fleet policy and per-site overrides.
+     *
+     * @return list<string>
+     */
+    public static function parseIgnoreCidrs(string $raw): array
+    {
+        return array_values(array_filter(
+            array_map('trim', preg_split('/[\r\n,]+/', $raw) ?: []),
+            static function (string $cidr): bool {
+                if (! str_contains($cidr, '/')) {
+                    return false;
+                }
+                [$subnet, $mask] = explode('/', $cidr, 2);
+                if (! ctype_digit($mask)) {
+                    return false;
+                }
+                $maskInt = (int) $mask;
+                if (filter_var($subnet, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+                    return $maskInt >= 8 && $maskInt <= 32;
+                }
+                if (filter_var($subnet, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false) {
+                    return $maskInt >= 24 && $maskInt <= 128;
+                }
+
+                return false;
+            }
+        ));
     }
 }

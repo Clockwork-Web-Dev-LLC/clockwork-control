@@ -994,10 +994,9 @@ class SitesController extends Controller
                 ));
             }
             if (! empty($validated['ignore_cidrs'])) {
-                $overrides['ignore_cidrs'] = array_values(array_filter(
-                    array_map('trim', preg_split('/[\r\n,]+/', (string) $validated['ignore_cidrs']) ?: []),
-                    fn ($cidr) => str_contains($cidr, '/')
-                ));
+                // Same rules as the fleet policy: 0.0.0.0/0 or garbage here
+                // would be pushed to the site and switch lockouts off.
+                $overrides['ignore_cidrs'] = GatekeeperSettingsController::parseIgnoreCidrs((string) $validated['ignore_cidrs']);
             }
         }
 
