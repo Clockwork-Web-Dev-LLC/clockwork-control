@@ -9,6 +9,8 @@ use App\Services\Companion\CompanionInstaller;
 use App\Services\Companion\CompanionTarballBuilder;
 use App\Services\Gatekeeper\GatekeeperSettingsPusher;
 use App\Services\Updates\UpdateFailureStreakRecorder;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 use Modules\Core\Contracts\CompanionInstaller as CompanionInstallerContract;
 use Throwable;
 
@@ -97,10 +99,16 @@ class PressableCompanionInstaller implements CompanionInstallerContract
         $nonce = bin2hex(random_bytes(6));
         $stage = self::DOCROOT."/wp-content/mu-plugins/.cw-stage-{$nonce}";
 
+        // Generated here, not inside the push, so that a write whose outcome
+        // is unknown (the activity-log wait timed out, but Pressable may still
+        // run the queued command) can be reconciled below instead of the
+        // secret being thrown away while the site ends up holding it.
+        $bootstrapSecret = bin2hex(random_bytes(32));
+
         try {
             $this->uploadTarball($psId, $stage, $tarball);
             $this->extract($psId, $stage);
-            $bootstrapSecret = $this->pushBootstrapSecret($psId);
+            $writeConfirmed = $this->pushBootstrapSecret($psId, $bootstrapSecret);
         } catch (Throwable $e) {
             // Best-effort stage cleanup; the stage dir carries no secrets.
             try {
@@ -112,10 +120,18 @@ class PressableCompanionInstaller implements CompanionInstallerContract
             return ['result' => CompanionInstaller::RESULT_FAILED, 'message' => $e->getMessage()];
         }
 
-        // Persist the bootstrap secret before the verify call — the verify
-        // call ITSELF signs with $site->companion_secret.
         $previouslyInstalled = (bool) $site->companion_installed;
         $previousVersion = $site->companion_version;
+
+        if (! $writeConfirmed) {
+            $reconciled = $this->reconcileUnconfirmedWrite($site, $bootstrapSecret);
+            if ($reconciled !== null) {
+                return $reconciled;
+            }
+        }
+
+        // Persist the bootstrap secret before the verify call — the verify
+        // call ITSELF signs with $site->companion_secret.
         $site->companion_variant = 'companion';
         $site->companion_secret = $bootstrapSecret;
         $site->save();
@@ -133,9 +149,21 @@ class PressableCompanionInstaller implements CompanionInstallerContract
         try {
             $health = (new ClockworkCompanionClient($site->fresh()))->health();
         } catch (Throwable $e) {
+            // The bootstrap secret is written to the site, stored here, and
+            // readable by anyone with access to the Pressable activity log.
+            // Try to retire it anyway (rotation is a different route and may
+            // still answer), and say loudly if that did not work.
+            $rotationNote = $this->rotateAwayBootstrapSecret($site->fresh());
+            Log::warning('companion.pressable_install_health_failed', [
+                'site_id' => $site->id,
+                'error' => $e->getMessage(),
+                'bootstrap_secret_retired' => $rotationNote === '',
+            ]);
+
             return [
                 'result' => CompanionInstaller::RESULT_FAILED,
-                'message' => 'Plugin extracted + bootstrap secret stored, but /health probe failed: '.$e->getMessage(),
+                'message' => 'Plugin extracted + bootstrap secret stored, but /health probe failed: '.$e->getMessage()
+                    .($rotationNote === '' ? ' The logged bootstrap secret was rotated away.' : $rotationNote),
             ];
         }
 
@@ -274,7 +302,11 @@ class PressableCompanionInstaller implements CompanionInstallerContract
     }
 
     /**
-     * Push a throwaway bootstrap secret into wp_options and return it.
+     * Push a throwaway bootstrap secret into wp_options.
+     *
+     * Returns true when the write is confirmed, false when the activity-log
+     * wait timed out so the outcome is unknown (Pressable may still run the
+     * queued command). Throws when the write definitely failed.
      *
      * Same Redis-object-cache-safe upsert+flush approach as the SSH
      * installer's pushSecret() (Pressable sites run an object-cache.php
@@ -282,10 +314,8 @@ class PressableCompanionInstaller implements CompanionInstallerContract
      * alloptions trap applies). Prefix is read live from wp-config rather
      * than trusted from our DB, for the same post-migration-drift reason.
      */
-    private function pushBootstrapSecret(string $psId): string
+    private function pushBootstrapSecret(string $psId, string $secret): bool
     {
-        $secret = bin2hex(random_bytes(32));
-
         $prefixOut = $this->runner->runOrFail(
             $psId,
             'cd '.self::DOCROOT.' && wp config get table_prefix',
@@ -309,7 +339,14 @@ class PressableCompanionInstaller implements CompanionInstallerContract
         // even though the secret had already landed, and swallowing its
         // output into /dev/null hid the real cause behind the prior
         // command's unrelated success message. Best-effort and separate.
-        $this->runner->runOrFail($psId, 'cd '.self::DOCROOT.' && wp db query '.escapeshellarg($sql));
+        $write = $this->runner->run($psId, 'cd '.self::DOCROOT.' && wp db query '.escapeshellarg($sql));
+        if (! $write['ok']) {
+            if ($write['exit'] === null && str_contains($write['output'], 'Timed out')) {
+                return false;
+            }
+            $exit = $write['exit'] === null ? 'none' : (string) $write['exit'];
+            throw new \RuntimeException("Pressable command failed (exit {$exit}): {$write['output']}");
+        }
 
         try {
             $this->runner->runOrFail($psId, 'cd '.self::DOCROOT.' && wp cache flush');
@@ -318,7 +355,69 @@ class PressableCompanionInstaller implements CompanionInstallerContract
             // stale cached value until something else flushes it.
         }
 
-        return $secret;
+        return true;
+    }
+
+    /**
+     * The bootstrap-secret write timed out on our side but may still run.
+     * Find out which secret the site actually holds before storing one:
+     * poll /health signed with the bootstrap secret; if the site never
+     * accepts it, store it anyway when the previous secret no longer works
+     * either (the queued write is the only thing the site can converge to),
+     * or keep the previous one when it still works. Returns null to carry on
+     * with the normal install path (bootstrap secret accepted), or a failure
+     * result.
+     *
+     * @return null|array{result: string, message: string}
+     */
+    private function reconcileUnconfirmedWrite(Site $site, string $bootstrapSecret): ?array
+    {
+        $attempts = max(1, (int) config('clockwork.pressable.secret_reconcile_attempts', 6));
+        $interval = max(0, (int) config('clockwork.pressable.secret_reconcile_interval_seconds', 10));
+
+        for ($attempt = 1; $attempt <= $attempts; $attempt++) {
+            if ($this->siteAcceptsSecret($site, $bootstrapSecret)) {
+                return null;
+            }
+            if ($attempt < $attempts) {
+                Sleep::for($interval)->seconds();
+            }
+        }
+
+        $previous = (string) $site->companion_secret;
+        if ($previous !== '' && $this->siteAcceptsSecret($site, $previous)) {
+            return [
+                'result' => CompanionInstaller::RESULT_FAILED,
+                'message' => 'Plugin extracted, but the bootstrap-secret write timed out and the site still accepts its previous secret, so that one was kept. '
+                    .'If the queued write runs later the site will reject Control until the install is re-run. Check the Pressable activity log, then re-run the install.',
+            ];
+        }
+
+        $site->companion_variant = 'companion';
+        $site->companion_secret = $bootstrapSecret;
+        $site->save();
+
+        return [
+            'result' => CompanionInstaller::RESULT_FAILED,
+            'message' => 'Plugin extracted, but the bootstrap-secret write timed out and the site has not accepted it yet. '
+                .'Stored it anyway because it is what the queued write will set; it is visible in the Pressable activity log. '
+                ."Re-run the install once the activity log shows the write, or rotate: clockwork:rotate-companion-secret --site={$site->domain}",
+        ];
+    }
+
+    /** Whether the site answers /health when requests are signed with $secret. */
+    private function siteAcceptsSecret(Site $site, string $secret): bool
+    {
+        $probe = clone $site;
+        $probe->companion_secret = $secret;
+
+        try {
+            (new ClockworkCompanionClient($probe))->health();
+
+            return true;
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     /**
@@ -342,6 +441,17 @@ class PressableCompanionInstaller implements CompanionInstallerContract
 
         $site->companion_secret = (string) $rotation['secret'];
         $site->save();
+
+        // Current plugins keep accepting the old (logged) secret until the
+        // first request signed with the new one; make that request now so
+        // the bootstrap secret stops working immediately.
+        try {
+            (new ClockworkCompanionClient($site))->confirmRotatedSecret();
+        } catch (Throwable $e) {
+            return ' WARNING: the secret was rotated but the site did not yet accept the new one ('.$e->getMessage().') — '
+                .'until it does, the bootstrap secret visible in the Pressable activity log may still be accepted. '
+                ."Check with clockwork:rotate-companion-secret --site={$site->domain}";
+        }
 
         return '';
     }

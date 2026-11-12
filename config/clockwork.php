@@ -334,6 +334,11 @@ return [
         'base_url' => env('CLOCKWORK_PRESSABLE_BASE_URL', 'https://my.pressable.com/v1'),
         'timeout' => env('CLOCKWORK_PRESSABLE_TIMEOUT', 15),
         'view_only' => (bool) env('PRESSABLE_VIEW_ONLY', env('CLOCKWORK_PRESSABLE_VIEW_ONLY', false)),
+        // Companion install: when the bootstrap-secret write times out on our
+        // side (it may still run), poll /health this many times, this far
+        // apart, to learn whether the site picked it up.
+        'secret_reconcile_attempts' => (int) env('CLOCKWORK_PRESSABLE_SECRET_RECONCILE_ATTEMPTS', 6),
+        'secret_reconcile_interval_seconds' => (int) env('CLOCKWORK_PRESSABLE_SECRET_RECONCILE_INTERVAL', 10),
     ],
 
     // Backup relay: a standalone DigitalOcean droplet (separate project, not
