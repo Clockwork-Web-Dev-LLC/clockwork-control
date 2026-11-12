@@ -60,6 +60,9 @@ class RunNightlyPluginUpdates extends Command
      */
     public const SECURITY_RETRY_BACKOFF_DAYS = 7;
 
+    /** plugin_update_jobs.reason_code of an item on a site skipped as not ready (splitNotReady()). */
+    public const REASON_SITE_NOT_READY = 'site_not_ready';
+
     /**
      * Failures a retry of the same version can't fix: the licence or the
      * update offer needs an operator. Only a new version is tried again.
@@ -100,6 +103,31 @@ class RunNightlyPluginUpdates extends Command
         }
 
         $candidates = $this->loadCandidateSites($siteFilter);
+
+        // One batch id for the whole night so the summary command can find
+        // the rows with a LIKE 'nightly-%' query and the dashboard can group
+        // them as a single batch. The date is the local night's date (same
+        // zone as the once-per-night guard above).
+        $batchId = self::BATCH_PREFIX
+            .Carbon::now(self::LOCAL_TIMEZONE)->format('Y-m-d')
+            .'-'.($siteFilter ? self::SITE_BATCH_MARKER : '')
+            .Str::random(8);
+
+        // Sites whose update list can't be trusted tonight, or that are not
+        // in a state to be updated, are left out and listed once in the
+        // nightly summary rather than queued to fail again.
+        [$candidates, $notReady] = $this->splitNotReady($candidates);
+        if ($notReady !== []) {
+            $this->warn(sprintf('Skipping %d site%s not ready for updates:', count($notReady), count($notReady) === 1 ? '' : 's'));
+            foreach ($notReady as [$site, $reason]) {
+                $this->line(sprintf('  SKIP %s: %s', str_pad((string) $site->domain, 36), $reason));
+            }
+            if (! $isDryRun) {
+                foreach ($notReady as [$site, $reason]) {
+                    $this->recordNotReady($site, $reason, $batchId);
+                }
+            }
+        }
 
         if ($candidates->isEmpty()) {
             $this->info('No care-plan sites with pending plugin or theme updates.');
@@ -280,14 +308,7 @@ class RunNightlyPluginUpdates extends Command
             return self::SUCCESS;
         }
 
-        // Real run. One batch_id for the whole night so the summary command
-        // can find them with a LIKE 'nightly-%' query and the dashboard can
-        // group them as a single batch. The date is the local night's date
-        // (same zone as the once-per-night guard above).
-        $batchId = self::BATCH_PREFIX
-            .Carbon::now(self::LOCAL_TIMEZONE)->format('Y-m-d')
-            .'-'.($siteFilter ? self::SITE_BATCH_MARKER : '')
-            .Str::random(8);
+        // Real run ($batchId was minted above).
         $accepted = 0;
         $failed = 0;
 
@@ -585,6 +606,87 @@ class RunNightlyPluginUpdates extends Command
         }
 
         return $q->orderBy('domain')->get();
+    }
+
+    /**
+     * Split off candidate sites that should not be updated tonight:
+     *   - down or in maintenance by the uptime monitor — an update can't be
+     *     verified against a site that isn't answering, and one in
+     *     maintenance is being worked on;
+     *   - Companion snapshot older than clockwork.site_updates.max_snapshot_age_hours
+     *     — the refresh that runs just before this loop didn't reach the
+     *     site, so its update list is stale. Without this a site whose
+     *     Companion has been unreachable for weeks had the same stale list
+     *     queued and failed every night; transport errors don't count
+     *     toward the failure streak, so it never auto-paused.
+     *
+     * @param  Collection<int, Site>  $candidates
+     * @return array{0: Collection<int, Site>, 1: list<array{0: Site, 1: string}>}
+     */
+    private function splitNotReady(Collection $candidates): array
+    {
+        $maxAgeHours = max(1, (int) config('clockwork.site_updates.max_snapshot_age_hours', 6));
+        $cutoff = Carbon::now()->subHours($maxAgeHours);
+        $ready = new Collection;
+        $notReady = [];
+
+        foreach ($candidates as $site) {
+            $reason = match (true) {
+                $site->uptime_state === Site::UPTIME_STATE_DOWN => 'site is down (uptime monitor)',
+                $site->uptime_state === Site::UPTIME_STATE_MAINTENANCE => 'site is in maintenance mode (uptime monitor)',
+                $site->companion_snapshot_at === null => 'Companion snapshot has never been refreshed',
+                $site->companion_snapshot_at->lessThan($cutoff) => 'Companion snapshot not refreshed tonight (last '.$site->companion_snapshot_at->toDateTimeString().' UTC) — Companion unreachable?',
+                default => null,
+            };
+
+            if ($reason === null) {
+                $ready->push($site);
+            } else {
+                $notReady[] = [$site, $reason];
+            }
+        }
+
+        return [$ready, $notReady];
+    }
+
+    /**
+     * One skipped row per pending item of a not-ready site, in tonight's
+     * batch, so the nightly summary email lists what was left out and why.
+     */
+    private function recordNotReady(Site $site, string $reason, string $batchId): void
+    {
+        $items = array_merge(
+            array_map(fn ($e) => [PluginUpdateJob::KIND_PLUGIN, $e], $this->pendingPlugins($site)),
+            array_map(fn ($e) => [PluginUpdateJob::KIND_THEME, $e], $this->pendingThemes($site)),
+        );
+
+        foreach ($items as [$kind, $entry]) {
+            $slug = (string) ($entry['slug'] ?? '');
+            if ($slug === '') {
+                continue;
+            }
+            try {
+                PluginUpdateJob::create([
+                    'site_id' => $site->id,
+                    'target_kind' => $kind,
+                    'target_slug' => $slug,
+                    'target_name' => $entry['name'] ?? null,
+                    'status' => PluginUpdateJob::STATUS_SKIPPED,
+                    'before_version' => $entry['version'] ?? null,
+                    'target_version' => $entry['new_version'] ?? null,
+                    'error' => 'Site skipped tonight: '.$reason,
+                    'reason_code' => self::REASON_SITE_NOT_READY,
+                    'requested_by_user_id' => null,
+                    'batch_id' => $batchId,
+                    'queued_at' => Carbon::now(),
+                    'completed_at' => Carbon::now(),
+                ]);
+            } catch (\Throwable $e) {
+                Log::error('plugin_update.not_ready_record_failed', ['site_id' => $site->id, 'slug' => $slug, 'error' => $e->getMessage()]);
+            }
+        }
+
+        Log::info('plugin_update.nightly_site_not_ready', ['site_id' => $site->id, 'reason' => $reason, 'batch_id' => $batchId]);
     }
 
     /**
