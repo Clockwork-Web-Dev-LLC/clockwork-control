@@ -191,7 +191,11 @@ class ServerCredentialsController extends Controller
 
     public function feedApply(Request $request): RedirectResponse
     {
-        $entries = $request->input('entries', []);
+        $validated = $request->validate([
+            'entries' => ['nullable', 'array'],
+            'entries.*' => ['array'],
+        ]);
+        $entries = $validated['entries'] ?? [];
 
         $applied = 0;
         $created = 0;

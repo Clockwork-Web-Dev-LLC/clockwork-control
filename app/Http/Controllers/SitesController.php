@@ -1422,7 +1422,11 @@ class SitesController extends Controller
      */
     public function installCompanionStatus(Site $site, Request $request): JsonResponse
     {
-        $since = CarbonImmutable::parse((string) $request->query('since'));
+        try {
+            $since = CarbonImmutable::parse((string) $request->query('since'));
+        } catch (Throwable) {
+            return response()->json(['done' => false, 'error' => 'Invalid or missing "since" timestamp.'], 422);
+        }
 
         $log = ActionLog::query()
             ->where('site_id', $site->id)
@@ -2331,6 +2335,11 @@ class SitesController extends Controller
      */
     public function store(Request $request): RedirectResponse
     {
+        $request->validate([
+            'connection_key' => ['nullable', 'string'],
+            'domain' => ['nullable', 'string'],
+            'companion_secret' => ['nullable', 'string'],
+        ]);
         $connectionKey = trim((string) $request->input('connection_key', ''));
         $domain = trim((string) $request->input('domain', ''));
         $secret = trim((string) $request->input('companion_secret', ''));
@@ -2354,9 +2363,12 @@ class SitesController extends Controller
             }
 
             if (is_array($decoded)) {
-                $domain = $decoded['url'] ?? $decoded['domain'] ?? $domain;
-                $secret = $decoded['secret'] ?? $secret;
-                $suggestedVariant = $decoded['variant'] ?? null;
+                // A pasted key is untrusted JSON: only accept string fields,
+                // so an array or number cannot reach the string handling below.
+                $keyDomain = $decoded['url'] ?? $decoded['domain'] ?? null;
+                $domain = is_string($keyDomain) ? $keyDomain : $domain;
+                $secret = is_string($decoded['secret'] ?? null) ? $decoded['secret'] : $secret;
+                $suggestedVariant = is_string($decoded['variant'] ?? null) ? $decoded['variant'] : null;
             } elseif (strlen($connectionKey) === 64 && ctype_xdigit($connectionKey) && empty($secret)) {
                 $secret = $connectionKey;
             }
