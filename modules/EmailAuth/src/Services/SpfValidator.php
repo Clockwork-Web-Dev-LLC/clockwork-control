@@ -3,12 +3,16 @@
 namespace Modules\EmailAuth\Services;
 
 use Modules\EmailAuth\Contracts\DnsTxtResolver;
+use Modules\EmailAuth\Support\DnsLookupFailed;
 
 class SpfValidator
 {
     public const MAX_DNS_LOOKUPS = 10;
 
     public const MAX_VOID_LOOKUPS = 2;
+
+    /** @var array<string, array{status: string, records: array<int, mixed>, error: ?string}> */
+    private array $txtAnswers = [];
 
     public function __construct(
         protected DnsTxtResolver $resolver
@@ -23,6 +27,8 @@ class SpfValidator
      *     lookup_count: int,
      *     findings: array<int, array{check: string, severity: string, code: string, message: string}>
      * }
+     *
+     * @throws DnsLookupFailed when a lookup the result depends on failed
      */
     public function validate(string $domain): array
     {
@@ -71,7 +77,12 @@ class SpfValidator
 
         $record = $spfRecords[0];
 
-        // Parse mechanisms and expand includes
+        // Parse mechanisms and expand includes. $visited is the chain of
+        // includes being expanded right now (popped on the way back out):
+        // only a name that includes itself through that chain is a loop.
+        // The same include reached by two different routes is not, and is
+        // evaluated (and its lookups counted) each time, as receivers do.
+        $this->txtAnswers = [];
         $visited = [$domain];
         $lookupCount = 0;
         $voidCount = 0;
@@ -114,7 +125,7 @@ class SpfValidator
         }
 
         // Terminal qualifier check
-        $this->evaluateTerminalQualifier($record, $findings);
+        $this->evaluateTerminalQualifier($record, $findings, $domain);
 
         // Compute overall status
         $hasFail = collect($findings)->contains(fn ($f) => $f['severity'] === 'fail');
@@ -228,17 +239,17 @@ class SpfValidator
             return;
         }
 
-        $visited[] = $target;
-
-        $targetQuery = $this->resolver->query($target, 'TXT');
+        $targetQuery = $this->queryTxtOnce($target);
         if ($targetQuery['status'] === DnsTxtResolver::STATUS_NXDOMAIN || $targetQuery['status'] === DnsTxtResolver::STATUS_NO_DATA) {
             $voidCount++;
 
             return;
         }
 
+        // An include that can't be looked up is a temporary error for the
+        // whole record (RFC 7208 4.4): its result is unknown, not "fine".
         if ($targetQuery['status'] !== DnsTxtResolver::STATUS_OK) {
-            return;
+            throw DnsLookupFailed::for($target, 'TXT', $targetQuery['error'] ?? null);
         }
 
         $subSpf = array_values(array_filter($targetQuery['records'], function ($rec) {
@@ -254,26 +265,43 @@ class SpfValidator
         }
 
         // Recurse into included SPF record
-        $this->evaluateMechanisms($subSpf[0], $visited, $lookupCount, $voidCount, $hasPtr, $findings);
+        $visited[] = $target;
+        try {
+            $this->evaluateMechanisms($subSpf[0], $visited, $lookupCount, $voidCount, $hasPtr, $findings);
+        } finally {
+            array_pop($visited);
+        }
     }
 
-    protected function evaluateTerminalQualifier(string $record, array &$findings): void
+    /**
+     * One DNS query per name per validation, however many times the name
+     * is reached: the answer can't change mid-check, and repeating it is
+     * just more outbound traffic.
+     *
+     * @return array{status: string, records: array<int, mixed>, error: ?string}
+     */
+    private function queryTxtOnce(string $name): array
     {
-        $tokens = preg_split('/\s+/', trim($record));
-        $allTokens = array_values(array_filter($tokens, fn ($t) => preg_match('/^[+\-~?]?all$/i', $t)));
+        return $this->txtAnswers[$name] ??= $this->resolver->query($name, 'TXT');
+    }
 
-        if (empty($allTokens)) {
+    protected function evaluateTerminalQualifier(string $record, array &$findings, string $domain = ''): void
+    {
+        $terminal = $this->effectiveAll($record, [$domain]);
+
+        if ($terminal === null) {
+            $redirect = $this->redirectTarget($record);
             $findings[] = [
                 'check' => 'spf',
                 'severity' => 'fail',
                 'code' => 'spf_missing_all',
-                'message' => 'No terminal qualifier (e.g. -all or ~all) defined in SPF record.',
+                'message' => $redirect === null
+                    ? 'No terminal qualifier (e.g. -all or ~all) defined in SPF record.'
+                    : "No terminal qualifier (e.g. -all or ~all) in the SPF record or the record its redirect to '{$redirect}' leads to.",
             ];
 
             return;
         }
-
-        $terminal = strtolower($allTokens[count($allTokens) - 1]);
 
         if ($terminal === '+all') {
             $findings[] = [
@@ -291,5 +319,72 @@ class SpfValidator
             ];
         }
         // -all and ~all are considered valid/passing
+    }
+
+    /**
+     * The `all` that ends evaluation of $record: its own last `all`, or,
+     * when it has none, the one reached through its redirect= modifier
+     * (RFC 7208 6.1: redirect applies only to a record without `all`, and
+     * the target's result is the result). `v=spf1 include:x redirect=y` is
+     * valid and as strict as y's `-all`. Null when nothing ends it.
+     *
+     * @param  list<string>  $path  domains already followed, against redirect loops
+     */
+    private function effectiveAll(string $record, array $path): ?string
+    {
+        $tokens = preg_split('/\s+/', trim($record)) ?: [];
+        $allTokens = array_values(array_filter($tokens, fn ($t) => preg_match('/^[+\-~?]?all$/i', $t)));
+        if ($allTokens !== []) {
+            $terminal = strtolower($allTokens[count($allTokens) - 1]);
+
+            return $terminal === 'all' ? '+all' : $terminal;
+        }
+
+        $target = $this->redirectTarget($record);
+        if ($target === null || in_array($target, $path, true) || count($path) > self::MAX_DNS_LOOKUPS) {
+            return null;
+        }
+
+        $targetRecord = $this->spfRecordOf($target);
+
+        return $targetRecord === null ? null : $this->effectiveAll($targetRecord, [...$path, $target]);
+    }
+
+    private function redirectTarget(string $record): ?string
+    {
+        foreach (preg_split('/\s+/', trim($record)) ?: [] as $token) {
+            if (str_starts_with(strtolower($token), 'redirect=')) {
+                $target = strtolower(trim(substr($token, 9)));
+
+                return $target !== '' ? $target : null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The SPF record published at $domain, or null when there is none.
+     *
+     * @throws DnsLookupFailed
+     */
+    private function spfRecordOf(string $domain): ?string
+    {
+        $query = $this->queryTxtOnce($domain);
+        if ($query['status'] === DnsTxtResolver::STATUS_NXDOMAIN || $query['status'] === DnsTxtResolver::STATUS_NO_DATA) {
+            return null;
+        }
+        if ($query['status'] !== DnsTxtResolver::STATUS_OK) {
+            throw DnsLookupFailed::for($domain, 'TXT', $query['error'] ?? null);
+        }
+
+        foreach ($query['records'] as $rec) {
+            $t = strtolower(trim((string) $rec));
+            if ($t === 'v=spf1' || str_starts_with($t, 'v=spf1 ') || str_starts_with($t, 'v=spf1;')) {
+                return (string) $rec;
+            }
+        }
+
+        return null;
     }
 }

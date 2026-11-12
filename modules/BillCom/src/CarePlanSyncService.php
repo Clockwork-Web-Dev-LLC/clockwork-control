@@ -70,8 +70,17 @@ class CarePlanSyncService
      *   don't read as "not in Clockwork yet".
      * domain_collisions: normalized domain => number of non-archived sites
      *   sharing it, where the sync had to pick one (exact match wins).
+     *
+     * Nothing is written when Bill.com's answer looks wrong rather than
+     * real: no items, no invoices, no care-plan items, or more sites turning
+     * off at once than care_plan_max_off_count / care_plan_max_off_share
+     * allow (unless $allowMassOff). A successful but empty listing used to
+     * switch every linked site off; the next day they all came back on, and
+     * every report for that month was held for "your care plan began".
+     *
+     * @throws CarePlanSyncAborted
      */
-    public function sync(int $windowDays, string $itemRegex, bool $dryRun = false): array
+    public function sync(int $windowDays, string $itemRegex, bool $dryRun = false, bool $allowMassOff = false): array
     {
         $stats = [
             'dry_run' => $dryRun,
@@ -93,6 +102,7 @@ class CarePlanSyncService
 
         // 1. Sync + classify Items.
         $carePlanItemIds = [];
+        $itemWrites = [];
         foreach ($this->client->items() as $row) {
             $id = (string) ($row['id'] ?? '');
             $name = (string) ($row['name'] ?? '');
@@ -116,17 +126,20 @@ class CarePlanSyncService
                 $stats['care_plan_items_count']++;
             }
 
-            if (! $dryRun) {
-                BillComCarePlanItem::updateOrCreate(
-                    ['id' => $id],
-                    [
-                        'name' => $name,
-                        'is_care_plan' => $isCarePlan,
-                        'regex_set' => $existing && ! $existing->regex_set ? false : true,
-                        'synced_at' => Carbon::now(),
-                    ]
-                );
-            }
+            // Written once the checks below pass, with everything else.
+            $itemWrites[$id] = [
+                'name' => $name,
+                'is_care_plan' => $isCarePlan,
+                'regex_set' => $existing && ! $existing->regex_set ? false : true,
+                'synced_at' => Carbon::now(),
+            ];
+        }
+
+        if ($stats['items_synced'] === 0) {
+            throw new CarePlanSyncAborted('Bill.com returned no items, so nothing was changed. Check the Bill.com connection and run the sync again.');
+        }
+        if ($carePlanItemIds === []) {
+            throw new CarePlanSyncAborted("No Bill.com item matches the care-plan pattern {$itemRegex}, so nothing was changed: every site would have been switched off. Check the pattern or the item classifications.");
         }
 
         // 2. Walk invoices and build TWO active sets:
@@ -147,7 +160,9 @@ class CarePlanSyncService
         $activeDomains = []; // domain => true
         $activeCustomers = []; // customerId => true
 
+        $invoiceCount = 0;
         foreach ($this->client->invoicesSince($since) as $invoice) {
+            $invoiceCount++;
             $customerId = (string) ($invoice['customerId'] ?? '');
             $lineItems = is_array($invoice['invoiceLineItems'] ?? null) ? $invoice['invoiceLineItems'] : [];
             foreach ($lineItems as $li) {
@@ -174,6 +189,10 @@ class CarePlanSyncService
         $stats['active_care_plan_domains'] = count($activeDomains);
         $stats['active_care_plan_customers'] = count($activeCustomers);
 
+        if ($invoiceCount === 0) {
+            throw new CarePlanSyncAborted("Bill.com returned no invoices for the last {$windowDays} days, so nothing was changed. Check the Bill.com connection and run the sync again.");
+        }
+
         // Resolve each active (normalized) domain to the one non-archived
         // site it names. When two sites normalize to the same domain, the
         // index picks the exact match and records the collision.
@@ -185,8 +204,10 @@ class CarePlanSyncService
             }
         }
 
-        // 3. Apply to sites — only those without a manual override.
+        // 3. Work out the change for every site without a manual override.
         $matchedDomains = [];
+        $changes = []; // list of [Site, bool $shouldBeOnPlan, string $reason]
+        $onBefore = 0;
         foreach (Site::query()->whereNotNull('bill_com_customer_id')->get() as $site) {
             if ($site->care_plan_override !== null) {
                 $stats['sites_skipped_due_to_override']++;
@@ -194,6 +215,7 @@ class CarePlanSyncService
                 continue;
             }
 
+            $onBefore += $site->care_plan_enabled ? 1 : 0;
             $domainHit = isset($activeDomainBySiteId[$site->id]);
             $customerHit = isset($activeCustomers[$site->bill_com_customer_id]);
             $shouldBeOnPlan = $domainHit || $customerHit;
@@ -205,35 +227,60 @@ class CarePlanSyncService
                 continue; // no change
             }
 
+            $changes[] = [$site, $shouldBeOnPlan, $domainHit ? 'domain_match' : 'customer_match'];
+            $shouldBeOnPlan ? $stats['sites_set_true']++ : $stats['sites_set_false']++;
+        }
+
+        // A sudden mass switch-off is far likelier to be a partial or odd
+        // Bill.com answer than that many clients cancelling on one day.
+        $maxCount = max(0, (int) config('clockwork.bill_com.care_plan_max_off_count', 3));
+        $maxShare = (float) config('clockwork.bill_com.care_plan_max_off_share', 0.25);
+        $allowedOff = max($maxCount, (int) floor($onBefore * $maxShare));
+        if (! $allowMassOff && $stats['sites_set_false'] > $allowedOff) {
+            throw new CarePlanSyncAborted(sprintf(
+                'The sync would switch %d of %d care-plan sites off at once (more than the %d allowed), so nothing was changed. If that is right, run `php artisan clockwork:sync-bill-care-plans --allow-mass-off`.',
+                $stats['sites_set_false'],
+                $onBefore,
+                $allowedOff,
+            ));
+        }
+
+        if (! $dryRun) {
+            foreach ($itemWrites as $id => $attributes) {
+                BillComCarePlanItem::updateOrCreate(['id' => $id], $attributes);
+            }
+        }
+
+        foreach ($changes as [$site, $shouldBeOnPlan, $reason]) {
             if ($dryRun) {
                 Log::info('bill_com.care_plan_sync.would_change', [
                     'site' => $site->domain,
                     'from' => $site->care_plan_enabled,
                     'to' => $shouldBeOnPlan,
-                    'reason' => $domainHit ? 'domain_match' : 'customer_match',
+                    'reason' => $reason,
                 ]);
-            } else {
-                $previous = (bool) $site->care_plan_enabled;
-                $site->forceFill(['care_plan_enabled' => $shouldBeOnPlan])->save();
-                // Logged like the site page's toggle, so client reports can
-                // tell when coverage began or ended. Written directly rather
-                // than through ActionLogger, which would mirror a billing
-                // change into the client's own wp-admin activity log.
-                ActionLog::query()->create([
-                    'site_id' => $site->id,
-                    'action_type' => ActionLog::TYPE_CARE_PLAN_TOGGLED,
-                    'target' => $shouldBeOnPlan ? 'on' : 'off',
-                    'summary' => $shouldBeOnPlan
-                        ? "Marked {$site->domain} as on a care plan (Bill.com sync)."
-                        : "Marked {$site->domain} as NOT on a care plan (Bill.com sync).",
-                    'details' => ['previous' => $previous, 'now' => $shouldBeOnPlan, 'source' => 'bill_com', 'reason' => $domainHit ? 'domain_match' : 'customer_match'],
-                    'ok' => true,
-                    'actor' => 'scheduled',
-                    'ran_at' => now(),
-                ]);
+
+                continue;
             }
 
-            $shouldBeOnPlan ? $stats['sites_set_true']++ : $stats['sites_set_false']++;
+            $previous = (bool) $site->care_plan_enabled;
+            $site->forceFill(['care_plan_enabled' => $shouldBeOnPlan])->save();
+            // Logged like the site page's toggle, so client reports can
+            // tell when coverage began or ended. Written directly rather
+            // than through ActionLogger, which would mirror a billing
+            // change into the client's own wp-admin activity log.
+            ActionLog::query()->create([
+                'site_id' => $site->id,
+                'action_type' => ActionLog::TYPE_CARE_PLAN_TOGGLED,
+                'target' => $shouldBeOnPlan ? 'on' : 'off',
+                'summary' => $shouldBeOnPlan
+                    ? "Marked {$site->domain} as on a care plan (Bill.com sync)."
+                    : "Marked {$site->domain} as NOT on a care plan (Bill.com sync).",
+                'details' => ['previous' => $previous, 'now' => $shouldBeOnPlan, 'source' => 'bill_com', 'reason' => $reason],
+                'ok' => true,
+                'actor' => 'scheduled',
+                'ran_at' => now(),
+            ]);
         }
 
         // Active care-plan domains that didn't match any Site row — surface

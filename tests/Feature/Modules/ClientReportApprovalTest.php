@@ -151,6 +151,43 @@ it('sends the ticked reports, held ones included, and skips what cannot be sent'
         ->and($outdated->refresh()->sent_to)->toBeEmpty();
 });
 
+it('skips and explains a ready report whose site was archived, made inactive or taken off its care plan after it was compiled', function () {
+    Mail::fake();
+    $this->mockIssueCounterZero();
+    $fine = approvalReport('still-fine.test', ReportState::READY);
+    $archived = approvalReport('archived-since.test', ReportState::READY);
+    $inactive = approvalReport('inactive-since.test', ReportState::READY);
+    $dropped = approvalReport('dropped-plan.test', ReportState::READY);
+    $archived->site->forceFill(['archived_at' => now()])->save();
+    $inactive->site->forceFill(['is_inactive' => true])->save();
+    $dropped->site->forceFill(['care_plan_enabled' => false])->save();
+
+    $this->actingAs(User::factory()->create())
+        ->post(route('client-reports.send-many'), ['scope' => 'ready', 'period' => '2026-11'])
+        ->assertSessionHas('status', fn (string $message) => str_starts_with($message, 'Sent 1 report. Skipped 3')
+            && str_contains($message, 'archived-since.test (site archived)')
+            && str_contains($message, 'inactive-since.test (site inactive)')
+            && str_contains($message, 'dropped-plan.test (no care plan)'));
+
+    Mail::assertSent(ClientReportMail::class, 1);
+    expect($fine->refresh()->status)->toBe(ClientReport::STATUS_SENT);
+    foreach ([$archived, $inactive, $dropped] as $report) {
+        expect($report->refresh()->status)->toBe(ClientReport::STATUS_GENERATED)
+            ->and($report->sent_to)->toBeEmpty();
+    }
+});
+
+it('still sends a ticked report held because the care plan ended after its period', function () {
+    Mail::fake();
+    $report = approvalReport('ended-after.test', ReportState::NEEDS_REVIEW);
+    $report->update(['sections_data' => ['meta' => ['schema_version' => ClientReportCompiler::SCHEMA_VERSION, 'care_plan_ended_at' => '2026-12-01T00:00:00+00:00', 'review_reasons' => ['The care plan ended on Dec 1.']]]]);
+    $report->site->forceFill(['care_plan_enabled' => false])->save();
+
+    $this->actingAs(User::factory()->create())
+        ->post(route('client-reports.send-many'), ['scope' => 'selected', 'period' => '2026-11', 'ids' => [$report->id]])
+        ->assertSessionHas('status', 'Sent 1 report.');
+});
+
 it('says so when nothing is ready or nothing was ticked', function () {
     $user = User::factory()->create();
 

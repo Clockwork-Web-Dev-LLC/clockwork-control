@@ -159,9 +159,12 @@ class CodeSnippetsController extends Controller
                     summary: "Executed code snippet on {$site->domain}: ".(($execResult['ok'] ?? false) ? 'OK' : 'Error'),
                     site: $site,
                     target: 'snippet',
+                    // Only a hash of the code: snippets often carry secrets
+                    // (a new password, an API key), and the action log is
+                    // readable by every signed-in user. The hash still ties
+                    // a run to the snippet that was executed.
                     details: [
                         'code_sha256' => hash('sha256', $code),
-                        'code_preview' => mb_strimwidth($code, 0, 200, '…'),
                         'duration_ms' => $execResult['duration_ms'] ?? 0,
                         'memory_used_bytes' => $execResult['memory_used_bytes'] ?? 0,
                         'ok' => $execResult['ok'] ?? false,
@@ -184,7 +187,6 @@ class CodeSnippetsController extends Controller
                     target: 'snippet',
                     details: [
                         'code_sha256' => hash('sha256', $code),
-                        'code_preview' => mb_strimwidth($code, 0, 200, '…'),
                     ],
                     ok: false,
                     error: $e->getMessage(),

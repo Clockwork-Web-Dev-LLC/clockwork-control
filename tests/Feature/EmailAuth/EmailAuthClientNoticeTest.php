@@ -100,7 +100,7 @@ it('renders a white-labeled preview with the note first and technical details be
     expect(collect($m[1])->reject(fn ($h) => str_starts_with($h, 'mailto:'))->all())->toBe([]);
 });
 
-it('sends to the edited recipients, copies the operator, and logs it', function () {
+it('sends each recipient their own message, copies the operator once, and logs it', function () {
     Mail::fake();
 
     $this->actingAs($this->admin)
@@ -113,15 +113,23 @@ it('sends to the edited recipients, copies the operator, and logs it', function 
         ])
         ->assertRedirect(route('email-auth.index', ['search' => 'precision.test']));
 
-    Mail::assertSent(EmailAuthClientNotice::class, function (EmailAuthClientNotice $mail) {
-        return $mail->hasTo('reece@precision.test')
-            && $mail->hasTo('office@precision.test')
-            && $mail->hasBcc('operator@agency.test')
-            && $mail->findingCodes === ['spf_missing'];   // unknown codes are dropped
+    // Two clients can share an apex domain: nobody sees another recipient's address.
+    Mail::assertSent(EmailAuthClientNotice::class, 2);
+    Mail::assertSent(EmailAuthClientNotice::class, fn (EmailAuthClientNotice $mail) => $mail->hasTo('reece@precision.test')
+        && count($mail->to) === 1
+        && $mail->findingCodes === ['spf_missing']);   // unknown codes are dropped
+    Mail::assertSent(EmailAuthClientNotice::class, fn (EmailAuthClientNotice $mail) => $mail->hasTo('office@precision.test') && count($mail->to) === 1);
+    $operatorCopies = 0;
+    Mail::assertSent(EmailAuthClientNotice::class, function (EmailAuthClientNotice $mail) use (&$operatorCopies) {
+        $operatorCopies += $mail->hasBcc('operator@agency.test') ? 1 : 0;
+
+        return true;
     });
+    expect($operatorCopies)->toBe(1);
 
     $log = ActionLog::where('action_type', 'email_auth_client_notice_sent')->firstOrFail();
-    expect($log->target)->toBe('precision.test');
+    expect($log->target)->toBe('precision.test')
+        ->and($log->details['to'])->toBe(['reece@precision.test', 'office@precision.test']);
 });
 
 it('rejects an invalid recipient address', function () {

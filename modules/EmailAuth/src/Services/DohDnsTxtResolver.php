@@ -4,6 +4,7 @@ namespace Modules\EmailAuth\Services;
 
 use Illuminate\Support\Facades\Http;
 use Modules\EmailAuth\Contracts\DnsTxtResolver;
+use Modules\EmailAuth\Support\DnsLookupFailed;
 use Throwable;
 
 class DohDnsTxtResolver implements DnsTxtResolver
@@ -28,7 +29,11 @@ class DohDnsTxtResolver implements DnsTxtResolver
                 ]);
 
             if ($response->successful()) {
-                return $this->parseDnsResponse($response->json(), $type);
+                $parsed = $this->parseDnsResponse((array) $response->json(), $type);
+                // A SERVFAIL from one resolver is worth a second opinion.
+                if ($parsed['status'] !== self::STATUS_ERROR) {
+                    return $parsed;
+                }
             }
         } catch (Throwable) {
             // Fall through to Google DoH fallback
@@ -63,14 +68,26 @@ class DohDnsTxtResolver implements DnsTxtResolver
 
     public function resolveTxt(string $domain): array
     {
-        $res = $this->query($domain, 'TXT');
-
-        return $res['status'] === self::STATUS_OK ? $res['records'] : [];
+        return $this->recordsOrFail($domain, 'TXT');
     }
 
     public function resolveMx(string $domain): array
     {
-        $res = $this->query($domain, 'MX');
+        return $this->recordsOrFail($domain, 'MX');
+    }
+
+    /**
+     * A failed lookup is not an empty answer: reporting it as one recorded
+     * "no SPF, no DMARC, no MX" for every domain whenever the resolver timed out.
+     *
+     * @return array<int, mixed>
+     */
+    private function recordsOrFail(string $domain, string $type): array
+    {
+        $res = $this->query($domain, $type);
+        if ($res['status'] === self::STATUS_ERROR) {
+            throw DnsLookupFailed::for($domain, $type, $res['error']);
+        }
 
         return $res['status'] === self::STATUS_OK ? $res['records'] : [];
     }

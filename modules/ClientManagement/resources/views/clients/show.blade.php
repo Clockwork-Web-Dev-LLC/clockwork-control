@@ -284,9 +284,13 @@
                                             {{ $report->title }}
                                         </td>
                                         <td class="px-5 py-3.5">
-                                            <a href="{{ route('sites.show', $report->site) }}" class="font-mono text-[11px] text-[var(--color-brand)] hover:underline">
-                                                {{ $report->site->domain }}
-                                            </a>
+                                            @if ($report->site && $report->site->archived_at === null)
+                                                <a href="{{ route('sites.show', $report->site) }}" class="font-mono text-[11px] text-[var(--color-brand)] hover:underline">
+                                                    {{ $report->site->domain }}
+                                                </a>
+                                            @else
+                                                <span class="font-mono text-[11px] text-[var(--color-ink-muted)]">{{ $report->site?->domain ?? ($report->sections_data['site']['domain'] ?? 'removed site') }}</span>
+                                            @endif
                                         </td>
                                         <td class="px-5 py-3.5 whitespace-nowrap text-[var(--color-ink-muted)]">
                                             {{ $report->period_start->format('M j') }} &ndash; {{ $report->period_end->format('M j, Y') }}

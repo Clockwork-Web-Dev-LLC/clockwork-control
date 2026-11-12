@@ -81,6 +81,78 @@ class ArchiveSiteBackupJobTest extends TestCase
         $this->assertNotNull($site->fresh()->backup_relay_last_archived_at);
     }
 
+    /**
+     * Run the host-stream archive for a SpinupWP site whose source reports
+     * $reportedBytes and whose download yields $content.
+     */
+    private function runSpinupStreamArchive(string $domain, string $content, ?int $reportedBytes): ArchiveSiteBackupJob
+    {
+        $site = Site::query()->create([
+            'domain' => $domain,
+            'hosting_provider' => Site::HOSTING_PROVIDER_SPINUPWP,
+            'backup_relay_enabled' => true,
+            'is_wordpress' => true,
+        ]);
+        $ref = new BackupRef(
+            provider: Site::HOSTING_PROVIDER_SPINUPWP,
+            externalId: 'nightly.tar.gz',
+            createdAt: Carbon::parse('2026-09-01 04:00:00'),
+            sizeBytes: $reportedBytes,
+        );
+        $stream = fopen('php://memory', 'r+');
+        fwrite($stream, $content);
+        rewind($stream);
+        $adapter = new class($ref, $stream) implements BackupRelayAdapter
+        {
+            public function __construct(private readonly BackupRef $ref, private $stream) {}
+
+            public function latestBackupRef(Site $site): ?BackupRef
+            {
+                return $this->ref;
+            }
+
+            public function openBackupStream(Site $site, BackupRef $ref)
+            {
+                return $this->stream;
+            }
+        };
+        $host = \Mockery::mock(HostingProvider::class);
+        $host->shouldReceive('id')->andReturn('spinupwp');
+        $host->shouldReceive('supports')->with(HostingProvider::CAP_BACKUP_RELAY)->andReturn(true);
+        $host->shouldReceive('backupRelayAdapter')->andReturn($adapter);
+        $site = \Mockery::mock($site)->makePartial();
+        $site->shouldReceive('host')->andReturn($host);
+
+        return new ArchiveSiteBackupJob($site);
+    }
+
+    public function test_archive_job_refuses_a_download_shorter_than_the_source_reported(): void
+    {
+        Storage::fake('s3-backup-relay');
+        // A download that stalled: 10 of the 4096 bytes the source listed.
+        $job = $this->runSpinupStreamArchive('stalled-download.example.com', str_repeat('x', 10), 4096);
+
+        try {
+            $job->handle(new GlacierUploader('s3-backup-relay'));
+            $this->fail('A truncated download was archived.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('incomplete transfer', $e->getMessage());
+        }
+
+        Storage::disk('s3-backup-relay')->assertMissing('archives/stalled-download.example.com/2026-09-01_nightly.tar.gz.archive');
+        $site = Site::query()->where('domain', 'stalled-download.example.com')->first();
+        $this->assertNull($site->backup_relay_last_archived_at);
+        $this->assertFalse(SiteBackup::query()->where('site_id', $site->id)->exists());
+    }
+
+    public function test_archive_job_accepts_a_download_matching_the_source_size(): void
+    {
+        Storage::fake('s3-backup-relay');
+        $job = $this->runSpinupStreamArchive('complete-download.example.com', str_repeat('x', 64), 64);
+
+        $this->assertSame('archived', $job->handle(new GlacierUploader('s3-backup-relay')));
+    }
+
     public function test_archive_job_skips_when_destination_already_exists(): void
     {
         Storage::fake('s3-backup-relay');
@@ -255,9 +327,12 @@ class ArchiveSiteBackupJobTest extends TestCase
 
             public function uploadDirectToS3(Site $site, string $destinationKey, array $presigned): array
             {
+                // The site really PUTs the archive; the job checks it landed.
+                Storage::disk('s3-backup-relay')->put($destinationKey, str_repeat('z', 1234));
+
                 return [
                     'ok' => true,
-                    'size_bytes' => 1234567,
+                    'size_bytes' => 1234,
                     'sha256' => 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
                     'manifest' => $this->manifest,
                 ];
@@ -300,7 +375,7 @@ class ArchiveSiteBackupJobTest extends TestCase
         $backupRecord = SiteBackup::query()->where('site_id', $site->id)->first();
         $this->assertNotNull($backupRecord);
         $this->assertSame(SiteBackup::SOURCE_S3_ARCHIVE, $backupRecord->source);
-        $this->assertSame(1234567, $backupRecord->bytes);
+        $this->assertSame(1234, $backupRecord->bytes);
         $this->assertSame($manifestPayload, $backupRecord->manifest);
 
         Carbon::setTestNow();

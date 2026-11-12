@@ -71,6 +71,14 @@ describe('backup relay attempt state', function () {
             ->and($site->backup_relay_last_attempt_at?->toDateTimeString())->toBe('2026-10-29 04:30:00');
 
         Carbon::setTestNow(Carbon::parse('2026-10-30 04:30:00'));
+        // The third attempt's PUT lands (the job checks the object is there).
+        Http::fake([
+            'https://streak.example.com/wp-json/clockwork/v1/backup/create*' => function ($request) {
+                Storage::disk('s3-backup-relay')->put((string) $request->data()['destination_key'], str_repeat('z', 4096));
+
+                return Http::response(['ok' => true, 'size_bytes' => 4096, 'sha256' => str_repeat('c', 64)], 200);
+            },
+        ]);
 
         expect((new ArchiveSiteBackupJob($site->fresh()))->handle($uploader))->toBe('archived');
 

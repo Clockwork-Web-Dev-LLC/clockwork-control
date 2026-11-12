@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Site;
+use App\Models\User;
 use Illuminate\Support\Carbon;
 use Modules\ClientReports\Mail\ClientReportMail;
 use Modules\ClientReports\Models\ClientReport;
@@ -255,6 +256,36 @@ describe('the public view and the printout', function () {
             ->assertSee('Website Care Report')
             ->assertDontSee('hidden from the client')
             ->assertDontSee('Email version');
+    });
+});
+
+describe('a report whose site was archived', function () {
+    it('still opens on the public link and the operator preview', function () {
+        $report = viewsReport();
+        $report->site->forceFill(['archived_at' => now()])->save();
+        mockIssueCounterZero();
+
+        $this->get(route('client-reports.public', ['token' => $report->public_token]))
+            ->assertOk()
+            ->assertSee('Website Care Report')
+            ->assertSee('Views test · www.views-example.com', false);
+
+        $this->actingAs(User::factory()->create())
+            ->get(route('client-reports.show', $report))
+            ->assertOk();
+    });
+});
+
+describe('the report page\'s assets', function () {
+    it('loads styles from the app\'s own build, not from a third-party CDN', function () {
+        $report = viewsReport();
+
+        $this->get(route('client-reports.public', ['token' => $report->public_token]))
+            ->assertOk()
+            ->assertDontSee('cdn.tailwindcss.com')
+            ->assertDontSee('cdnjs.cloudflare.com')
+            ->assertDontSee('<script src="http', false)
+            ->assertSee('/build/assets/app-', false);
     });
 });
 

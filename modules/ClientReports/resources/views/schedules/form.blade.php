@@ -48,6 +48,17 @@
             </div>
         @endif
 
+        @if ($schedule->exists && $schedule->needsRecipientReview())
+            <div class="card p-4 mb-6 status-orange text-xs space-y-1">
+                <div class="font-semibold flex items-center gap-1.5">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                    <span>Check the recipients</span>
+                </div>
+                <p>{{ $schedule->recipients_review_reason }}</p>
+                <p>This schedule's unsent reports are held for review until you save this form. Saving confirms the recipients below and updates those reports to match.</p>
+            </div>
+        @endif
+
         <form method="POST" action="{{ $schedule->exists ? route('client-reports.schedules.update', $schedule) : route('client-reports.schedules.store') }}" class="space-y-6">
             @csrf
             @if ($schedule->exists)
@@ -101,7 +112,8 @@
                     Dispatch Cadence <span class="text-rose-500">*</span>
                 </label>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    @php $freq = old('frequency', $schedule->frequency ?? 'monthly'); @endphp
+                    {{-- Reports are monthly: each run covers the previous calendar month. --}}
+                    @php $freq = 'monthly'; @endphp
                     <label class="card p-3.5 flex items-start gap-3 cursor-pointer hover:bg-[var(--color-surface-alt)]/60 transition-colors border border-[var(--color-border-light)] rounded-xl">
                         <input type="radio" name="frequency" value="monthly" {{ $freq === 'monthly' ? 'checked' : '' }} class="mt-1 text-[var(--color-brand)] focus:ring-[var(--color-brand)]">
                         <div>
@@ -109,18 +121,6 @@
                             <p class="text-xs text-[var(--color-ink-muted)] mt-0.5">Aggregates the previous full calendar month.</p>
                         </div>
                     </label>
-                    {{-- Every run reports on the previous calendar month, so "weekly" only
-                         re-checks it each week. Offered only to a schedule already set to it
-                         (from wp-admin, say), with what it really does. --}}
-                    @if ($freq === 'weekly')
-                    <label class="card p-3.5 flex items-start gap-3 cursor-pointer hover:bg-[var(--color-surface-alt)]/60 transition-colors border border-[var(--color-border-light)] rounded-xl">
-                        <input type="radio" name="frequency" value="weekly" checked class="mt-1 text-[var(--color-brand)] focus:ring-[var(--color-brand)]">
-                        <div>
-                            <span class="text-sm font-semibold text-[var(--color-ink-strong)]">Weekly</span>
-                            <p class="text-xs text-[var(--color-ink-muted)] mt-0.5">Runs weekly but still reports on the previous calendar month, and never emails the same month twice. Switch to Monthly.</p>
-                        </div>
-                    </label>
-                    @endif
                 </div>
             </div>
 

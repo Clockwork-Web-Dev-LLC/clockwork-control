@@ -4,6 +4,7 @@ namespace Modules\ClientReports\Services;
 
 use App\Models\Site;
 use App\Support\Settings;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -93,7 +94,7 @@ class ScheduledReportRunner
                 return new ScheduledReportRun($delivered, isDraft: true, resumed: true);
             }
 
-            $report = $this->compileFresh($schedule, $start, $end, $recipients);
+            $report = $this->compileFreshLocked($schedule, $start, $end, $recipients);
             $reasons = $this->flagForReview($report);
             $schedule->advanceNextRun();
 
@@ -109,7 +110,7 @@ class ScheduledReportRunner
         // rules (ClientReport::isStale()).
         $report = $this->resumableReport($schedule, $start, $end);
         $resumed = $report !== null;
-        $report ??= $this->compileFresh($schedule, $start, $end, $recipients);
+        $report ??= $this->compileFreshLocked($schedule, $start, $end, $recipients);
 
         // Anything that hasn't reached anyone yet is checked first: a fresh
         // report, a draft that predates switching the schedule to auto, or a
@@ -123,6 +124,12 @@ class ScheduledReportRunner
 
                 return new ScheduledReportRun($report, isDraft: true, resumed: $resumed, heldReasons: $reasons);
             }
+        } elseif ($schedule->needsRecipientReview() && $report->status !== ClientReport::STATUS_SENT) {
+            // Part of the list already has it, and the rest of the list is
+            // waiting for an operator's check: don't finish the send here.
+            $schedule->advanceNextRun();
+
+            return new ScheduledReportRun($report, isDraft: true, resumed: $resumed, heldReasons: [(string) $schedule->recipients_review_reason]);
         }
 
         $pending = ClientReport::addressesWithout(ClientReport::uniqueAddresses($recipients), $report->sent_to ?? []);
@@ -165,10 +172,15 @@ class ScheduledReportRunner
      *
      * @throws InvalidArgumentException when the report isn't a scheduled one
      *                                  that is still unsent
+     * @throws LockTimeoutException when a send of this period's report holds the lock too long
      */
     public function recompile(ClientReport $report): ScheduledReportRun
     {
-        return DB::transaction(function () use ($report) {
+        // The send lock first, then the row lock: a send in progress
+        // finishes (and the report is no longer recompilable) before this
+        // can supersede it. Taken outside the transaction, so a send never
+        // waits on this row while this waits on its lock.
+        return $this->sender->whileLocked(ClientReportSender::lockKey($report), fn () => DB::transaction(function () use ($report) {
             // Re-read under a lock, so a second click can't recompile a copy
             // the first one has just superseded.
             $current = ClientReport::query()->lockForUpdate()->find($report->id);
@@ -191,7 +203,7 @@ class ScheduledReportRunner
             );
 
             return new ScheduledReportRun($fresh, isDraft: true, resumed: false, heldReasons: $reasons);
-        });
+        }));
     }
 
     protected function resumableReport(ClientReportSchedule $schedule, Carbon $start, Carbon $end): ?ClientReport
@@ -208,6 +220,20 @@ class ScheduledReportRunner
         $outdated = $unsent && $report->isStale();
 
         return $held || $outdated ? null : $report;
+    }
+
+    /**
+     * compileFresh() holding the period's send lock, so an earlier copy
+     * that is being emailed right now isn't superseded under the send.
+     *
+     * @param  list<string>  $recipients
+     */
+    protected function compileFreshLocked(ClientReportSchedule $schedule, Carbon $start, Carbon $end, array $recipients): ClientReport
+    {
+        return $this->sender->whileLocked(
+            ClientReportSender::periodLockKey($schedule->id, $start, $end),
+            fn () => $this->compileFresh($schedule, $start, $end, $recipients),
+        );
     }
 
     /**
@@ -273,6 +299,13 @@ class ScheduledReportRunner
         $reasons = ReportReviewFlags::reasons($report->sections_data ?? []);
         if ($firstReport) {
             array_unshift($reasons, self::FIRST_REPORT_REASON);
+        }
+        // The schedule's recipients are waiting for an operator's check
+        // (the site changed client, say): whatever is compiled meanwhile is
+        // held with that reason, however clean the report itself is.
+        $schedule = $report->schedule;
+        if ($schedule !== null && $schedule->needsRecipientReview()) {
+            array_unshift($reasons, (string) $schedule->recipients_review_reason);
         }
         if ($reasons !== []) {
             $data = $report->sections_data;

@@ -20,7 +20,8 @@ use Throwable;
 class SyncBillCarePlans extends Command
 {
     protected $signature = 'clockwork:sync-bill-care-plans
-                            {--dry-run : Print what would change without writing}';
+                            {--dry-run : Print what would change without writing}
+                            {--allow-mass-off : Apply even when more sites would switch off at once than care_plan_max_off_count / care_plan_max_off_share allow}';
 
     protected $description = 'Sync care_plan_enabled flag based on Bill.com invoice line items referencing care-plan Items.';
 
@@ -37,7 +38,7 @@ class SyncBillCarePlans extends Command
 
         $start = microtime(true);
         try {
-            $stats = (new CarePlanSyncService($client))->sync($windowDays, $itemRegex, $dryRun);
+            $stats = (new CarePlanSyncService($client))->sync($windowDays, $itemRegex, $dryRun, (bool) $this->option('allow-mass-off'));
         } catch (Throwable $e) {
             $this->error("Sync failed: {$e->getMessage()}");
             $logger->record(

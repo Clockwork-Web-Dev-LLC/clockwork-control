@@ -5,6 +5,7 @@ namespace Modules\EmailAuth\Console\Commands;
 use App\Models\Site;
 use App\Services\Domains\RootDomainResolver;
 use Illuminate\Console\Command;
+use Modules\EmailAuth\Models\EmailAuthCheck;
 use Modules\EmailAuth\Models\EmailAuthDomain;
 use Modules\EmailAuth\Services\EmailAuthScanner;
 
@@ -28,6 +29,12 @@ class CheckEmailAuth extends Command
 
             $this->info("Checking email authentication posture for {$apex}...");
             $check = $scanner->scan($apex);
+
+            if ($check->overall_status === EmailAuthCheck::STATUS_UNKNOWN) {
+                $this->warn("  Could not check {$apex}: {$check->error} The previous result was kept.");
+
+                return self::FAILURE;
+            }
 
             $this->line('  Overall Status: <fg='.($check->overall_status === 'pass' ? 'green' : ($check->overall_status === 'warn' ? 'yellow' : 'red')).'>'.strtoupper($check->overall_status).'</>');
             $this->line("  SPF Status: {$check->spf_status} ({$check->spf_lookup_count} lookups)");
@@ -66,11 +73,14 @@ class CheckEmailAuth extends Command
         $pass = 0;
         $warn = 0;
         $fail = 0;
+        $unknown = [];
 
         foreach ($apexDomains as $domain) {
             $check = $scanner->scan($domain);
 
-            if ($check->overall_status === 'pass') {
+            if ($check->overall_status === EmailAuthCheck::STATUS_UNKNOWN) {
+                $unknown[] = $domain;
+            } elseif ($check->overall_status === 'pass') {
                 $pass++;
             } elseif ($check->overall_status === 'warn') {
                 $warn++;
@@ -85,6 +95,9 @@ class CheckEmailAuth extends Command
         $this->newLine(2);
 
         $this->info("Email authentication scan complete: {$pass} Pass, {$warn} Warning, {$fail} Fail.");
+        if ($unknown !== []) {
+            $this->warn(count($unknown).' could not be checked (DNS lookup failed), so their previous results were kept: '.implode(', ', $unknown).'.');
+        }
 
         return self::SUCCESS;
     }
