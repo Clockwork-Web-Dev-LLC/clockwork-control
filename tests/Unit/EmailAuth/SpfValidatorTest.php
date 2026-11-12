@@ -227,3 +227,44 @@ test('a bare all (no qualifier) is as permissive as +all', function () {
 
     expect(collect($result['findings'])->pluck('code')->all())->toContain('spf_permissive_all');
 });
+
+test('an include reached by two different routes is not a loop, and is counted each time', function () {
+    $result = (new SpfValidator(spfZoneResolver([
+        'example.com' => ['v=spf1 include:a.example include:b.example -all'],
+        'a.example' => ['v=spf1 include:shared.example -all'],
+        'b.example' => ['v=spf1 include:shared.example -all'],
+        'shared.example' => ['v=spf1 ip4:192.0.2.0/24 -all'],
+    ])))->validate('example.com');
+
+    expect(collect($result['findings'])->pluck('code')->all())->not->toContain('spf_include_loop')
+        ->and($result['status'])->toBe('pass')
+        // a, shared (via a), b, shared (via b): receivers evaluate shared twice.
+        ->and($result['lookup_count'])->toBe(4);
+});
+
+test('a shared include still counts toward the 10-lookup limit each time it is reached', function () {
+    $zone = ['example.com' => ['v=spf1 include:a.example include:b.example -all'], 'shared.example' => ['v=spf1 include:l1.example include:l2.example include:l3.example include:l4.example -all']];
+    foreach (['a', 'b'] as $route) {
+        $zone["{$route}.example"] = ['v=spf1 include:shared.example -all'];
+    }
+    foreach (range(1, 4) as $leaf) {
+        $zone["l{$leaf}.example"] = ['v=spf1 ip4:198.51.100.'.$leaf.' -all'];
+    }
+
+    $result = (new SpfValidator(spfZoneResolver($zone)))->validate('example.com');
+
+    // 2 routes × (route + shared + 4 leaves) = 12.
+    expect($result['lookup_count'])->toBe(12)
+        ->and(collect($result['findings'])->pluck('code')->all())->toContain('spf_too_many_lookups')
+        ->not->toContain('spf_include_loop');
+});
+
+test('an include that leads back to itself is still a loop', function () {
+    $result = (new SpfValidator(spfZoneResolver([
+        'example.com' => ['v=spf1 include:a.example -all'],
+        'a.example' => ['v=spf1 include:b.example -all'],
+        'b.example' => ['v=spf1 include:a.example -all'],
+    ])))->validate('example.com');
+
+    expect(collect($result['findings'])->pluck('code')->all())->toContain('spf_include_loop');
+});

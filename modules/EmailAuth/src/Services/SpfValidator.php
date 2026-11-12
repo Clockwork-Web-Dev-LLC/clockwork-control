@@ -11,6 +11,9 @@ class SpfValidator
 
     public const MAX_VOID_LOOKUPS = 2;
 
+    /** @var array<string, array{status: string, records: array<int, mixed>, error: ?string}> */
+    private array $txtAnswers = [];
+
     public function __construct(
         protected DnsTxtResolver $resolver
     ) {}
@@ -74,7 +77,12 @@ class SpfValidator
 
         $record = $spfRecords[0];
 
-        // Parse mechanisms and expand includes
+        // Parse mechanisms and expand includes. $visited is the chain of
+        // includes being expanded right now (popped on the way back out):
+        // only a name that includes itself through that chain is a loop.
+        // The same include reached by two different routes is not, and is
+        // evaluated (and its lookups counted) each time, as receivers do.
+        $this->txtAnswers = [];
         $visited = [$domain];
         $lookupCount = 0;
         $voidCount = 0;
@@ -231,9 +239,7 @@ class SpfValidator
             return;
         }
 
-        $visited[] = $target;
-
-        $targetQuery = $this->resolver->query($target, 'TXT');
+        $targetQuery = $this->queryTxtOnce($target);
         if ($targetQuery['status'] === DnsTxtResolver::STATUS_NXDOMAIN || $targetQuery['status'] === DnsTxtResolver::STATUS_NO_DATA) {
             $voidCount++;
 
@@ -259,7 +265,24 @@ class SpfValidator
         }
 
         // Recurse into included SPF record
-        $this->evaluateMechanisms($subSpf[0], $visited, $lookupCount, $voidCount, $hasPtr, $findings);
+        $visited[] = $target;
+        try {
+            $this->evaluateMechanisms($subSpf[0], $visited, $lookupCount, $voidCount, $hasPtr, $findings);
+        } finally {
+            array_pop($visited);
+        }
+    }
+
+    /**
+     * One DNS query per name per validation, however many times the name
+     * is reached: the answer can't change mid-check, and repeating it is
+     * just more outbound traffic.
+     *
+     * @return array{status: string, records: array<int, mixed>, error: ?string}
+     */
+    private function queryTxtOnce(string $name): array
+    {
+        return $this->txtAnswers[$name] ??= $this->resolver->query($name, 'TXT');
     }
 
     protected function evaluateTerminalQualifier(string $record, array &$findings, string $domain = ''): void
@@ -347,7 +370,7 @@ class SpfValidator
      */
     private function spfRecordOf(string $domain): ?string
     {
-        $query = $this->resolver->query($domain, 'TXT');
+        $query = $this->queryTxtOnce($domain);
         if ($query['status'] === DnsTxtResolver::STATUS_NXDOMAIN || $query['status'] === DnsTxtResolver::STATUS_NO_DATA) {
             return null;
         }
