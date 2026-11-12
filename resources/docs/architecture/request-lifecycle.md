@@ -2,121 +2,118 @@
 title: Request lifecycle
 section: Architecture
 order: 40
-updated: 2026-09-28
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [architecture, http, auth, middleware, linux]
-tracks: [routes/web.php, app/Http/Controllers/Auth/**, app/Http/Middleware/**]
+tracks: [routes/web.php, routes/install.php, bootstrap/app.php, app/Http/Controllers/Auth/**, app/Http/Middleware/**, modules/*/routes/web.php]
 ---
 
-What happens between a click in the browser and a Blade response. Mostly stock Laravel — the noteworthy bits are the auth gate, maintenance mode handling, and the docs path-traversal guard.
+What happens between a click in the browser and a Blade response. Mostly stock Laravel — the noteworthy bits are the auth gate, the admin/operator boundary, the installer gate, and the docs path-traversal guard.
 
 ## The path
 
 ```
 Browser
   ↓
-Web server (Nginx / Apache / Herd) → php-fpm
+Cloudflare Tunnel (public hostname) → cloudflared → app server on 127.0.0.1
+  ↓                                   (or Herd / php artisan serve on a laptop)
+Laravel HTTP kernel
+  ↓ web group: cookies (encrypted), session (encrypted), CSRF,
+  ↓            + EnforceInstallerGate, EnsureUserIsActive,
+  ↓              ScrubSecretsFromOldInput, SetSecurityHeaders
+Route middleware: auth → active → (admin | admin.input:…)
   ↓
-Laravel HttpKernel
-  ↓ (default middleware: cookies, session, CSRF, maintenance mode)
-RouteServiceProvider
+Controller method → Service / Model / external client
   ↓
-Route group: middleware(['auth'])  ← single chokepoint
-  ↓
-Controller method
-  ↓
-Service / Model / external client
-  ↓
-Blade view
-  ↓
-Response → Browser
+Blade view → Response (security headers added on the way out)
 ```
+
+## Where routes come from
+
+All of it is wired in `bootstrap/app.php`:
+
+- `routes/web.php` — core web routes (`withRouting(web: …)`).
+- `routes/console.php` — commands and the scheduler.
+- `routes/install.php` — the installer, loaded in the `then:` callback.
+- `/up` — Laravel's health route.
+- **Module routes** — each module's service provider calls `loadRoutesFrom(__DIR__.'/../routes/web.php')` from its **`boot()`** method, and only when the module is enabled (`$this->enabled()`). A disabled module's routes simply aren't registered, so its URLs 404.
+
+`bootstrap/app.php` also trusts `X-Forwarded-*` from loopback only (that's where `cloudflared` connects from), registers the middleware aliases, appends the four custom `web` middleware above, and defines the `dontFlash` list of secret field names.
+
+## Middleware aliases
+
+| Alias | Class | What it does |
+|---|---|---|
+| `auth` | Laravel | Must be signed in. |
+| `active` | `EnsureUserIsActive` | Re-checks `users.revoked_at` on every request and logs a revoked user out at once. Also appended to the whole `web` group. |
+| `admin` | `EnsureUserIsAdmin` | 403 unless `users.role = admin`. Its docblock is the definition of the admin/operator boundary — see [Security model](/docs/architecture/security-model) ("Roles: the admin/operator boundary"). |
+| `admin.input` | `EnsureUserIsAdminForInput` | `admin.input:<field>,<value>…` — admin only when the request's `<field>` is one of the listed values (e.g. permanent delete among routine comment-moderation actions). |
 
 ## The auth gate: core routes vs. module routes
 
-Every core-app route except the auth flow sits inside one `Route::middleware(['auth'])->group(...)` in `routes/web.php`. New core routes go INSIDE the closure — there's no other path in for them.
+Every core route except the auth flow sits inside one `Route::middleware(['auth', 'active'])->group(...)` in `routes/web.php`. Inside it, admin-only routes are either in a nested `Route::middleware('admin')->group(...)` or carry `->middleware('admin')` themselves.
 
 ```php
 // routes/web.php
-Route::get('/login', ...);                     // public
-Route::get('/auth/google/redirect', ...);      // public
-Route::get('/auth/google/callback', ...);      // public
-Route::get('/dev-login', ...);                 // public, but 404 unless local + loopback
+Route::get('/login', ...);                                    // public
+Route::post('/login', ...)->middleware('throttle:5,1');       // public
+Route::get('/auth/google/redirect', ...);                     // public, throttle:10,1
+Route::get('/dev-login', DevLoginController::class);          // 404 unless local + flag + loopback
 
-Route::middleware(['auth'])->group(function () {
-    // every other core route
+Route::middleware(['auth', 'active'])->group(function () {
+    Route::middleware('admin')->group(function () {
+        // /settings/users and friends
+    });
+    // every other core route; admin-only ones add ->middleware('admin')
 });
 ```
 
-If you find yourself writing a **core-app** route outside that group, stop and re-read the [security model](/docs/architecture/security-model). There's almost certainly a reason it should be inside.
+Module route files wrap themselves the same way: `Route::middleware(['web', 'auth', 'active'])->group(...)`, with admin routes nested under `admin`. They must name `web` explicitly — `loadRoutesFrom()` doesn't add it — and `tests/Feature/Security/ModuleSecurityMiddlewareTest.php` fails if any module route lacks it. `tests/Feature/Security/RouteRoleBoundaryTest.php` fails for any state-changing route that is neither `admin` nor on its operator allow-list.
 
-**Module routes:** Modules with their own settings pages (Mattermost, Slack, Bill.com, ClientSlack, …) load routes from their own `routes/web.php` via `loadRoutesFrom()` in their `ServiceProvider::register()`, and — because `loadRoutesFrom()` doesn't inherit the app's route-group middleware automatically — each module explicitly wraps its own routes in `Route::middleware(['web', 'auth'])->group(...)` itself (e.g. `modules/Mattermost/routes/web.php`). The auth gate still applies everywhere; it's just enforced per-module now instead of solely by the one `routes/web.php` closure. A new module's settings routes need to remember this wrapper themselves — nothing enforces it structurally, so a module that forgets it would silently expose an unauthenticated route.
+Deliberately public routes: login and the OAuth redirect/callback pairs, `/install/*` (until installed), `/reports/view/{token}` (ClientReports module, `throttle:60,1`), the `/terms`, `/privacy`, `/sms-opt-in` redirects, `/up`, and Laravel's signed-URL-only `/storage/{path}`.
 
-## Login (Local Password & Modular OAuth)
+## Login (local password & modular OAuth)
 
-Clockwork Control supports both direct local email/password authentication and modular Single Sign-On (Google, GitHub, Microsoft Entra ID).
+### Local password
+1. `POST /login` (`throttle:5,1`) → `LoginController::login`.
+2. Every failure — unknown email, revoked account, SSO-only account, wrong password — returns the same "Invalid email or password." A dummy hash check runs for unknown and password-less accounts so timing doesn't give the allowlist away. The real reason goes to `action_logs`.
+3. On success: `Auth::login()`, `last_login_at = now()`, `session()->regenerate()`, `TYPE_LOGIN` logged, redirect to the intended URL (default `/`).
 
-### Local Password Authentication
-1. User enters their email and password on `/login` and clicks "Sign in" (POST to `/login`, routed to `LoginController::login`).
-2. The route is protected by session middleware and rate limiting (`throttle:5,1`).
-3. `LoginController` validates credentials:
-   - If user does not exist: returns generic `"Invalid email or password."` error.
-   - If user exists but is revoked (`revoked_at !== null`): logs failed attempt in `ActionLog` and bounces with a revocation notice.
-   - If user exists but has no password (`password === null`): informs user that the account is configured for SSO.
-   - If password does not match `Hash::check()`: logs failed attempt in `ActionLog` and returns `"Invalid email or password."`.
-4. On success: logs in with `Auth::login()`, updates `last_login_at = now()`, regenerates session (`session()->regenerate()`), logs `ActionLog::TYPE_LOGIN`, and redirects to intended destination (defaulting to `/`).
+### OAuth
+Google, GitHub and Microsoft each live in their own module (`AuthGoogle`, `AuthGitHub`, `AuthMicrosoft`) behind Socialite, and all hand off to `App\Services\Auth\OAuthLoginHandler::handle()` for the allowlist lookup and audit log. No auto-provisioning. A provider's button only appears once it's configured. `GOOGLE_HD` optionally pins the Google account picker (and the callback's `hd` claim) to one Workspace domain.
 
-### Modular OAuth Single Sign-On
-1. User clicks the provider button on `/login` (e.g., "Sign in with Google", "Sign in with GitHub", "Sign in with Microsoft").
-2. The controller hands off to `Laravel\Socialite`, which 302s to the external provider.
-3. The provider authenticates the user and returns to the provider's callback route.
-4. The provider callback exchanges the code for a token and delegates to `App\Services\Auth\OAuthLoginHandler::handle()` for allowlist lookup, identity sync, and audit logging.
-5. Match + not revoked → log them in, redirect to `/`. No match (or revoked) → bounce back to `/login` with a denial banner. **No auto-provisioning** — an administrator adds users via `/settings/users` or `clockwork:add-user`.
+### `/dev-login`
+Outside the auth group so you can skip the form on a laptop, but it 404s unless `APP_ENV=local`, `CLOCKWORK_DEV_LOGIN_ENABLED=true`, **and** the request is un-proxied loopback. `?redirect=` only accepts a same-origin path.
 
-The login page only renders an OAuth provider's button when its credentials are actively configured (`Route::has()` + credential presence), avoiding broken buttons. If no OAuth providers are credentialed, `/login` simply renders the clean local email/password sign-in form.
+### `/install/*`
+Outside the auth gate, guarded by `EnforceInstallerGate` instead: 404 once `storage/installed` exists, 503 (fail closed) when the sentinel is missing and the database is unreachable on an environment that looks installed, and a one-time token after `clockwork:installer:reopen`. See [Getting Started → Installation](/docs/getting-started/installation).
 
-Optional Workspace pinning: setting `GOOGLE_HD=your-agency.com` causes Google to limit the account picker to that domain. Off by default so personal accounts work for testing.
+## Route-level constraints worth knowing
 
-Login + add/revoke/restore/password-change events all land in `action_logs` (`TYPE_LOGIN`, `TYPE_USER_ADDED`, `TYPE_USER_REVOKED`, `TYPE_USER_RESTORED`, `TYPE_USER_PASSWORD_CHANGED`).
-
-### Local-only `/dev-login`
-
-`GET /dev-login` sits outside the auth group so you can skip the password form on a laptop. It still 404s unless `APP_ENV=local` **and** the request is un-proxied loopback (`DevLoginController::isLoopbackRequest()`). After login it honours `?redirect=` only when that value is a same-origin path starting with `/` — `https://…`, `//host`, encoded `/%2f%2f…`, and backslash variants are ignored and you land on Companion settings. See [Architecture → Security model](/docs/architecture/security-model).
-
-`/install/*` (the pre-auth setup wizard) sits outside this auth gate entirely — it's guarded instead by `EnforceInstallerGate` middleware, which blocks access once installation is complete (a `storage/installed` sentinel file) so the wizard can't be re-run against a live instance without deliberately reopening it via `clockwork:installer:reopen`.
-
-## Authenticated requests
-
-Inside the auth group, requests pass through Laravel's stock middleware stack: cookies, encrypted sessions, CSRF, view-share, etc. There are no custom global middleware beyond `auth`.
-
-A handful of route-level constraints are worth knowing about:
-
-- **Tab-aware detail pages** — `/servers/{server}/{tab?}` and `/sites/{site}/{tab?}` use `whereIn('tab', [...])` to constrain the segment. Other `/servers/{server}/*` routes (edit, test, provision) still resolve normally because Laravel falls through when the constraint doesn't match.
-- **Docs slug whitelist** — `/docs/{path}` uses `where('path', '[a-z0-9\-/]+')`. Combined with `DocsManifest::normalizeSlug()` (which also rejects `..` and any non-matching string) and a `realpath`-prefix check, that's three independent layers of path-traversal defense.
-- **Bookmark redirects** — `/review` and `/blocked-ips` 301 to `/bans/queue` and `/bans/active`. The mutation endpoints (`/review/{entry}/approve` etc.) keep their old paths because forms in dashboard partials still post to them.
+- **Tab-aware detail pages** — `/servers/{server}/{tab?}` and `/sites/{site}/{tab?}` use `whereIn('tab', [...])`, so other `/servers/{server}/*` routes still resolve.
+- **Docs slug whitelist** — `/docs/{path}` uses `where('path', '[a-z0-9\-/]+')`. Together with `DocsManifest::normalizeSlug()` (rejects `..`) and a `realpath` prefix check, that's three layers against path traversal.
+- **Bookmark redirects** — `/review` and `/blocked-ips` 301 to `/bans/queue` and `/bans/active`. Some mutation endpoints (`/blocked-ips/{blockedIp}/unban` etc.) keep their old paths.
+- **Fresh-install redirect** — `RedirectToSetupIfFreshInstall` is on the dashboard route only and sends an install with zero servers and zero sites to the setup checklist.
 
 ## Controllers stay thin
 
-The pattern across the app: controllers do request validation, call a service, and render a view. Anything non-trivial lives in `app/Services/*`. A few controllers are large because they handle a lot of routes (`SitesController` covers ~20), but each method follows the same shape.
-
-There is no JSON REST API. Some routes return JSON fragments for AJAX (search, size-estimate, on-demand polls), but the app is fundamentally a server-rendered web app. Forms submit, controllers redirect.
+Controllers validate, call a service, render a view or redirect. Anything non-trivial lives in `app/Services/*` or a module's `src/`. Malformed input gets a validation error, not a 500. There's no public JSON API; a few routes return JSON for AJAX (search, polls, estimates).
 
 ## Sessions and CSRF
 
-- Sessions are database-backed (`SESSION_DRIVER=database`).
-- CSRF is enforced by Laravel's stock `VerifyCsrfToken` middleware. Every form has `@csrf`.
-- POST endpoints are POST-only; we don't accept method-spoofing for state-changing actions across origins because there's no cross-origin context.
+- Sessions are database-backed after install (`SESSION_DRIVER=database`) and **encrypted** (`SESSION_ENCRYPT` defaults to `true`).
+- Cookies are encrypted except the `cw_theme` preference cookie.
+- CSRF is Laravel's stock check; every form has `@csrf`.
 
 ## Local dev
 
 ```bash
-export PATH="$HOME/Library/Application Support/Herd/bin:$PATH"
 php artisan serve   # http://127.0.0.1:8000
 ```
 
-Or use Herd's `.test` resolution if you've configured the project there. Both work fine for the OAuth callback as long as the `GOOGLE_REDIRECT_URI` env var matches what's registered in Google Console.
+Or Herd's `.test` resolution. Either works for OAuth callbacks as long as the provider's redirect URI matches. See [Getting Started → Local dev](/docs/getting-started/local-dev).
 
 ## Where to read next
 
-- [Security model](/docs/architecture/security-model) — encrypted columns, dual CF tokens, HMAC, allowlist.
+- [Security model](/docs/architecture/security-model) — roles, encrypted columns, TLS, host-key pinning, HMAC.
 - [System overview](/docs/architecture/system-overview) — the layers above the lifecycle.
