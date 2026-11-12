@@ -9,14 +9,17 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Promote any pending review-queue entry whose IP has accumulated 2+ lockout
- * occurrences fleet-wide. Mirrors the manual bulk-approve flow — entries are
- * marked queued_for_ban and the existing clockwork:process-pending-bans worker
- * does the actual fail2ban dispatch on the next tick.
+ * Promote any pending review-queue entry whose IP has accumulated 2+ distinct
+ * lockout events fleet-wide (see ReviewQueueEntry::distinctLockoutEvents()).
+ * Mirrors the manual bulk-approve flow — entries are marked queued_for_ban and
+ * the existing clockwork:process-pending-bans worker does the actual fail2ban
+ * dispatch on the next tick.
  *
  * Trigger threshold satisfies BOTH of the user-defined cases:
- *   - same site banned twice  → one entry with evidence.occurrences = 2
- *   - banned on two servers   → two entries with evidence.occurrences = 1 each
+ *   - same site locked out twice (two different unlock times)
+ *                             → one entry with two event keys
+ *   - locked out on two servers → two entries with one event each
+ * The same still-active lockout seen on several pulls is one event.
  *
  * Gated by Settings('auto_approve_repeats_enabled') so the user can flip it off
  * from the UI without touching the scheduler.
@@ -26,7 +29,7 @@ class AutoApproveRepeats extends Command
     public const DECIDED_BY = 'auto-repeat';
 
     protected $signature = 'clockwork:auto-approve-repeats
-        {--threshold=2 : Total occurrences across pending entries that triggers promotion}
+        {--threshold=2 : Total distinct lockout events across pending entries that triggers promotion}
         {--force : Run even if the setting is disabled (for ad-hoc sweeps)}';
 
     protected $description = 'Promote review-queue entries for IPs with 2+ lockouts to queued_for_ban (when enabled).';
@@ -61,11 +64,9 @@ class AutoApproveRepeats extends Command
         $now = Carbon::now();
 
         foreach ($pending->groupBy('ip') as $ip => $group) {
-            $totalOccurrences = $group->sum(function ($entry) {
-                $evidence = $entry->evidence ?? [];
-
-                return (int) ($evidence['occurrences'] ?? 1);
-            });
+            // Distinct lockout events, not pull sightings: one mistyped
+            // password stays a single event however many pulls see it.
+            $totalOccurrences = $group->sum(fn (ReviewQueueEntry $entry) => $entry->distinctLockoutEvents());
 
             if ($totalOccurrences < $threshold) {
                 continue;

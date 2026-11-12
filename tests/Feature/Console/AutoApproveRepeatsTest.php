@@ -73,13 +73,13 @@ describe('AutoApproveRepeats', function () {
         $entries->each(fn ($entry) => expect($entry->decided_at)->not->toBeNull());
     });
 
-    it('promotes a single entry whose own evidence.occurrences already meets the threshold (same site banned twice)', function () {
+    it('promotes a single entry that recorded two distinct lockout events (same site locked out twice)', function () {
         app(Settings::class)->put('auto_approve_repeats_enabled', true);
 
         ReviewQueueEntry::factory()->create([
             'ip' => '203.0.113.13',
             'status' => ReviewQueueEntry::STATUS_PENDING,
-            'evidence' => ['occurrences' => 2],
+            'evidence' => ['occurrences' => 2, 'event_keys' => ['1|1767225600|', '1|1767229200|']],
         ]);
 
         $this->artisan('clockwork:auto-approve-repeats')->assertSuccessful();
@@ -148,5 +148,20 @@ describe('AutoApproveRepeats', function () {
 
         expect($untouchedApproved->fresh()->status)->toBe(ReviewQueueEntry::STATUS_APPROVED);
         expect($untouchedOtherIp->fresh()->status)->toBe(ReviewQueueEntry::STATUS_PENDING);
+    });
+
+    it('does not promote an entry written before event keys were tracked, however high its pull-inflated occurrences', function () {
+        app(Settings::class)->put('auto_approve_repeats_enabled', true);
+
+        ReviewQueueEntry::factory()->create([
+            'ip' => '203.0.113.19',
+            'status' => ReviewQueueEntry::STATUS_PENDING,
+            'evidence' => ['occurrences' => 9],
+        ]);
+
+        $this->artisan('clockwork:auto-approve-repeats')->assertSuccessful();
+
+        expect(ReviewQueueEntry::query()->where('ip', '203.0.113.19')->first()->status)
+            ->toBe(ReviewQueueEntry::STATUS_PENDING);
     });
 });

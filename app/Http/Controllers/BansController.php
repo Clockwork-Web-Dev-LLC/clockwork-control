@@ -146,7 +146,7 @@ class BansController extends Controller
     private function sharedStats(Settings $settings, BanRetention $retention): array
     {
         return [
-            'activeBansCount' => BlockedIp::query()->whereNull('unbanned_at')->count(),
+            'activeBansCount' => BlockedIp::query()->active()->count(),
             'reviewQueueCount' => ReviewQueueEntry::query()->where('status', ReviewQueueEntry::STATUS_PENDING)->count(),
             'autoApproveEnabled' => (bool) $settings->get('auto_approve_repeats_enabled', false),
             'autoApprovedRecently' => ReviewQueueEntry::query()

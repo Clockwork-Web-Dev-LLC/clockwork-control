@@ -38,7 +38,16 @@ class GatekeeperSettingsPusher
 
     public const DEFAULT_SHOW_UNLOCK_LINK = true;
 
-    public const DEFAULT_UNLOCK_URL = 'https://clockworkwd.com/wp-admin/admin.php?page=clockwork-unlock';
+    /**
+     * Fleet default for the lockout page's "unlock" link, from
+     * config('clockwork.gatekeeper.unlock_url') (CLOCKWORK_GATEKEEPER_UNLOCK_URL).
+     * Empty unless the operator configures one: there is no sensible
+     * built-in destination in a distributable app.
+     */
+    public static function defaultUnlockUrl(): string
+    {
+        return trim((string) config('clockwork.gatekeeper.unlock_url', ''));
+    }
 
     public function __construct(
         private readonly Settings $settings,
@@ -67,7 +76,7 @@ class GatekeeperSettingsPusher
             'support_url' => (string) $this->settings->get('gatekeeper.support_url', self::DEFAULT_SUPPORT_URL),
             'show_ip' => (bool) $this->settings->get('gatekeeper.show_ip', self::DEFAULT_SHOW_IP),
             'show_unlock_link' => (bool) $this->settings->get('gatekeeper.show_unlock_link', self::DEFAULT_SHOW_UNLOCK_LINK),
-            'unlock_url' => (string) $this->settings->get('gatekeeper.unlock_url', self::DEFAULT_UNLOCK_URL),
+            'unlock_url' => (string) $this->settings->get('gatekeeper.unlock_url', self::defaultUnlockUrl()),
         ];
 
         // Merge site-level overrides if present
@@ -115,6 +124,13 @@ class GatekeeperSettingsPusher
             if (isset($siteOverrides['unlock_url']) && trim((string) $siteOverrides['unlock_url']) !== '') {
                 $fleet['unlock_url'] = trim((string) $siteOverrides['unlock_url']);
             }
+        }
+
+        // With no unlock URL anywhere, don't ask the plugin to render an unlock
+        // link that has nowhere to go.
+        $fleet['unlock_url'] = trim((string) $fleet['unlock_url']);
+        if ($fleet['unlock_url'] === '') {
+            $fleet['show_unlock_link'] = false;
         }
 
         // Build ignore_cidrs and ignore_ips from Cloudflare / Fleet public IP list

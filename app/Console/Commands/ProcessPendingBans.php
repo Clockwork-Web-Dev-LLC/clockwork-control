@@ -25,13 +25,25 @@ class ProcessPendingBans extends Command
 
     protected $description = 'Issue fail2ban bans for review-queue entries marked queued_for_ban.';
 
+    /** A processing claim older than this belongs to a run that died; take it over. */
+    public const STALE_CLAIM_MINUTES = 10;
+
     public function handle(Fail2banClient $fail2ban, ChatNotifier $chat): int
     {
         $limit = max(1, (int) $this->option('limit'));
 
+        $staleBefore = Carbon::now()->subMinutes(self::STALE_CLAIM_MINUTES);
+        $claimable = function ($q) use ($staleBefore) {
+            $q->where('status', ReviewQueueEntry::STATUS_QUEUED_FOR_BAN)
+                ->orWhere(function ($p) use ($staleBefore) {
+                    $p->where('status', ReviewQueueEntry::STATUS_PROCESSING)
+                        ->where('updated_at', '<', $staleBefore);
+                });
+        };
+
         $entries = ReviewQueueEntry::query()
             ->with(['server', 'site.server'])
-            ->where('status', ReviewQueueEntry::STATUS_QUEUED_FOR_BAN)
+            ->where($claimable)
             ->orderBy('decided_at')
             ->limit($limit)
             ->get();
@@ -44,6 +56,18 @@ class ProcessPendingBans extends Command
         $failed = 0;
 
         foreach ($entries as $entry) {
+            // Claim the entry with a conditional update before acting, so two
+            // overlapping runs can never both ban it (duplicate BlockedIp rows
+            // and chat posts). Only the run whose update matched proceeds.
+            $claimed = ReviewQueueEntry::query()
+                ->whereKey($entry->id)
+                ->where($claimable)
+                ->update(['status' => ReviewQueueEntry::STATUS_PROCESSING, 'updated_at' => Carbon::now()]);
+
+            if ($claimed !== 1) {
+                continue;
+            }
+
             $server = $entry->server ?: $entry->site?->server;
             if (! $server) {
                 $entry->update([
@@ -102,8 +126,8 @@ class ProcessPendingBans extends Command
                     'llm_reasoning' => $entry->llm_reasoning,
                     'decision' => BlockedIp::DECISION_APPROVED,
                     'decided_by' => $entry->decided_by ?: 'manual',
-                    'banned_at' => Carbon::now(),
-                    'expires_at' => null,
+                    'banned_at' => $bannedAt = Carbon::now(),
+                    'expires_at' => Fail2banClient::banExpiresAt($bannedAt),
                     'unbanned_at' => null,
                 ]);
 

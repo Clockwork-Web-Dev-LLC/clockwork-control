@@ -580,6 +580,30 @@ return [
         'debounce_seconds' => (int) env('CLOCKWORK_AI_REMEDY_DEBOUNCE_SECONDS', 60),
     ],
 
+    // Gatekeeper (login lockout) fleet defaults.
+    'gatekeeper' => [
+        // Default "unlock" link shown on the lockout page. Empty = no link
+        // unless one is set on the Gatekeeper settings page or per site.
+        'unlock_url' => (string) env('CLOCKWORK_GATEKEEPER_UNLOCK_URL', ''),
+    ],
+
+    // IP bans (fail2ban `clockwork` jail) fed by site-reported lockouts.
+    'bans' => [
+        // Most lockout rows accepted from one site in one pull. A site can
+        // report any IPs it likes (an old plugin, or a compromised site), so
+        // one site must not be able to flood the review queue or the
+        // firewall. Rows past the cap are dropped and logged.
+        'max_lockouts_per_site' => (int) env('CLOCKWORK_BANS_MAX_LOCKOUTS_PER_SITE', 200),
+
+        // Control's own public egress IPs (IPv4 and/or IPv6, comma-separated).
+        // They are added to every jail's ignoreip and are never banned, so a
+        // site cannot get Control locked out of the fleet on all ports.
+        'control_egress_ips' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('CLOCKWORK_CONTROL_EGRESS_IPS', '')),
+        ))),
+    ],
+
     // Security & outbound network restrictions.
     'security' => [
         // Allow outbound HTTP requests (uptime probes, Companion API calls) to
