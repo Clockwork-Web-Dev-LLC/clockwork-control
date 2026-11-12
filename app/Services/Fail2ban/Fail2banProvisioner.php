@@ -95,10 +95,47 @@ class Fail2banProvisioner
             exit 1
         fi
 
+        # Stage all configs in tempfiles owned by us, then sudo cp into place.
+        STAGE=$(mktemp -d)
+        trap "rm -rf $STAGE" EXIT
+
+        # Sudoers - only the fail2ban-client subcommands Clockwork uses. An
+        # unrestricted fail2ban-client grant is root: it can define actions
+        # that run arbitrary commands. ASCII-only content; no fancy
+        # punctuation that older sudoers parsers may reject.
+        ME=$(whoami)
+        cat > "$STAGE/clockwork-sudoers" <<SUDOERS_EOF
+        # Managed by Clockwork - do not edit
+        $ME ALL=(root) NOPASSWD: /usr/bin/fail2ban-client status, /usr/bin/fail2ban-client status clockwork, /usr/bin/fail2ban-client reload clockwork, /usr/bin/fail2ban-client get clockwork ignoreip, /usr/bin/fail2ban-client set clockwork banip *, /usr/bin/fail2ban-client set clockwork unbanip *
+        SUDOERS_EOF
+
+        # Validate with visudo first, install only when it differs from what
+        # is there. Servers provisioned by older versions carry a broader
+        # grant and only ever take the quick path below, so this runs there
+        # too.
+        install_sudoers() {
+            if [ -f /etc/sudoers.d/clockwork ] && do_sudo cmp -s "$STAGE/clockwork-sudoers" /etc/sudoers.d/clockwork; then
+                echo "[clockwork] sudoers.d/clockwork is current"
+                return 0
+            fi
+            if ! do_sudo visudo -cf "$STAGE/clockwork-sudoers" >/dev/null; then
+                echo "[clockwork] ERROR: generated sudoers file failed visudo validation. Aborting."
+                echo "[clockwork] --- staged file ---"
+                cat "$STAGE/clockwork-sudoers"
+                echo "[clockwork] --- end ---"
+                exit 1
+            fi
+            echo "[clockwork] Installing sudoers.d/clockwork for user '$ME'"
+            do_sudo cp "$STAGE/clockwork-sudoers" /etc/sudoers.d/clockwork
+            do_sudo chmod 440 /etc/sudoers.d/clockwork
+            do_sudo chown root:root /etc/sudoers.d/clockwork
+        }
+
         # Quick path: already provisioned.
         if [ -f /etc/fail2ban/jail.d/clockwork.local ] && [ -f /etc/sudoers.d/clockwork ]; then
             echo "[clockwork] Existing config detected. Verifying jail is active..."
             if do_sudo fail2ban-client status clockwork > /dev/null 2>&1; then
+                install_sudoers
                 echo "[clockwork] Jail 'clockwork' is loaded:"
                 do_sudo fail2ban-client status clockwork
                 echo "[clockwork] STATUS: already-provisioned"
@@ -115,10 +152,6 @@ class Fail2banProvisioner
         else
             echo "[clockwork] fail2ban already installed: $(fail2ban-client --version 2>/dev/null | head -1)"
         fi
-
-        # Stage all configs in tempfiles owned by us, then sudo cp into place.
-        STAGE=$(mktemp -d)
-        trap "rm -rf $STAGE" EXIT
 
         # 2) Filter that never matches.
         # fail2ban >=1.0 requires every failregex to include a <HOST> capture group,
@@ -157,26 +190,8 @@ class Fail2banProvisioner
         do_sudo chmod 644 /etc/fail2ban/jail.d/clockwork.local
         do_sudo chown root:root /etc/fail2ban/jail.d/clockwork.local
 
-        # 4) Sudoers — write to tempfile, validate with visudo, then install.
-        # ASCII-only content; no fancy punctuation that older sudoers parsers may reject.
-        ME=$(whoami)
-        cat > "$STAGE/clockwork-sudoers" <<SUDOERS_EOF
-        # Managed by Clockwork - do not edit
-        $ME ALL=(root) NOPASSWD: /usr/bin/fail2ban-client status, /usr/bin/fail2ban-client status clockwork, /usr/bin/fail2ban-client reload clockwork, /usr/bin/fail2ban-client get clockwork ignoreip, /usr/bin/fail2ban-client set clockwork banip *, /usr/bin/fail2ban-client set clockwork unbanip *
-        SUDOERS_EOF
-
-        if ! do_sudo visudo -cf "$STAGE/clockwork-sudoers" >/dev/null; then
-            echo "[clockwork] ERROR: generated sudoers file failed visudo validation. Aborting."
-            echo "[clockwork] --- staged file ---"
-            cat "$STAGE/clockwork-sudoers"
-            echo "[clockwork] --- end ---"
-            exit 1
-        fi
-
-        echo "[clockwork] Installing sudoers.d/clockwork for user '$ME'"
-        do_sudo cp "$STAGE/clockwork-sudoers" /etc/sudoers.d/clockwork
-        do_sudo chmod 440 /etc/sudoers.d/clockwork
-        do_sudo chown root:root /etc/sudoers.d/clockwork
+        # 4) Sudoers (see install_sudoers above).
+        install_sudoers
 
         # 5) Restart fail2ban and verify.
         echo "[clockwork] Restarting fail2ban service"

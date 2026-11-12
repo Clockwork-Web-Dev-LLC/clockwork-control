@@ -416,3 +416,21 @@ describe('BlockedIp::isActive()', function () {
         expect($blockedIp->isActive())->toBeFalse();
     });
 });
+
+describe('Fail2banProvisioner script', function () {
+    it('brings the sudoers grant up to date on already-provisioned servers too, validating it first', function () {
+        $session = new FakeSsh2(fn () => '[clockwork] STATUS: already-provisioned');
+        $this->mock(SshClient::class)->shouldReceive('connect')->andReturn($session);
+
+        app(Fail2banProvisioner::class)->provision(fail2banServer());
+
+        $script = $session->commands[0];
+        $quick = substr($script, strpos($script, '# Quick path: already provisioned.'));
+        $quick = substr($quick, 0, strpos($quick, 'STATUS: already-provisioned'));
+        expect($quick)->toContain('install_sudoers');
+
+        $installer = substr($script, strpos($script, 'install_sudoers() {'));
+        expect(strpos($installer, 'visudo -cf'))->toBeLessThan(strpos($installer, 'cp "$STAGE/clockwork-sudoers" /etc/sudoers.d/clockwork'));
+        expect($script)->not->toContain('NOPASSWD: /usr/bin/fail2ban-client\n');
+    });
+});
