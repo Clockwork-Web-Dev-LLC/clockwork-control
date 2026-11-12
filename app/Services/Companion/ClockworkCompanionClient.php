@@ -5,6 +5,8 @@ namespace App\Services\Companion;
 use App\Models\Site;
 use App\Support\SsrfGuard;
 use GuzzleHttp\Cookie\CookieJar;
+use GuzzleHttp\Exception\ConnectException;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Carbon;
@@ -1328,33 +1330,6 @@ class ClockworkCompanionClient
     }
 
     /**
-     * Rotate the per-site HMAC secret. Signed with the CURRENT secret; the
-     * response carries the NEW secret, which the caller must persist into
-     * sites.companion_secret atomically with consuming the response.
-     *
-     * Failure modes:
-     *   - 409 secret_pinned : site has CLOCKWORK_COMPANION_SECRET defined in
-     *                         wp-config.php — operator owns rotation.
-     *   - 404               : older Companion (< 1.14.3) without the route.
-     *   - other             : transport / 5xx — leave Clockwork's stored
-     *                         secret untouched, caller decides recovery.
-     *
-     * @return array{ok: true, secret: string, rotated_at: string}|array{ok: false, error_code: string, error: string}
-     */
-    /**
-     * Run the in-WP malware probe. Bypasses Cloudflare so it works on sites
-     * where Sucuri SiteCheck gets 403'd at the edge. Endpoint is allowed a
-     * generous timeout because the scan walks every PHP file under the doc
-     * root; on a large multisite this can be 30s+.
-     *
-     * Caller is expected to handle:
-     *   - 404 : older Companion (pre-1.16) without the route.
-     *   - other : transport / 5xx — caller decides whether to fall back to
-     *             SSH wp-cli or persist a `failed` row.
-     *
-     * @return array{ok: bool, findings?: list<array{kind: string, path: string, evidence: string}>, scanned_files_count?: int, scanned_at?: string, wall_seconds?: float, scan_aborted?: bool, abort_reason?: ?string, error_code?: string, error?: string}
-     */
-    /**
      * Called after every successful update to verify that active plugins and
      * the active theme match the pre-update state. Companion re-activates any
      * plugin that went inactive and restores the theme if it changed.
@@ -1381,13 +1356,34 @@ class ClockworkCompanionClient
         ], ['timeout' => 60]);
     }
 
+    /**
+     * Run the in-WP malware probe. Bypasses Cloudflare so it works on sites
+     * where Sucuri SiteCheck gets 403'd at the edge. Endpoint is allowed a
+     * generous timeout because the scan walks every PHP file under the doc
+     * root; on a large multisite this can be 30s+.
+     *
+     * Returns ok:false with error_code `http_404` when the site has no such
+     * route (Companion before 1.16), so the caller can fall back to SSH.
+     * Every other failure — transport, 5xx, other 4xx — throws, as before.
+     *
+     * @return array{ok: bool, findings?: list<array{kind: string, path: string, evidence: string}>, scanned_files_count?: int, scanned_at?: string, wall_seconds?: float, scan_aborted?: bool, abort_reason?: ?string, error_code?: string, error?: string}
+     */
     public function malwareScan(): array
     {
-        $response = $this->post('/malware-scan', [], ['timeout' => 90, 'retries' => 0]);
-
+        $response = $this->sendPost('/malware-scan', [], ['timeout' => 90, 'retries' => 0]);
         $body = $this->salvageJsonBody($response) ?? [];
 
-        if ($response->successful() && ($body['ok'] ?? false)) {
+        if ($response->status() === 404) {
+            return [
+                'ok' => false,
+                'error_code' => 'http_404',
+                'error' => (string) ($body['message'] ?? 'this Companion version has no malware-scan route'),
+            ];
+        }
+
+        $this->guard($response, 'POST', '/malware-scan');
+
+        if ($body['ok'] ?? false) {
             return [
                 'ok' => true,
                 'findings' => is_array($body['findings'] ?? null) ? $body['findings'] : [],
@@ -1406,6 +1402,39 @@ class ClockworkCompanionClient
         ];
     }
 
+    /**
+     * The only secret format the plugins issue: bin2hex(random_bytes(32)),
+     * see Auth\Secret::generate() in Companion and Renegade.
+     */
+    public const SECRET_FORMAT = '/^[0-9a-f]{64}$/D';
+
+    /**
+     * Rotate the per-site HMAC secret. Signed with the CURRENT secret; the
+     * response carries the NEW secret, which the caller persists into
+     * sites.companion_secret.
+     *
+     * Current plugins rotate in two phases: the new secret comes back with
+     * `pending: true` and the site keeps accepting the old one until the
+     * first request signed with the new one, which promotes it. So a lost
+     * response or a failed save no longer strands the site — and after
+     * storing the new secret the caller should make one signed call (see
+     * confirmRotatedSecret()) so the old secret stops being accepted. Older
+     * plugins switch immediately and return no `pending` key.
+     *
+     * Outcomes (never throws for an HTTP answer; a transport error throws):
+     *   - ok:true                           : secret matches SECRET_FORMAT.
+     *   - error_code secret_pinned (409)    : CLOCKWORK_COMPANION_SECRET is
+     *                                         defined in wp-config.php.
+     *   - error_code http_404               : Companion older than the route.
+     *   - error_code invalid_secret_format  : 2xx, but the "secret" is not
+     *                                         one the plugin could have
+     *                                         generated; nothing is returned
+     *                                         to store.
+     *   - anything else                     : the site's error code, or
+     *                                         http_<status>.
+     *
+     * @return array{ok: true, secret: string, rotated_at: string, pending: bool}|array{ok: false, error_code: string, error: string}
+     */
     public function rotateSecret(): array
     {
         if (! $this->verifiesTls()) {
@@ -1417,30 +1446,50 @@ class ClockworkCompanionClient
             ];
         }
 
-        $response = $this->post('/secret/rotate', [], ['retries' => 0]);
+        $response = $this->sendPost('/secret/rotate', [], ['retries' => 0]);
 
         // MUST salvage-parse, not raw ->json(): on a site that injects output
-        // before REST JSON (the timezone-redirect case), a raw parse fails,
-        // the rotation is reported as failed — but the plugin HAS already
-        // swapped to the new secret, which is then lost. That desync silenced
-        // an affected site for 3 days (2026-09-11 → 09-15) and needs a
-        // cache-flush + DB realign to recover from. Never discard a rotate
-        // response without trying to salvage the secret out of it.
+        // before REST JSON (the timezone-redirect case), a raw parse fails
+        // and the new secret in the body would be thrown away. With a plugin
+        // that switches immediately, that desyncs the site (seen live: an
+        // affected site went silent for 3 days).
         $body = $this->salvageJsonBody($response) ?? [];
 
-        if ($response->successful() && ! empty($body['secret'])) {
+        if ($response->successful() && array_key_exists('secret', $body)) {
+            $secret = $body['secret'];
+            if (! is_string($secret) || preg_match(self::SECRET_FORMAT, $secret) !== 1) {
+                return [
+                    'ok' => false,
+                    'error_code' => 'invalid_secret_format',
+                    'error' => 'The site answered the rotation with a value that is not a secret the plugin generates '
+                        .'(64 lowercase hex characters); it was not stored.',
+                ];
+            }
+
             return [
                 'ok' => true,
-                'secret' => (string) $body['secret'],
+                'secret' => $secret,
                 'rotated_at' => (string) ($body['rotated_at'] ?? ''),
+                'pending' => ($body['pending'] ?? false) === true,
             ];
         }
 
         return [
             'ok' => false,
             'error_code' => (string) ($body['code'] ?? 'http_'.$response->status()),
-            'error' => (string) ($body['message'] ?? 'rotate failed'),
+            'error' => (string) ($body['message'] ?? 'rotate failed: HTTP '.$response->status()),
         ];
+    }
+
+    /**
+     * Make one request signed with the site's stored (newly rotated) secret.
+     * On a two-phase plugin this promotes the pending secret, so the old one
+     * stops working; on an older plugin it simply proves the new one works.
+     * Throws when the site does not accept the stored secret.
+     */
+    public function confirmRotatedSecret(): void
+    {
+        $this->health();
     }
 
     /**
@@ -1582,7 +1631,7 @@ class ClockworkCompanionClient
         $url .= (str_contains($url, '?') ? '&' : '?').http_build_query($query);
         $response = $request->delete($url);
 
-        if ($this->isNonJsonResponse($response)) {
+        if ($this->missedRestHandler($response, $route)) {
             $retryRequest = $this->signedRequest('DELETE', $route, $body, $options, $query);
             $retryUrl = $this->buildQueryRouteUrl($route);
             if ($query !== []) {
@@ -1698,6 +1747,18 @@ class ClockworkCompanionClient
      */
     protected function post(string $route, array $body, array $options = []): Response
     {
+        return $this->guard($this->sendPost($route, $body, $options), 'POST', $route);
+    }
+
+    /**
+     * post() without guard(): the raw response, for the callers that have
+     * documented non-2xx outcomes to inspect (rotateSecret, malwareScan).
+     *
+     * @param  array<string, mixed>  $body
+     * @param  array{timeout?: int, retries?: int}  $options
+     */
+    private function sendPost(string $route, array $body, array $options = []): Response
+    {
         $jsonBody = json_encode($body, JSON_THROW_ON_ERROR);
         $request = $this->signedRequest('POST', $route, $jsonBody, $options);
 
@@ -1708,7 +1769,7 @@ class ClockworkCompanionClient
             ->withBody($jsonBody, 'application/json')
             ->post($this->buildUrl($route));
 
-        if ($this->isNonJsonResponse($response)) {
+        if ($this->missedRestHandler($response, $route)) {
             // Same missing-rewrite fallback as get() — see its comment.
             $retryRequest = $this->signedRequest('POST', $route, $jsonBody, $options);
             $response = $retryRequest
@@ -1716,7 +1777,32 @@ class ClockworkCompanionClient
                 ->post($this->buildQueryRouteUrl($route));
         }
 
-        return $this->guard($response, 'POST', $route);
+        return $response;
+    }
+
+    /**
+     * Whether a 2xx answer to a mutating request shows that WordPress never
+     * dispatched it to our handler, so sending it again via ?rest_route= is
+     * safe. The Content-Type alone cannot tell: a site that prints something
+     * before the REST output, or labels it text/html, has still run the
+     * handler, and sending /code-snippet, /wp-core/update or /backup/create a
+     * second time would do the work twice. So: if our JSON can be recovered
+     * from the body the handler ran; only an HTML page (the homepage served
+     * for an unrewritten /wp-json/ path) counts as a miss.
+     *
+     * Never for /secret/rotate: a rotate that ran issues a new secret, and a
+     * second request could not be told apart from the first.
+     */
+    private function missedRestHandler(Response $response, string $route): bool
+    {
+        if (! $this->isNonJsonResponse($response) || $route === '/secret/rotate') {
+            return false;
+        }
+        if ($this->salvageJsonBody($response) !== null) {
+            return false;
+        }
+
+        return preg_match('/<(!doctype\s+html|html[\s>])/i', (string) $response->body()) === 1;
     }
 
     /**
@@ -1821,7 +1907,11 @@ class ClockworkCompanionClient
             // 400 missing_config surfaced as replayed_request). time() can
             // return the same second on a fast retry, so bump past the last
             // used timestamp to force a distinct signature.
-            ->retry($retries, 500, function ($exception, $request) use ($sign, $signV2, &$timestamp) {
+            ->retry($retries, 500, function ($exception, $request) use ($method, $sign, $signV2, &$timestamp) {
+                if (! self::isSafeToRetry($method, $exception)) {
+                    return false;
+                }
+
                 $timestamp = max(time(), $timestamp + 1);
                 $retryHeaders = [
                     'X-Clockwork-Signature' => $sign($timestamp),
@@ -1830,10 +1920,43 @@ class ClockworkCompanionClient
                 if ($signV2 !== null) {
                     $retryHeaders['X-Clockwork-Signature-V2'] = $signV2($timestamp);
                 }
-                $request->withHeaders($retryHeaders);
+                // replaceHeaders, not withHeaders: withHeaders() merges
+                // recursively, so the retry would carry both the old and the
+                // new signature in one header and fail verification.
+                $request->replaceHeaders($retryHeaders);
 
                 return true;
             });
+    }
+
+    /**
+     * A GET can always be sent again. Anything else only when the first
+     * attempt provably never reached the site: the name did not resolve or
+     * the TCP connection was refused/unreachable. A timeout, a dropped
+     * connection or any HTTP error response may come after the handler ran
+     * (an install, a toggle, a comment moderation), and repeating it would
+     * apply the change twice or mask the real error with a replay 401.
+     */
+    private static function isSafeToRetry(string $method, mixed $exception): bool
+    {
+        if (strtoupper($method) === 'GET') {
+            return true;
+        }
+        if (! $exception instanceof ConnectionException) {
+            return false;
+        }
+
+        $errno = null;
+        $previous = $exception->getPrevious();
+        if ($previous instanceof ConnectException) {
+            $errno = $previous->getHandlerContext()['errno'] ?? null;
+        }
+        if ($errno === null && preg_match('/cURL error (\d+)/', $exception->getMessage(), $m) === 1) {
+            $errno = (int) $m[1];
+        }
+
+        // 6 = could not resolve host, 7 = could not connect.
+        return in_array((int) $errno, [6, 7], true);
     }
 
     /**
