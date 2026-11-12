@@ -45,3 +45,14 @@ describe('CodeSnippetsController', function () {
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/action-log/append'));
     });
 });
+
+it('removes the code preview from snippet runs logged before it stopped being stored', function () {
+    $old = ActionLog::query()->create([
+        'action_type' => ActionLog::TYPE_CODE_SNIPPET_EXECUTED, 'summary' => 'Executed code snippet', 'ok' => true, 'ran_at' => now(),
+        'details' => ['code_sha256' => 'abc', 'code_preview' => "wp_set_password('hunter2', 1);", 'duration_ms' => 4],
+    ]);
+
+    (require base_path('modules/CodeSnippets/database/migrations/2026_11_11_130200_remove_code_preview_from_snippet_action_logs.php'))->up();
+
+    expect($old->refresh()->details)->toBe(['code_sha256' => 'abc', 'duration_ms' => 4]);
+});
