@@ -22,6 +22,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
+use Modules\Core\Contracts\ReportsInstanceStates;
 
 class IssuesController extends Controller
 {
@@ -138,6 +139,12 @@ class IssuesController extends Controller
         // Server health: status=red
         $unhealthyServers = $servers
             ->where('status', Server::STATUS_RED)
+            ->values();
+
+        // Cloud instances the provider reports off, suspended or locked.
+        // KEEP IN SYNC with App\Support\IssueCounter::total().
+        $providerNotRunningServers = $servers
+            ->filter(fn (Server $s) => in_array($s->provider_state, ReportsInstanceStates::ALERT_STATES, true))
             ->values();
 
         // Provisioning gaps
@@ -365,6 +372,7 @@ class IssuesController extends Controller
             'domain_expiration' => $domainExpirationIssues->count(),
             'seo_blocked' => $seoBlockedCount,
             'health' => $unhealthyServers->count(),
+            'provider_state' => $providerNotRunningServers->count(),
             'hot' => $hotServers->count(),
             'cf' => $cfMisconfigured->count(),
             'no_ssh' => $missingSsh->count(),
@@ -399,6 +407,7 @@ class IssuesController extends Controller
             'seoIssues',
             'ignoredSeoIssues',
             'unhealthyServers',
+            'providerNotRunningServers',
             'hotServers',
             'cfMisconfigured',
             'missingSsh',

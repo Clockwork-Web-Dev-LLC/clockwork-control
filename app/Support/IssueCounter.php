@@ -18,6 +18,7 @@ use App\Services\Security\CoreChecksumAllowlist;
 use App\Services\Security\FleetAdminAuditor;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Log;
+use Modules\Core\Contracts\ReportsInstanceStates;
 use Throwable;
 
 class IssueCounter
@@ -69,6 +70,15 @@ class IssueCounter
         $unhealthy = Server::query()
             ->where('is_ignored', false)
             ->where('status', Server::STATUS_RED)
+            ->count();
+
+        // Instances the cloud provider reports off, suspended or locked
+        // (set by clockwork:poll-servers). Such a server is status=unknown,
+        // not red, so the health count above never sees it.
+        // KEEP IN SYNC with App\Http\Controllers\IssuesController::index().
+        $providerNotRunning = Server::query()
+            ->monitored()
+            ->whereIn('provider_state', ReportsInstanceStates::ALERT_STATES)
             ->count();
 
         $missingSsh = Server::query()
@@ -279,6 +289,7 @@ class IssueCounter
 
         $counts = [
             'health' => $unhealthy,
+            'provider_state' => $providerNotRunning,
             'no_ssh' => $missingSsh,
             'no_jail' => $missingJail,
             'no_db' => $missingDb,

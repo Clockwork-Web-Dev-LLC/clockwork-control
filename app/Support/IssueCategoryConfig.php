@@ -33,6 +33,7 @@ class IssueCategoryConfig
             'companion_malware' => self::LEVEL_EMERGENCY,
             'tampering' => self::LEVEL_EMERGENCY,
             'health' => self::LEVEL_EMERGENCY,
+            'provider_state' => self::LEVEL_EMERGENCY,
             'forms_failing' => self::LEVEL_EMERGENCY,
             'stuck_maintenance' => self::LEVEL_EMERGENCY,
             'ssl' => self::LEVEL_EMERGENCY,
