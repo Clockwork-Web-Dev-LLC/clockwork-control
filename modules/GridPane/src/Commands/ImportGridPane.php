@@ -4,6 +4,8 @@ namespace Modules\GridPane\Commands;
 
 use App\Models\Server;
 use App\Models\Site;
+use App\Models\SiteIngestExclusion;
+use App\Support\SiteIngestExclusionSet;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -80,12 +82,13 @@ class ImportGridPane extends Command
             }
         }
 
-        $serverStats = ['created' => 0, 'updated' => 0, 'unchanged' => 0];
-        $siteStats = ['created' => 0, 'updated' => 0, 'unchanged' => 0, 'skipped_no_domain' => 0];
+        $serverStats = ['created' => 0, 'updated' => 0, 'unchanged' => 0, 'linked_existing' => 0, 'skipped_no_ip' => 0];
+        $siteStats = ['created' => 0, 'updated' => 0, 'unchanged' => 0, 'adopted' => 0, 'skipped_no_domain' => 0, 'skipped_other_host' => 0, 'skipped_excluded' => 0];
 
         try {
             DB::transaction(function () use ($gpServers, $gpSites, $systemUsernameById, &$serverStats, &$siteStats, $dryRun) {
                 $serverIdByGpId = [];
+                $exclusions = SiteIngestExclusion::compile();
 
                 foreach ($gpServers as $row) {
                     $server = $this->upsertServer($row, $serverStats);
@@ -95,7 +98,7 @@ class ImportGridPane extends Command
                 }
 
                 foreach ($gpSites as $row) {
-                    $this->upsertSite($row, $serverIdByGpId, $systemUsernameById, $siteStats);
+                    $this->upsertSite($row, $serverIdByGpId, $systemUsernameById, $siteStats, $exclusions);
                 }
 
                 if ($dryRun) {
@@ -117,49 +120,80 @@ class ImportGridPane extends Command
     }
 
     /**
+     * Host-id columns of every other hosting integration. A site row carrying
+     * one of these is tracked by that host and is never taken over here.
+     */
+    private const OTHER_HOST_ID_COLUMNS = [
+        'spinupwp_id',
+        'pressable_site_id',
+        'wpengine_install_name',
+        'kinsta_environment_id',
+        'cloudways_app_id',
+        'turnkeywp_site_id',
+    ];
+
+    /**
      * @param  array<string, mixed>  $row
      * @param  array<string, int>  $stats
      */
     protected function upsertServer(array $row, array &$stats): ?Server
     {
-        $gpId = isset($row['id']) ? (string) $row['id'] : null;
-        $ip = $row['ip'] ?? $row['server_ip'] ?? null;
-        $name = $row['label'] ?? $row['name'] ?? ($gpId ? "gridpane-server-{$gpId}" : null);
-
-        if (! $ip && ! $gpId) {
+        $gpId = isset($row['id']) ? (string) $row['id'] : '';
+        if ($gpId === '') {
             return null;
         }
 
+        // A server without a usable IP (still provisioning, or a malformed
+        // row) is skipped until a later run: a placeholder hostname would
+        // point SSH at the Control host itself.
+        $ip = $row['ip'] ?? $row['server_ip'] ?? null;
+        $ip = is_string($ip) ? trim($ip) : '';
+        if ($ip === '' || filter_var($ip, FILTER_VALIDATE_IP) === false) {
+            $stats['skipped_no_ip']++;
+            $this->warn("  Skipping GridPane server {$gpId}: no valid IP address yet.");
+
+            return null;
+        }
+
+        $name = (string) ($row['label'] ?? $row['name'] ?? "gridpane-server-{$gpId}");
+
         /** @var ?Server $server */
-        $server = null;
-        if ($gpId) {
-            $server = Server::where('provider', Server::PROVIDER_GRIDPANE)
-                ->where('provider_id', $gpId)
-                ->first();
-        }
+        $server = Server::where('gridpane_server_id', $gpId)->first();
+        if (! $server) {
+            // Adopt an existing row for the same box (added by hand, or
+            // imported from another panel or cloud). Only the GridPane link is
+            // added; its SSH settings and cloud provider link stay as they are.
+            $existing = Server::where('hostname', $ip)->where('ssh_port', 22)->first()
+                ?? Server::where('hostname', $ip)->first();
+            if ($existing) {
+                $existing->gridpane_server_id = $gpId;
+                $existing->save();
+                $stats['linked_existing']++;
 
-        if (! $server && $ip) {
-            $server = Server::where('hostname', $ip)->first();
+                return $existing;
+            }
         }
-
-        $attributes = [
-            'name' => $name ?? ($ip ?? 'GridPane Server'),
-            'hostname' => $ip ?? ($server->hostname ?? '127.0.0.1'),
-            'ssh_port' => 22,
-            'ssh_user' => 'root',
-            'provider' => $server->provider ?? Server::PROVIDER_GRIDPANE,
-            'provider_id' => $gpId ?? $server?->provider_id,
-            'status' => $server->status ?? Server::STATUS_GREEN,
-        ];
 
         if (! $server) {
-            $server = Server::create($attributes);
+            $server = new Server([
+                'name' => $name,
+                'hostname' => $ip,
+                'ssh_port' => 22,
+                'ssh_user' => 'root',
+                // Marks the box as GridPane-managed for the UI. provider_id is
+                // left for clockwork:reconcile-provider to fill with the real
+                // cloud instance id.
+                'provider' => Server::PROVIDER_GRIDPANE,
+                'status' => Server::STATUS_UNKNOWN,
+            ]);
+            $server->gridpane_server_id = $gpId;
+            $server->save();
             $stats['created']++;
 
             return $server;
         }
 
-        $server->fill($attributes);
+        $server->fill(['name' => $name, 'hostname' => $ip]);
         if ($server->isDirty()) {
             $server->save();
             $stats['updated']++;
@@ -176,7 +210,7 @@ class ImportGridPane extends Command
      * @param  array<string, string>  $systemUsernameById
      * @param  array<string, int>  $stats
      */
-    protected function upsertSite(array $row, array $serverIdByGpId, array $systemUsernameById, array &$stats): ?Site
+    protected function upsertSite(array $row, array $serverIdByGpId, array $systemUsernameById, array &$stats, SiteIngestExclusionSet $exclusions): ?Site
     {
         $domain = $row['url'] ?? $row['domain'] ?? $row['primary_domain'] ?? null;
         if (! $domain) {
@@ -186,11 +220,18 @@ class ImportGridPane extends Command
         }
 
         // Clean domain format (e.g. remove https:// or trailing slashes)
-        $domain = preg_replace('#^https?://#', '', rtrim(strtolower((string) $domain), '/'));
+        $domain = (string) preg_replace('#^https?://#', '', rtrim(strtolower((string) $domain), '/'));
 
         $gpSiteId = isset($row['id']) ? (string) $row['id'] : null;
         $gpServerId = isset($row['server_id']) ? (string) $row['server_id'] : null;
         $serverId = $gpServerId ? ($serverIdByGpId[$gpServerId] ?? null) : null;
+
+        if ($exclusions->blocks(Site::HOSTING_PROVIDER_GRIDPANE, $gpSiteId, $domain)) {
+            $this->warn("  Skipping {$domain}: dropped from Clockwork ingest — not re-importing.");
+            $stats['skipped_excluded']++;
+
+            return null;
+        }
 
         /** @var ?Site $site */
         $site = null;
@@ -198,8 +239,20 @@ class ImportGridPane extends Command
             $site = Site::withoutGlobalScopes()->where('gridpane_site_id', $gpSiteId)->first();
         }
 
+        $adopting = false;
         if (! $site) {
             $site = Site::withoutGlobalScopes()->where('domain', $domain)->first();
+
+            if ($site) {
+                $owner = $this->otherHostOwner($site);
+                if ($owner !== null) {
+                    $this->line("  Skipping {$domain}: still tracked by {$owner}; not moving it to GridPane.");
+                    $stats['skipped_other_host']++;
+
+                    return null;
+                }
+                $adopting = true;
+            }
         }
 
         // GridPane's site payloads never carry a literal system_user/user
@@ -221,10 +274,20 @@ class ImportGridPane extends Command
             'domain' => $domain,
             'hosting_provider' => Site::HOSTING_PROVIDER_GRIDPANE,
             'gridpane_site_id' => $gpSiteId,
-            'wp_path' => "/var/www/{$domain}/htdocs",
-            'is_wordpress' => true,
-            'cert_source' => Site::CERT_SOURCE_EXTERNAL,
         ];
+
+        // Path, WordPress flag and certificate source are set when the row is
+        // created or taken over; after that an operator's correction (WordPress
+        // in a subdirectory, a cert managed elsewhere) sticks.
+        if (! $site || $adopting || empty($site->wp_path)) {
+            $attributes['wp_path'] = "/var/www/{$domain}/htdocs";
+        }
+        if (! $site || $adopting) {
+            $attributes['is_wordpress'] = true;
+            if (! in_array($site?->cert_source, [Site::CERT_SOURCE_EXTERNAL, Site::CERT_SOURCE_REDIRECT_ONLY], true)) {
+                $attributes['cert_source'] = Site::CERT_SOURCE_EXTERNAL;
+            }
+        }
 
         if ($serverId) {
             $attributes['server_id'] = $serverId;
@@ -244,11 +307,34 @@ class ImportGridPane extends Command
         $site->fill($attributes);
         if ($site->isDirty()) {
             $site->save();
-            $stats['updated']++;
+            $stats[$adopting ? 'adopted' : 'updated']++;
         } else {
             $stats['unchanged']++;
         }
 
         return $site;
+    }
+
+    /**
+     * Which other host still tracks this row, or null. An active row whose
+     * hosting_provider is another host (a custom / standalone site, say) also
+     * counts, so a matching domain on GridPane never silently re-homes it.
+     * Archived rows that are not ingest-excluded may be taken over.
+     */
+    private function otherHostOwner(Site $site): ?string
+    {
+        foreach (self::OTHER_HOST_ID_COLUMNS as $column) {
+            if (! empty($site->{$column})) {
+                return $site->hostLabel()." ({$column} {$site->{$column}})";
+            }
+        }
+
+        if ($site->archived_at === null
+            && $site->hosting_provider !== null
+            && $site->hosting_provider !== Site::HOSTING_PROVIDER_GRIDPANE) {
+            return $site->hostLabel();
+        }
+
+        return null;
     }
 }
