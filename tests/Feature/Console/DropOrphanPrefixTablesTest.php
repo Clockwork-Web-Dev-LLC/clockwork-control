@@ -232,3 +232,46 @@ describe('clockwork:drop-orphan-prefix-tables — --force', function () {
             ->assertFailed();
     });
 });
+
+describe('clockwork:drop-orphan-prefix-tables — prefix overlap', function () {
+    it('refuses an orphan prefix that the live prefix starts with', function (string $live) {
+        $site = dropOrphanSite();
+        $ssh = $this->mock(SshClient::class);
+        $ssh->shouldReceive('execPrivileged')->once()
+            ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'table_prefix'))
+            ->andReturn(dropSentinel("\$table_prefix = '{$live}';"));
+
+        $this->artisan('clockwork:drop-orphan-prefix-tables', ['site' => $site->domain, 'prefix' => 'wp_', '--force' => true])
+            ->expectsOutputToContain('every live table would match')
+            ->assertFailed();
+    })->with(['wp_live_', 'WP_live_']);
+
+    it('escapes LIKE wildcards and never drops a table outside the orphan prefix', function () {
+        $site = dropOrphanSite();
+        $ssh = $this->mock(SshClient::class);
+        $listCmd = null;
+
+        $ssh->shouldReceive('execPrivileged')->once()
+            ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'table_prefix'))
+            ->andReturn(dropSentinel("\$table_prefix = 'wpab_';"));
+        $ssh->shouldReceive('execPrivileged')->once()
+            ->withArgs(function ($server, $cmd) use (&$listCmd) {
+                if (! str_contains($cmd, 'SHOW TABLES LIKE')) {
+                    return false;
+                }
+                $listCmd = $cmd;
+
+                return true;
+            })
+            // A server whose LIKE ignored the escaping would return these.
+            ->andReturn(dropSentinel("wp_options\nwpab_posts"));
+        $ssh->shouldReceive('execPrivileged')->once()
+            ->withArgs(fn ($server, $cmd) => str_contains($cmd, 'DROP TABLE IF EXISTS') && str_contains($cmd, '`wp_options`') && ! str_contains($cmd, 'wpab_posts'))
+            ->andReturn(dropSentinel(''));
+
+        $this->artisan('clockwork:drop-orphan-prefix-tables', ['site' => $site->domain, 'prefix' => 'wp_', '--force' => true])
+            ->assertSuccessful();
+
+        expect($listCmd)->toContain('wp\\_%');
+    });
+});

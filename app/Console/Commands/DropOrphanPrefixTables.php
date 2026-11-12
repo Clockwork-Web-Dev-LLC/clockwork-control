@@ -21,9 +21,11 @@ use Illuminate\Console\Command;
  *   - Refuses to drop the prefix currently in use by wp-config.php (i.e.
  *     the live install). You'd have to manually edit wp-config + drop in
  *     two steps to wipe a live install — this command won't do that.
- *   - Only matches tables whose names start with EXACTLY '{prefix}'. Will
- *     not touch sibling prefixes that share a leading substring (e.g.
- *     prefix 'wp_' won't match 'wpx_' tables — MySQL LIKE handles this).
+ *   - Refuses when the live prefix starts with the orphan prefix (orphan
+ *     'wp_', live 'wp_live_'): every live table would match.
+ *   - Only matches tables whose names start with EXACTLY '{prefix}'. `_`
+ *     is a single-character wildcard in LIKE, so it is escaped (otherwise
+ *     'wp_' would also match 'wpx…'), and the list is re-checked in PHP.
  */
 class DropOrphanPrefixTables extends Command
 {
@@ -91,12 +93,20 @@ class DropOrphanPrefixTables extends Command
             return self::FAILURE;
         }
 
+        // MySQL compares table names case-insensitively on many setups, so
+        // compare that way too.
+        if (str_starts_with(strtolower($livePrefix), strtolower($orphanPrefix))) {
+            $this->error("Refusing to drop: the live prefix '{$livePrefix}' starts with '{$orphanPrefix}', so every live table would match.");
+
+            return self::FAILURE;
+        }
+
         $this->line("Site:        {$site->domain}");
         $this->line("Live prefix: {$livePrefix}");
         $this->line("Drop prefix: {$orphanPrefix}");
         $this->line('');
 
-        $listSql = sprintf("SHOW TABLES LIKE '%s%%'", $orphanPrefix);
+        $listSql = sprintf("SHOW TABLES LIKE '%s%%'", str_replace(['%', '_'], ['\\%', '\\_'], $orphanPrefix));
         $list = $this->runAsSiteUser($ssh, $site, sprintf(
             '/usr/local/bin/wp --path=%s db query %s --skip-column-names 2>/dev/null',
             escapeshellarg($wpPath),
@@ -109,7 +119,12 @@ class DropOrphanPrefixTables extends Command
             return self::FAILURE;
         }
 
-        $tables = array_values(array_filter(array_map('trim', explode("\n", $list['output']))));
+        $tables = array_values(array_filter(
+            array_map('trim', explode("\n", $list['output'])),
+            fn (string $t) => $t !== ''
+                && str_starts_with($t, $orphanPrefix)
+                && ! str_starts_with(strtolower($t), strtolower($livePrefix)),
+        ));
 
         if ($tables === []) {
             $this->line("<info>No tables match '{$orphanPrefix}%'. Nothing to drop.</info>");
