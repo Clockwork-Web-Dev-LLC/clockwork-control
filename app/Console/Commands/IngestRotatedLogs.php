@@ -65,9 +65,7 @@ class IngestRotatedLogs extends Command
         foreach ($sites as $site) {
             // The live log may be in SpinupWP's current layout or its old one;
             // rotated files sit next to whichever it is.
-            $logBases = $site->nginx_access_log_path
-                ? [rtrim(dirname($site->nginx_access_log_path), '/').'/access.log']
-                : $tailer->candidatePaths($site);
+            $logBases = $tailer->candidatePaths($site);
 
             foreach ($dates as $date) {
                 // SpinupWP logrotate names files with the NEXT day's date

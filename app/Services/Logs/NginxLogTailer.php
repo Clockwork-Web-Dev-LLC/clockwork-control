@@ -139,15 +139,23 @@ class NginxLogTailer
     }
 
     /**
-     * The access log, in the order to look for it: a path set on the site,
-     * otherwise SpinupWP's current layout, then its old one.
+     * The access log, in the order to look for it: SpinupWP's current layout,
+     * then its old one, for the site's own folder — or for the folder named
+     * in a path set on the site (a site served from another site's folder).
+     * A set path outside the SpinupWP layout is used as it is.
      *
      * @return list<string>
      */
     public function candidatePaths(Site $site): array
     {
-        if ($site->nginx_access_log_path) {
-            return [$site->nginx_access_log_path];
+        $set = (string) $site->nginx_access_log_path;
+
+        if ($set !== '' && preg_match('#^/sites/([^/]+)/logs/([^/]+)$#', $set, $m) === 1) {
+            return [self::SPINUPWP_LOG_DIR.'/'.$m[1].'/'.$m[2], $set];
+        }
+
+        if ($set !== '') {
+            return [$set];
         }
 
         return [

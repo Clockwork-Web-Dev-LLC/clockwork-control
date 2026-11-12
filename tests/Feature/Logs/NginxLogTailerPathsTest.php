@@ -34,6 +34,14 @@ it('looks in the current SpinupWP log directory first, then the old one', functi
         '/sites/shop.example.com/logs/access.log',
     ]);
 
+    // A site served from another site's folder: same folder, both layouts.
+    $site->nginx_access_log_path = '/sites/main.example.com/logs/access.log';
+    expect(app(NginxLogTailer::class)->candidatePaths($site))->toBe([
+        '/var/log/spinupwp/main.example.com/access.log',
+        '/sites/main.example.com/logs/access.log',
+    ]);
+
+    // A path outside the SpinupWP layout is used as it is.
     $site->nginx_access_log_path = '/custom/access.log';
     expect(app(NginxLogTailer::class)->candidatePaths($site))->toBe(['/custom/access.log']);
 });
