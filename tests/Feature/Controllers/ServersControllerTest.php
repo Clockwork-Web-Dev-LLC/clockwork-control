@@ -204,6 +204,25 @@ describe('ServersController', function () {
         });
     });
 
+    describe('store hostname validation', function () {
+        it('accepts the hostnames the SSH layer accepts', function (string $hostname) {
+            $this->mock(BackgroundArtisan::class, fn ($mock) => $mock->shouldReceive('start')->andReturn(BackgroundArtisanResult::ok()));
+
+            $this->actingAs(User::factory()->create())
+                ->post(route('servers.store'), ['name' => 'srv-'.md5($hostname), 'hostname' => $hostname])
+                ->assertSessionHasNoErrors()
+                ->assertRedirect();
+
+            expect(Server::where('hostname', $hostname)->exists())->toBeTrue();
+        })->with(['db1', 'web-1.internal', 'host.xn--p1ai', '2001:db8::10']);
+
+        it('still rejects hostnames the SSH layer would refuse', function (string $hostname) {
+            $this->actingAs(User::factory()->create())
+                ->post(route('servers.store'), ['name' => 'bad', 'hostname' => $hostname])
+                ->assertSessionHasErrors('hostname');
+        })->with(['ssh://host', 'host name', '-host', 'host..example', 'host_name']);
+    });
+
     describe('toggleIgnore', function () {
         it('turns ignore ON, sets the reason, and redirects to servers.show by default', function () {
             $server = Server::factory()->create(['is_ignored' => false]);
@@ -240,6 +259,22 @@ describe('ServersController', function () {
 
             $response->assertRedirect('/dashboard');
         });
+
+        it('honours an absolute return_to on this app, as the bulk credentials page sends', function () {
+            $server = Server::factory()->create(['is_ignored' => false]);
+
+            $this->actingAs(User::factory()->create())
+                ->post(route('servers.toggleIgnore', $server), ['return_to' => route('servers.credentials.bulk')])
+                ->assertRedirect(route('servers.credentials.bulk'));
+        });
+
+        it('ignores a return_to that points at another host', function (string $returnTo) {
+            $server = Server::factory()->create(['is_ignored' => false]);
+
+            $this->actingAs(User::factory()->create())
+                ->post(route('servers.toggleIgnore', $server), ['return_to' => $returnTo])
+                ->assertRedirect(route('servers.show', $server));
+        })->with(['https://evil.example/phish', '//evil.example/x', '/\\evil.example', 'javascript:alert(1)']);
 
         it('404s for a nonexistent server id', function () {
             $response = $this->actingAs(User::factory()->create())

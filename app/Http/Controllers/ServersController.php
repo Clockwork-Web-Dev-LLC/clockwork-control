@@ -134,10 +134,7 @@ class ServersController extends Controller
                 'max:255',
                 function (string $attribute, mixed $value, \Closure $fail): void {
                     $host = trim((string) $value);
-                    if (
-                        filter_var($host, FILTER_VALIDATE_IP) === false
-                        && ! preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i', $host)
-                    ) {
+                    if (! self::isValidHostname($host)) {
                         $fail('The server hostname must be a valid IP address or domain name.');
                     }
                 },
@@ -152,8 +149,8 @@ class ServersController extends Controller
         $server = new Server;
         $server->name = $validated['name'];
         $server->hostname = $validated['hostname'];
-        $server->ssh_user = $validated['ssh_user'] ?: $defaultUser;
-        $server->ssh_port = $validated['ssh_port'] ?: $defaultPort;
+        $server->ssh_user = ($validated['ssh_user'] ?? null) ?: $defaultUser;
+        $server->ssh_port = ($validated['ssh_port'] ?? null) ?: $defaultPort;
         $server->status = Server::STATUS_UNKNOWN;
         $server->is_ignored = (bool) ($validated['is_ignored'] ?? false);
         $server->ignore_reason = $validated['ignore_reason'] ?? null;
@@ -251,13 +248,51 @@ class ServersController extends Controller
             $message = "{$server->name} is now ignored.";
         }
 
-        $returnTo = (string) $request->input('return_to', '');
-        $safeRedirect = ($returnTo !== '' && str_starts_with($returnTo, '/') && ! str_starts_with($returnTo, '//') && ! str_starts_with($returnTo, '/\\'))
-            ? $returnTo
-            : route('servers.show', $server);
-
-        return redirect($safeRedirect)
+        return redirect($this->safeReturnTo($request, route('servers.show', $server)))
             ->with('status', $message);
+    }
+
+    /**
+     * Where to send the user back to after a form posted `return_to`. A
+     * relative path is used as-is; an absolute URL (what route() produces,
+     * and what the credentials pages post) only when it points at this app.
+     * Anything else — another host, a protocol-relative `//host` — falls
+     * back to $default so the parameter can't be used as an open redirect.
+     */
+    private function safeReturnTo(Request $request, string $default): string
+    {
+        $returnTo = trim((string) $request->input('return_to', ''));
+        if ($returnTo === '' || str_starts_with($returnTo, '//') || str_starts_with($returnTo, '/\\') || str_contains($returnTo, '\\')) {
+            return $default;
+        }
+
+        if (str_starts_with($returnTo, '/')) {
+            return $returnTo;
+        }
+
+        $parts = parse_url($returnTo);
+        if (
+            ! is_array($parts)
+            || ! in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], true)
+            || strtolower($parts['host'] ?? '') !== strtolower($request->getHost())
+        ) {
+            return $default;
+        }
+
+        $path = '/'.ltrim($parts['path'] ?? '/', '/');
+
+        return $path.(isset($parts['query']) ? '?'.$parts['query'] : '');
+    }
+
+    /**
+     * The hostnames the SSH layer will connect to (see SshClient::connect):
+     * an IP address, or letters, digits, dots and hyphens — single-label
+     * names like `db1` and punycode TLDs included.
+     */
+    public static function isValidHostname(string $host): bool
+    {
+        return filter_var($host, FILTER_VALIDATE_IP) !== false
+            || (strlen($host) <= 253 && preg_match('/^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/i', $host) === 1 && ! str_contains($host, '..'));
     }
 
     public function toggleAutoBanLlar(Request $request, Server $server): RedirectResponse

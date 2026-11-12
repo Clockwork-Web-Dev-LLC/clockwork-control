@@ -2380,11 +2380,9 @@ class SitesController extends Controller
         $domain = explode(':', $domain)[0];
         $domain = strtolower(trim($domain));
 
-        if (
-            $domain === ''
-            || strlen($domain) > 253
-            || ! preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/', $domain)
-        ) {
+        // Same hostnames the rest of Clockwork accepts (single-label names
+        // and punycode TLDs included); see ServersController::isValidHostname().
+        if ($domain === '' || ! ServersController::isValidHostname($domain)) {
             return back()->withInput($this->enrollSafeInput($request))->withErrors([
                 'domain' => 'Please enter a valid domain name (e.g. example.com).',
             ]);
