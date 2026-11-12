@@ -51,7 +51,7 @@ describe('GoogleSafeBrowsingCheck', function () {
             ->and($result->summary)->toContain('Web Risk key valid');
 
         Http::assertSent(fn (Request $request) => str_contains($request->url(), 'webrisk.googleapis.com')
-            && str_contains($request->url(), 'key=web-risk-key'));
+            && $request->hasHeader('X-goog-api-key', 'web-risk-key') && ! str_contains($request->url(), 'key='));
         Http::assertNotSent(fn (Request $request) => str_contains($request->url(), 'safebrowsing.googleapis.com'));
     });
 
@@ -74,7 +74,7 @@ describe('GoogleSafeBrowsingCheck', function () {
             ->and($result->summary)->toContain('HTTP 200');
 
         Http::assertSent(function (Request $request) {
-            return str_contains($request->url(), 'key=gsb-key')
+            return $request->hasHeader('X-goog-api-key', 'gsb-key') && ! str_contains($request->url(), 'key=')
                 && $request['threatInfo']['threatEntries'][0]['url'] === 'https://www.google.com/';
         });
     });

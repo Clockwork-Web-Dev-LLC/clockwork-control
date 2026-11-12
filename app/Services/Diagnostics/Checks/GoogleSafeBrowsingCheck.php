@@ -56,10 +56,9 @@ class GoogleSafeBrowsingCheck implements DiagnosticCheck
         try {
             $url = 'https://webrisk.googleapis.com/v1/uris:search?'.http_build_query([
                 'uri' => 'https://www.google.com/',
-                'key' => $key,
             ]).'&threatTypes=MALWARE';
 
-            $response = Http::timeout(8)->acceptJson()->get($url);
+            $response = Http::timeout(8)->withHeaders(['X-goog-api-key' => $key])->acceptJson()->get($url);
             $ms = (int) ((microtime(true) - $start) * 1000);
 
             if ($response->failed()) {
@@ -84,8 +83,8 @@ class GoogleSafeBrowsingCheck implements DiagnosticCheck
     {
         $start = microtime(true);
         try {
-            $response = Http::timeout(8)->asJson()->acceptJson()->post(
-                'https://safebrowsing.googleapis.com/v4/threatMatches:find?key='.urlencode($key),
+            $response = Http::timeout(8)->withHeaders(['X-goog-api-key' => $key])->asJson()->acceptJson()->post(
+                'https://safebrowsing.googleapis.com/v4/threatMatches:find',
                 [
                     'client' => ['clientId' => 'clockwork', 'clientVersion' => '1.0'],
                     'threatInfo' => [

@@ -168,10 +168,12 @@ class BlacklistChecker
             $threatQuery = implode('&', array_map(fn ($t) => 'threatTypes='.urlencode($t), $threatParams));
             $url = 'https://webrisk.googleapis.com/v1/uris:search?'.http_build_query([
                 'uri' => 'https://'.$domain.'/',
-                'key' => $this->webRiskApiKey,
             ]).'&'.$threatQuery;
 
+            // Key in a header, not the query string: a connection error's
+            // message includes the full URL, and that message is stored.
             $response = Http::timeout($this->httpTimeout)
+                ->withHeaders(['X-goog-api-key' => $this->webRiskApiKey])
                 ->retry(2, 500, throw: false)
                 ->acceptJson()
                 ->get($url);
@@ -222,11 +224,12 @@ class BlacklistChecker
             ];
 
             $response = Http::timeout($this->httpTimeout)
+                ->withHeaders(['X-goog-api-key' => $this->gsbApiKey])
                 ->retry(2, 500, throw: false)
                 ->asJson()
                 ->acceptJson()
                 ->post(
-                    'https://safebrowsing.googleapis.com/v4/threatMatches:find?key='.urlencode($this->gsbApiKey),
+                    'https://safebrowsing.googleapis.com/v4/threatMatches:find',
                     $body,
                 );
 

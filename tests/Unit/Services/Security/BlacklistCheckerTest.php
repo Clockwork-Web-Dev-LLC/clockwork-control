@@ -53,7 +53,7 @@ class BlacklistCheckerTest extends TestCase
 
         Http::assertSent(function ($request) {
             return str_starts_with($request->url(), 'https://webrisk.googleapis.com/v1/uris:search')
-                && str_contains($request->url(), 'key=test-web-risk-key')
+                && $request->hasHeader('X-goog-api-key', 'test-web-risk-key') && ! str_contains($request->url(), 'key=')
                 && str_contains($request->url(), 'threatTypes=MALWARE');
         });
     }
