@@ -35,6 +35,13 @@
                             @else
                                 <span class="cr-pill status-yellow"><i class="fa-solid fa-at"></i>No recipients</span>
                             @endif
+                            {{-- The site changed client, the client's contacts changed, or WordPress
+                                 disagrees: reports are held until someone checks and saves the schedule. --}}
+                            @if ($s->needsRecipientReview())
+                                <a href="{{ route('client-reports.schedules.edit', $s) }}" class="cr-pill status-orange mt-1" title="{{ $s->recipients_review_reason }} Its unsent reports are held until then.">
+                                    <i class="fa-solid fa-triangle-exclamation"></i>Check recipients
+                                </a>
+                            @endif
                         </td>
                         <td class="px-4 py-3 whitespace-nowrap align-top">
                             @if ($s->next_run_at)

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -86,6 +87,46 @@ class BlockedIp extends Model
     public function site(): BelongsTo
     {
         return $this->belongsTo(Site::class);
+    }
+
+    /**
+     * Rows whose ban is still in force: not lifted, and not past expires_at.
+     * fail2ban releases every ban on its own after the jail bantime, so a row
+     * that was never unbanned is not necessarily still blocking anyone.
+     *
+     * @param  Builder<BlockedIp>  $query
+     * @return Builder<BlockedIp>
+     */
+    public function scopeActive(Builder $query): Builder
+    {
+        return $query->whereNull('unbanned_at')
+            ->where(function (Builder $q) {
+                $q->whereNull('expires_at')->orWhere('expires_at', '>', Carbon::now());
+            });
+    }
+
+    /**
+     * Whether a fail2ban ban for $ip on $server is still needed by an active
+     * row other than $excludeIds. fail2ban holds one ban per IP per server,
+     * so releasing it for one row releases it for every row. A row on that
+     * server covers it; so does an active Exploit Shield row when Exploit
+     * Shield bans fleet-wide.
+     *
+     * @param  array<int, int>  $excludeIds
+     */
+    public static function coveredByOtherActiveBan(string $ip, Server $server, array $excludeIds = [], bool $exploitShieldFleetWide = true): bool
+    {
+        return static::query()
+            ->active()
+            ->where('ip', $ip)
+            ->when($excludeIds !== [], fn (Builder $q) => $q->whereNotIn('id', $excludeIds))
+            ->where(function (Builder $q) use ($server, $exploitShieldFleetWide) {
+                $q->where('server_id', $server->id);
+                if ($exploitShieldFleetWide) {
+                    $q->orWhere('source', self::SOURCE_EXPLOIT_SHIELD);
+                }
+            })
+            ->exists();
     }
 
     public function isActive(): bool

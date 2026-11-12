@@ -362,6 +362,16 @@ return [
             'https://github.com/Clockwork-Web-Dev-LLC/clockwork-companion/releases/latest/download/clockwork-companion.zip',
         ),
 
+        // Release zips are verified before they reach any site: against this
+        // pinned sha256 when set, otherwise against the release's published
+        // `<zip>.sha256`. With neither, the download is refused unless
+        // require_checksum is false. On by default because both plugins'
+        // releases publish the sidecar, so a missing one means something is
+        // wrong, and the bytes go to every site in the fleet.
+        // release_zip_require_checksum applies to Renegade's release zip too.
+        'release_zip_sha256' => env('CLOCKWORK_COMPANION_RELEASE_ZIP_SHA256'),
+        'release_zip_require_checksum' => (bool) env('CLOCKWORK_RELEASE_ZIP_REQUIRE_CHECKSUM', true),
+
         // Local path to the source repo for development (rsync mode). Defaults to
         // ~/Projects/clockwork-companion. env('HOME') is null under Herd's php-fpm
         // (no shell env), so resolve via passwd first and fall back to env('HOME').
@@ -406,6 +416,10 @@ return [
             'CLOCKWORK_RENEGADE_RELEASE_ZIP_URL',
             'https://github.com/Clockwork-Web-Dev-LLC/clockwork-renegade/releases/latest/download/clockwork-renegade.zip',
         ),
+
+        // Optional pinned sha256 for the release zip; see
+        // companion.release_zip_require_checksum above.
+        'release_zip_sha256' => env('CLOCKWORK_RENEGADE_RELEASE_ZIP_SHA256'),
 
         // Local path to the source repo for development. Defaults to
         // ~/Projects/clockwork-renegade.
@@ -536,6 +550,12 @@ return [
         // back so we can still attach sites whose last invoice was years ago.
         'customer_link_window_days' => env('CLOCKWORK_BILL_COM_CUSTOMER_LINK_WINDOW_DAYS', 1095),
         'care_plan_window_days' => env('CLOCKWORK_BILL_COM_CARE_PLAN_WINDOW_DAYS', 400),
+        // The care-plan sync refuses to switch more sites off in one run than
+        // the larger of this many, or this share of the sites currently on a
+        // plan; a bigger drop is far likelier a partial Bill.com answer than
+        // real cancellations. Override once with --allow-mass-off.
+        'care_plan_max_off_count' => env('CLOCKWORK_BILL_COM_CARE_PLAN_MAX_OFF_COUNT', 3),
+        'care_plan_max_off_share' => env('CLOCKWORK_BILL_COM_CARE_PLAN_MAX_OFF_SHARE', 0.25),
     ],
 
     // Modules Directory Feed. Queries the official Clockwork Control directory
@@ -603,8 +623,11 @@ return [
     ],
 
     // Anonymous usage telemetry — enabled by default, easily disabled anytime.
-    // Sends only a bucketed site count and list of enabled module IDs.
-    // Never domains, IPs, emails, database contents, or any identifying data.
+    // Sends only a random install ID (generated once, derived from nothing on
+    // this install), the site and server counts as ranges (e.g. "6-25"), and
+    // the enabled module IDs with a site/server count range for each — see
+    // TelemetryPayloadBuilder. Never exact counts, domains, IPs, emails,
+    // database contents, or any other identifying data.
     // See resources/docs/reference/env-vars.md for the full disclosure.
     'telemetry' => [
         'enabled' => (bool) env('CLOCKWORK_TELEMETRY_ENABLED', true),
@@ -615,6 +638,30 @@ return [
     'ai_remedy' => [
         'openrouter_api_key' => env('OPENROUTER_API_KEY'),
         'debounce_seconds' => (int) env('CLOCKWORK_AI_REMEDY_DEBOUNCE_SECONDS', 60),
+    ],
+
+    // Gatekeeper (login lockout) fleet defaults.
+    'gatekeeper' => [
+        // Default "unlock" link shown on the lockout page. Empty = no link
+        // unless one is set on the Gatekeeper settings page or per site.
+        'unlock_url' => (string) env('CLOCKWORK_GATEKEEPER_UNLOCK_URL', ''),
+    ],
+
+    // IP bans (fail2ban `clockwork` jail) fed by site-reported lockouts.
+    'bans' => [
+        // Most lockout rows accepted from one site in one pull. A site can
+        // report any IPs it likes (an old plugin, or a compromised site), so
+        // one site must not be able to flood the review queue or the
+        // firewall. Rows past the cap are dropped and logged.
+        'max_lockouts_per_site' => (int) env('CLOCKWORK_BANS_MAX_LOCKOUTS_PER_SITE', 200),
+
+        // Control's own public egress IPs (IPv4 and/or IPv6, comma-separated).
+        // They are added to every jail's ignoreip and are never banned, so a
+        // site cannot get Control locked out of the fleet on all ports.
+        'control_egress_ips' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('CLOCKWORK_CONTROL_EGRESS_IPS', '')),
+        ))),
     ],
 
     // Security & outbound network restrictions.

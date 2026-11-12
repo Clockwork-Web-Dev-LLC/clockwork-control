@@ -40,6 +40,21 @@ final class GlobExpander
         if (str_ends_with($pattern, '/**')) {
             $base = substr($pattern, 0, -3);
             $absBase = $repoRoot.'/'.ltrim($base, '/');
+
+            // The base may itself be a glob (`modules/*/src/Commands/**`).
+            // Treated as a literal directory name it never exists, so such
+            // an entry used to expand to nothing and silently tracked no
+            // files at all.
+            if (str_contains($base, '*') || str_contains($base, '{')) {
+                $dirs = [];
+                $prefixLen = strlen($repoRoot) + 1;
+                foreach (glob($absBase, GLOB_BRACE | GLOB_ONLYDIR) ?: [] as $abs) {
+                    $dirs[] = substr($abs, $prefixLen);
+                }
+
+                return $dirs;
+            }
+
             if (! is_dir($absBase)) {
                 return [];
             }

@@ -212,7 +212,11 @@ it('sends from the configured address under the report brand name, not MAIL_FROM
     $mail->assertFrom('reports@example.com', 'Example Agency');
     expect($mail->envelope()->from?->name)->toBe('Example Agency');
 
-    // The header that actually goes out, through the array transport.
+    // The header that actually goes out, through the array transport. Pinned
+    // here rather than assumed: another test can leave the default mailer on
+    // `log`, whose transport keeps no messages to inspect.
+    config(['mail.default' => 'array']);
+    app('mail.manager')->purge('array');
     Mail::to('client@example.com')->send($mail);
     $from = app('mail.manager')->mailer()->getSymfonyTransport()->messages()->last()->getOriginalMessage()->getFrom();
 

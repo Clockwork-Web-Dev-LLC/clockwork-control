@@ -3,7 +3,11 @@
 use App\Models\ActionLog;
 use App\Models\Site;
 use App\Models\User;
+use App\Support\CredentialResolver;
+use Illuminate\Console\Scheduling\Event;
+use Illuminate\Console\Scheduling\Schedule;
 use Modules\BillCom\BillComCarePlanItem;
+use Modules\BillCom\BillComClient;
 use Modules\BillCom\BillComCustomer;
 use Tests\Concerns\RendersAuthenticatedPages;
 
@@ -66,7 +70,7 @@ describe('Bill.com settings screen (GET /settings/bill-com)', function () {
             ->post(route('settings.bill-com.run-customer-sync'));
 
         $response->assertRedirect()
-            ->assertSessionHas('bill_com_error', 'Bill.com credentials are not configured. Set CLOCKWORK_BILL_COM_* in .env first.');
+            ->assertSessionHas('bill_com_error', 'Bill.com credentials are not configured. Save them under Settings or set CLOCKWORK_BILL_COM_* in .env first.');
     });
 
     it('prevents care plan sync if credentials are not configured', function () {
@@ -77,6 +81,43 @@ describe('Bill.com settings screen (GET /settings/bill-com)', function () {
             ->post(route('settings.bill-com.run-care-plan-sync'));
 
         $response->assertRedirect()
-            ->assertSessionHas('bill_com_error', 'Bill.com credentials are not configured. Set CLOCKWORK_BILL_COM_* in .env first.');
+            ->assertSessionHas('bill_com_error', 'Bill.com credentials are not configured. Save them under Settings or set CLOCKWORK_BILL_COM_* in .env first.');
+    });
+});
+
+describe('credentials saved in the UI', function () {
+    function billComCredentialsSavedInDatabaseOnly(): void
+    {
+        config(['clockwork.bill_com.username' => '', 'clockwork.bill_com.password' => '', 'clockwork.bill_com.org_id' => '', 'clockwork.bill_com.dev_key' => '', 'clockwork.bill_com.enabled' => false]);
+        $resolver = app(CredentialResolver::class);
+        foreach (['username' => 'api-user', 'password' => 'secret', 'org_id' => 'org-1', 'dev_key' => 'dev-1', 'enabled' => '1'] as $key => $value) {
+            $resolver->put("bill_com.{$key}", $value);
+        }
+    }
+
+    it('runs the care plan sync with credentials saved in the database and none in .env', function () {
+        billComCredentialsSavedInDatabaseOnly();
+        $client = Mockery::mock(BillComClient::class);
+        $client->shouldReceive('items')->andReturnUsing(function () {
+            yield ['id' => 'item-care-1', 'name' => 'Care Plan - Monthly'];
+        });
+        $client->shouldReceive('invoicesSince')->andReturnUsing(function () {
+            yield ['customerId' => '0cuX', 'invoiceNumber' => 'INV-1', 'invoiceDate' => '2026-11-01', 'invoiceLineItems' => [['itemId' => 'item-care-1', 'description' => 'Care plan for paid.example.com']]];
+        });
+        $this->app->instance(BillComClient::class, $client);
+
+        $this->actingAs(User::factory()->create())
+            ->post(route('settings.bill-com.run-care-plan-sync'))
+            ->assertSessionHas('bill_com_status', fn (string $m) => str_starts_with($m, 'Care plan sync complete'));
+    });
+
+    it('lets the nightly syncs run when Bill.com was switched on in the UI', function () {
+        billComCredentialsSavedInDatabaseOnly();
+
+        foreach (['clockwork:sync-bill-customers', 'clockwork:sync-bill-care-plans'] as $command) {
+            $event = collect(app(Schedule::class)->events())->first(fn (Event $e) => str_ends_with((string) $e->command, $command));
+            expect($event)->not->toBeNull()
+                ->and($event->filtersPass(app()))->toBeTrue();
+        }
     });
 });

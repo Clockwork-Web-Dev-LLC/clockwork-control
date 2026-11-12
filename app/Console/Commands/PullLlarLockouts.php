@@ -9,6 +9,7 @@ use App\Models\Site;
 use App\Services\Chat\ChatNotifier;
 use App\Services\Fail2ban\Fail2banClient;
 use App\Services\Fail2ban\IgnoreIpMatcher;
+use App\Services\Fail2ban\SiteReportedIpFilter;
 use App\Services\Ingest\IngestScheduleGate;
 use App\Services\Llar\LlarLockoutPuller;
 use Illuminate\Console\Command;
@@ -62,7 +63,7 @@ class PullLlarLockouts extends Command
         foreach ($serverlessSites as $site) {
             $totals['sites']++;
             // Serverless sites (e.g. Pressable) have no fail2ban server, so auto_ban is always false.
-            $this->pullForSite(null, $site, $puller, $fail2ban, $ignoreMatcher, false, $dryRun, $chat, $totals);
+            $this->pullForSiteSafely(null, $site, $puller, $fail2ban, $ignoreMatcher, false, $dryRun, $chat, $totals);
         }
 
         $msg = sprintf(
@@ -154,7 +155,7 @@ class PullLlarLockouts extends Command
         /** @var Site $site */
         foreach ($sites as $site) {
             $stats['sites']++;
-            $this->pullForSite($server, $site, $puller, $fail2ban, $ignoreMatcher, $autoBan, $dryRun, $chat, $stats);
+            $this->pullForSiteSafely($server, $site, $puller, $fail2ban, $ignoreMatcher, $autoBan, $dryRun, $chat, $stats);
         }
 
         if (! $dryRun) {
@@ -162,6 +163,35 @@ class PullLlarLockouts extends Command
         }
 
         return $stats;
+    }
+
+    /**
+     * One site's failure (bad data, a DB error writing its rows) must not stop
+     * the pull for every site after it, on every run.
+     *
+     * @param  array<string, int>  $stats
+     */
+    private function pullForSiteSafely(
+        ?Server $server,
+        Site $site,
+        LlarLockoutPuller $puller,
+        Fail2banClient $fail2ban,
+        IgnoreIpMatcher $ignoreMatcher,
+        bool $autoBan,
+        bool $dryRun,
+        ChatNotifier $chat,
+        array &$stats,
+    ): void {
+        try {
+            $this->pullForSite($server, $site, $puller, $fail2ban, $ignoreMatcher, $autoBan, $dryRun, $chat, $stats);
+        } catch (\Throwable $e) {
+            $stats['errors']++;
+            Log::warning('llar.pull.site_aborted', [
+                'server' => $server?->name,
+                'site' => $site->domain,
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     /**
@@ -193,6 +223,8 @@ class PullLlarLockouts extends Command
             return;
         }
 
+        $lockouts = app(SiteReportedIpFilter::class)->filter($lockouts, $site, 'llar');
+
         foreach ($lockouts as $lockout) {
             $stats['lockouts']++;
 
@@ -211,7 +243,19 @@ class PullLlarLockouts extends Command
                 continue;
             }
 
-            $action = $this->processLockout($server, $site, $lockout, $autoBan, $dryRun, $fail2ban, $chat, $stats);
+            try {
+                $action = $this->processLockout($server, $site, $lockout, $autoBan, $dryRun, $fail2ban, $chat, $stats);
+            } catch (\Throwable $e) {
+                $stats['errors']++;
+                Log::warning('llar.lockout.failed', [
+                    'server' => $serverName,
+                    'site' => $site->domain,
+                    'ip' => $lockout['ip'],
+                    'error' => $e->getMessage(),
+                ]);
+
+                continue;
+            }
 
             // activeLockouts() returns every lockout still active on the
             // site, not just new ones — logging unconditionally here
@@ -289,6 +333,7 @@ class PullLlarLockouts extends Command
             ->whereIn('status', [
                 ReviewQueueEntry::STATUS_PENDING,
                 ReviewQueueEntry::STATUS_QUEUED_FOR_BAN,
+                ReviewQueueEntry::STATUS_PROCESSING,
             ])
             ->first();
 
@@ -336,8 +381,8 @@ class PullLlarLockouts extends Command
                 'llm_reasoning' => null,
                 'decision' => BlockedIp::DECISION_AUTO,
                 'decided_by' => 'llar-auto',
-                'banned_at' => Carbon::now(),
-                'expires_at' => null,
+                'banned_at' => $bannedAt = Carbon::now(),
+                'expires_at' => Fail2banClient::banExpiresAt($bannedAt),
                 'unbanned_at' => null,
             ]);
 
@@ -375,6 +420,7 @@ class PullLlarLockouts extends Command
                 'source_table' => $lockout['source_table'],
                 'site_domain' => $site->domain,
                 'occurrences' => 1,
+                'event_keys' => [ReviewQueueEntry::lockoutEventKey($site->id, $lockout['unlock_at'])],
                 'sites_seen' => [$site->domain],
                 'first_seen_at' => Carbon::now()->toIso8601String(),
                 'last_seen_at' => Carbon::now()->toIso8601String(),
@@ -388,8 +434,12 @@ class PullLlarLockouts extends Command
      */
     private function bumpExistingEntry(ReviewQueueEntry $entry, Site $site, array $lockout): void
     {
-        $evidence = $entry->evidence ?? [];
-        $evidence['occurrences'] = (int) ($evidence['occurrences'] ?? 1) + 1;
+        // Only a lockout with a new unlock time (or on another site) is a new
+        // event; the same still-active lockout comes back on every pull.
+        $evidence = ReviewQueueEntry::withLockoutEvent(
+            $entry->evidence ?? [],
+            ReviewQueueEntry::lockoutEventKey($site->id, $lockout['unlock_at']),
+        );
 
         $sites = $evidence['sites_seen'] ?? [];
         if (! in_array($site->domain, $sites, true)) {

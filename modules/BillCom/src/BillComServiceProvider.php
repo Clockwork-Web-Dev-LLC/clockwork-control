@@ -99,16 +99,20 @@ class BillComServiceProvider extends ModuleServiceProvider
         // of the security scan window (02:00/02:30) and the morning ingest
         // window (03:00+). Read-only sync; flips care_plan_enabled based on
         // actual invoicing reality. Disabled until CLOCKWORK_BILL_COM_ENABLED=true.
+        // Gated on the same source as the nav and the client: the database
+        // first (switched on in the UI), .env as the fallback.
+        $enabled = fn () => (bool) $this->app->make(CredentialResolver::class)->get('bill_com.enabled', false);
+
         $schedule->command('clockwork:sync-bill-customers')
             ->dailyAt('01:00')
-            ->when(fn () => (bool) config('clockwork.bill_com.enabled'))
+            ->when($enabled)
             ->withoutOverlapping(30)
             ->onOneServer()
             ->runInBackground();
 
         $schedule->command('clockwork:sync-bill-care-plans')
             ->dailyAt('01:30')
-            ->when(fn () => (bool) config('clockwork.bill_com.enabled'))
+            ->when($enabled)
             ->withoutOverlapping(30)
             ->onOneServer()
             ->runInBackground();

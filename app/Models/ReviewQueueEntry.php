@@ -40,6 +40,11 @@ class ReviewQueueEntry extends Model
     // to grab.
     public const STATUS_QUEUED_FOR_BAN = 'queued_for_ban';
 
+    // Claimed by one clockwork:process-pending-bans run that is issuing the
+    // ban right now. Overlapping runs skip it; a claim older than
+    // ProcessPendingBans::STALE_CLAIM_MINUTES (a crashed run) is re-claimed.
+    public const STATUS_PROCESSING = 'processing';
+
     public const STATUS_APPROVED = 'approved';
 
     public const STATUS_DISMISSED = 'dismissed';
@@ -86,6 +91,75 @@ class ReviewQueueEntry extends Model
             'evidence' => 'array',
             'decided_at' => 'datetime',
         ];
+    }
+
+    /** How many distinct lockout event keys an entry remembers (oldest dropped first). */
+    public const MAX_EVENT_KEYS = 100;
+
+    /**
+     * Identify one lockout event as reported by a site. The pullers return
+     * every lockout that is *still active* on every pull, so the same
+     * lockout is seen again and again until it expires; only a new expiry
+     * timestamp (or a different site) is a new event.
+     */
+    public static function lockoutEventKey(?int $siteId, ?\DateTimeInterface $expiresAt, string $qualifier = ''): string
+    {
+        return implode('|', [
+            (string) $siteId,
+            $expiresAt ? (string) $expiresAt->getTimestamp() : 'none',
+            $qualifier,
+        ]);
+    }
+
+    /**
+     * Fold one sighting into an entry's evidence. `occurrences` only grows
+     * when $eventKey has not been seen before, so it counts distinct
+     * lockouts rather than how many pulls happened while one was active.
+     *
+     * @param  array<string, mixed>  $evidence
+     * @return array<string, mixed>
+     */
+    public static function withLockoutEvent(array $evidence, string $eventKey): array
+    {
+        $keys = $evidence['event_keys'] ?? null;
+
+        if (! is_array($keys)) {
+            // Entries written before event keys were tracked counted every
+            // pull, so their occurrences can't be trusted. Start over from
+            // this sighting.
+            $evidence['event_keys'] = [$eventKey];
+            $evidence['occurrences'] = 1;
+
+            return $evidence;
+        }
+
+        if (in_array($eventKey, $keys, true)) {
+            return $evidence;
+        }
+
+        $keys[] = $eventKey;
+        $evidence['event_keys'] = array_values(array_slice($keys, -self::MAX_EVENT_KEYS));
+        $evidence['occurrences'] = (int) ($evidence['occurrences'] ?? 1) + 1;
+
+        return $evidence;
+    }
+
+    /**
+     * Number of distinct lockout events behind this entry — what the
+     * repeat-offender threshold is measured against. An entry with no
+     * event keys (written before they were tracked, or created by hand)
+     * counts as one event, because its occurrences counter may just be
+     * the number of pulls that saw a single lockout.
+     */
+    public function distinctLockoutEvents(): int
+    {
+        $evidence = $this->evidence ?? [];
+
+        if (! is_array($evidence['event_keys'] ?? null)) {
+            return 1;
+        }
+
+        return max(1, (int) ($evidence['occurrences'] ?? count($evidence['event_keys'])));
     }
 
     public function server(): BelongsTo

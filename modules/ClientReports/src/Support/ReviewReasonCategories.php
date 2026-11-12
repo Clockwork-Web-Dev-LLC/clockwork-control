@@ -17,6 +17,9 @@ final class ReviewReasonCategories
 {
     public const FIRST_REPORT = 'first_report';
 
+    /** Who the report goes to needs checking (ClientReportSchedule::REVIEW_*). */
+    public const RECIPIENTS = 'recipients';
+
     public const MALWARE = 'malware';
 
     public const VULNERABILITIES = 'vulnerabilities';
@@ -38,6 +41,7 @@ final class ReviewReasonCategories
     /** @var array<string, array{label: string, short: string, icon: string, tab: ?string}> */
     private const META = [
         self::FIRST_REPORT => ['label' => 'First report', 'short' => 'First report', 'icon' => 'fa-flag', 'tab' => null],
+        self::RECIPIENTS => ['label' => 'Recipients', 'short' => 'Recipients', 'icon' => 'fa-at', 'tab' => null],
         self::MALWARE => ['label' => 'Malware & core files', 'short' => 'Malware', 'icon' => 'fa-bug', 'tab' => 'security'],
         self::VULNERABILITIES => ['label' => 'Vulnerable plugins', 'short' => 'Vulnerability', 'icon' => 'fa-shield-halved', 'tab' => 'updates'],
         self::UPDATES => ['label' => 'Updates', 'short' => 'Updates', 'icon' => 'fa-arrows-rotate', 'tab' => 'updates'],
@@ -59,6 +63,7 @@ final class ReviewReasonCategories
      */
     private const RULES = [
         ['/first report from this schedule/i', self::FIRST_REPORT],
+        ['/client\'s contact addresses|report recipients/i', self::RECIPIENTS],
         ['/companion .*(reported|snapshot)/i', self::UPDATES],
         ['/vulnerab/i', self::VULNERABILITIES],
         ['/malware|blocklist|core[- ]file/i', self::MALWARE],

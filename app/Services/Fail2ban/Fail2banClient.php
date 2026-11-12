@@ -4,10 +4,31 @@ namespace App\Services\Fail2ban;
 
 use App\Models\Server;
 use App\Services\Ssh\SshClient;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Carbon;
 use RuntimeException;
 
 class Fail2banClient
 {
+    /**
+     * How long the `clockwork` jail keeps a ban, in seconds. Must match the
+     * `bantime` line Fail2banProvisioner writes into jail.d/clockwork.local.
+     * `fail2ban-client set clockwork banip` takes no per-ban duration, so
+     * every ban we issue is released by the daemon after exactly this long,
+     * whatever we record. Every blocked_ips row for a fail2ban ban therefore
+     * gets expires_at = banned_at + this, or the dashboard and the
+     * "already banned" checks would keep treating a released ban as live.
+     */
+    public const JAIL_BANTIME_SECONDS = 86400;
+
+    /**
+     * When a ban issued at $bannedAt is released by the jail.
+     */
+    public static function banExpiresAt(?CarbonInterface $bannedAt = null): Carbon
+    {
+        return Carbon::instance($bannedAt ?? Carbon::now())->addSeconds(self::JAIL_BANTIME_SECONDS);
+    }
+
     public function __construct(
         protected SshClient $ssh,
         protected IgnoreIpMatcher $ignoreMatcher,

@@ -2,6 +2,7 @@
 
 namespace App\Services\Ssl;
 
+use App\Support\SsrfGuard;
 use Carbon\CarbonImmutable;
 use Throwable;
 
@@ -26,6 +27,13 @@ class LiveCertProbe
     public function expiryFor(string $domain): ?CarbonImmutable
     {
         try {
+            // The domain comes from a site record, so it is checked like any
+            // other outbound target, and the socket goes to the address that
+            // was checked (SNI and peer_name still carry the domain) rather
+            // than to whatever the name resolves to a moment later.
+            $ips = SsrfGuard::assertPublic('https://'.$domain.'/');
+            $target = $ips === [] ? $domain : (str_contains($ips[0], ':') ? '['.$ips[0].']' : $ips[0]);
+
             $context = stream_context_create([
                 'ssl' => [
                     'capture_peer_cert' => true,
@@ -37,7 +45,7 @@ class LiveCertProbe
             ]);
 
             $stream = @stream_socket_client(
-                "ssl://{$domain}:443",
+                "ssl://{$target}:443",
                 $errno,
                 $errstr,
                 $this->timeoutSeconds,

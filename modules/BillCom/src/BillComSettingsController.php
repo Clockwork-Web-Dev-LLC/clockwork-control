@@ -5,6 +5,7 @@ namespace Modules\BillCom;
 use App\Http\Controllers\Controller;
 use App\Models\ActionLog;
 use App\Models\Site;
+use App\Support\CredentialResolver;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\View\View;
 use Throwable;
@@ -23,10 +24,19 @@ use Throwable;
  */
 class BillComSettingsController extends Controller
 {
+    /**
+     * Credentials saved in the UI live in the database; .env is only the
+     * fallback. Reading config() alone said "not configured" (and refused
+     * to run) for credentials the client itself was using from the UI.
+     */
+    public function __construct(
+        private readonly CredentialResolver $credentials,
+    ) {}
+
     public function index(): View
     {
         $configured = $this->credentialsConfigured();
-        $enabled = (bool) config('clockwork.bill_com.enabled', false);
+        $enabled = (bool) $this->credentials->get('bill_com.enabled', false);
 
         $lastRun = ActionLog::query()
             ->where('action_type', ActionLog::TYPE_BILL_COM_SYNC)
@@ -61,7 +71,7 @@ class BillComSettingsController extends Controller
     public function runCustomerSync(BillComClient $client): RedirectResponse
     {
         if (! $this->credentialsConfigured()) {
-            return back()->with('bill_com_error', 'Bill.com credentials are not configured. Set CLOCKWORK_BILL_COM_* in .env first.');
+            return back()->with('bill_com_error', 'Bill.com credentials are not configured. Save them under Settings or set CLOCKWORK_BILL_COM_* in .env first.');
         }
 
         try {
@@ -83,7 +93,7 @@ class BillComSettingsController extends Controller
     public function runCarePlanSync(BillComClient $client): RedirectResponse
     {
         if (! $this->credentialsConfigured()) {
-            return back()->with('bill_com_error', 'Bill.com credentials are not configured. Set CLOCKWORK_BILL_COM_* in .env first.');
+            return back()->with('bill_com_error', 'Bill.com credentials are not configured. Save them under Settings or set CLOCKWORK_BILL_COM_* in .env first.');
         }
 
         try {
@@ -106,7 +116,7 @@ class BillComSettingsController extends Controller
     private function credentialsConfigured(): bool
     {
         foreach (['username', 'password', 'org_id', 'dev_key'] as $key) {
-            if (empty(config("clockwork.bill_com.{$key}"))) {
+            if (empty($this->credentials->get("bill_com.{$key}"))) {
                 return false;
             }
         }

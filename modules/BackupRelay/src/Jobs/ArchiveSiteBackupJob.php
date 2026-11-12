@@ -103,10 +103,11 @@ class ArchiveSiteBackupJob implements ShouldQueue
         $destinationKey = $this->destinationKey($adapter, $site, $ref);
 
         $disk = Storage::disk($uploader->diskName());
-        if ($this->objectExists($disk, $destinationKey)) {
+        if ($this->objectExists($disk, $destinationKey) && ! $this->discardIfEmpty($disk, $destinationKey, $site)) {
             // Direct-to-S3: a leftover object from a timed-out HMAC request is
             // success — mark archived so retries do not mint a second key.
             // Host-stream adapters keep the previous skip (already uploaded).
+            // An empty leftover was deleted above and is uploaded again.
             if ($adapter instanceof DirectS3BackupRelayAdapter) {
                 $this->markArchived($site, [
                     'size_bytes' => $this->objectSize($disk, $destinationKey),
@@ -147,7 +148,7 @@ class ArchiveSiteBackupJob implements ShouldQueue
                 $maxChecks = ($isGatewayTimeout && ! app()->runningUnitTests()) ? 6 : 1;
 
                 for ($attempt = 1; $attempt <= $maxChecks; $attempt++) {
-                    if ($this->objectExists($disk, $destinationKey)) {
+                    if ($this->objectExists($disk, $destinationKey) && ($this->objectSize($disk, $destinationKey) ?? 0) > 0) {
                         $this->markArchived($site, [
                             'size_bytes' => $this->objectSize($disk, $destinationKey),
                             'sha256' => $directResult['sha256'] ?? null,
@@ -165,8 +166,14 @@ class ArchiveSiteBackupJob implements ShouldQueue
                 throw new RuntimeException("BackupRelay: Failed direct backup for {$site->domain}: {$errorMsg}");
             }
 
+            // The site saying ok:true is not proof the object landed. Every
+            // archive marked here becomes a site_backups row, and the client
+            // report says that day was backed up off-site, so check it is
+            // really there, non-empty, and the size the site sent.
+            $storedBytes = $this->requireStoredObject($disk, $destinationKey, $site, $ref, isset($directResult['size_bytes']) ? (int) $directResult['size_bytes'] : null);
+
             $this->markArchived($site, [
-                'size_bytes' => $directResult['size_bytes'] ?? null,
+                'size_bytes' => $storedBytes,
                 'sha256' => $directResult['sha256'] ?? null,
                 'manifest' => $directResult['manifest'] ?? null,
             ], $disk, $destinationKey);
@@ -192,15 +199,13 @@ class ArchiveSiteBackupJob implements ShouldQueue
                 }
             }
 
-            $uploadedBytes = $this->objectSize($disk, $destinationKey);
-            if ($uploadedBytes !== null && $uploadedBytes <= 0) {
-                try {
-                    $disk->delete($destinationKey);
-                } catch (Throwable) {
-                    // Best-effort cleanup of empty object
-                }
-                throw new RuntimeException("BackupRelay: Refusing to archive empty (0-byte) backup stream for {$site->domain} ({$ref->externalId}).");
-            }
+            // A download that stalls past the stream timeout ends early
+            // without an error, so a truncated copy would otherwise be
+            // stored as the backup. Only SpinupWP reports the source's exact
+            // size (its S3 listing); Pressable's is parsed from a rounded,
+            // human-readable title and can't be compared byte for byte.
+            $expectedBytes = $ref->provider === Site::HOSTING_PROVIDER_SPINUPWP ? $ref->sizeBytes : null;
+            $uploadedBytes = $this->requireStoredObject($disk, $destinationKey, $site, $ref, $expectedBytes);
 
             $this->markArchived($site, [
                 'size_bytes' => $uploadedBytes,
@@ -310,6 +315,66 @@ class ArchiveSiteBackupJob implements ShouldQueue
         } catch (Throwable $e) {
             Log::warning("BackupRelay: Failed creating SiteBackup record for {$site->domain}: {$e->getMessage()}");
         }
+    }
+
+    /**
+     * The archived object's size, after checking it exists, is not empty
+     * and, when the source said how big it is, matches that. Otherwise the
+     * object is deleted (so a retry uploads it again rather than treating
+     * the bad copy as done) and the archive fails.
+     */
+    private function requireStoredObject(mixed $disk, string $destinationKey, Site $site, BackupRef $ref, ?int $expectedBytes): int
+    {
+        $problem = null;
+        $size = null;
+        if (! $this->objectExists($disk, $destinationKey)) {
+            $problem = 'the object is not in storage';
+        } else {
+            $size = $this->objectSize($disk, $destinationKey);
+            if ($size === null) {
+                $problem = 'its size could not be read';
+            } elseif ($size <= 0) {
+                $problem = 'it is empty (0 bytes)';
+            } elseif ($expectedBytes !== null && $expectedBytes > 0 && $size !== $expectedBytes) {
+                $problem = "it is {$size} bytes but the source reported {$expectedBytes} (incomplete transfer)";
+            }
+        }
+
+        if ($problem === null && $size !== null) {
+            return $size;
+        }
+
+        if ($size !== null) {
+            try {
+                $disk->delete($destinationKey);
+            } catch (Throwable) {
+                // Best-effort cleanup; the next run checks the object again.
+            }
+        }
+
+        throw new RuntimeException("BackupRelay: Refusing to mark {$site->domain} ({$ref->externalId}) archived: {$problem} at {$destinationKey}.");
+    }
+
+    /**
+     * Delete an empty object left at the destination (a failed earlier
+     * upload), so it is uploaded again instead of counting as a backup.
+     *
+     * @return bool whether it was empty and removed
+     */
+    private function discardIfEmpty(mixed $disk, string $destinationKey, Site $site): bool
+    {
+        if (($this->objectSize($disk, $destinationKey) ?? 1) > 0) {
+            return false;
+        }
+
+        try {
+            $disk->delete($destinationKey);
+        } catch (Throwable) {
+            // Best-effort; requireStoredObject() still refuses an empty one.
+        }
+        Log::warning("BackupRelay: Removed an empty leftover object {$destinationKey} for {$site->domain}; uploading again.");
+
+        return true;
     }
 
     /**

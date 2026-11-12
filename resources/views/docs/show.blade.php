@@ -68,17 +68,26 @@
                         <div class="flex-1 min-w-0">
                             <div class="font-bold text-[var(--color-ink-strong)] text-sm mb-0.5">This documentation may be out of date.</div>
                             <p class="text-xs sm:text-sm text-[var(--color-ink-muted)] leading-relaxed">
+                                @php $deadTracks = $staleness['dead_tracks'] ?? []; @endphp
                                 @if ($staleness['days_behind'] !== null && $staleness['days_behind'] > 0)
                                     Code in the tracked area changed
                                     <strong class="text-[var(--color-ink-strong)]">{{ $staleness['days_behind'] }} {{ $staleness['days_behind'] === 1 ? 'day' : 'days' }}</strong>
                                     after this doc's last update
-                                @else
+                                    @if ($staleness['latest_code_commit'])
+                                        (latest commit <span class="font-data font-medium">{{ $staleness['latest_code_commit']->format('M j, Y') }}</span>).
+                                    @else
+                                        .
+                                    @endif
+                                @elseif ($staleness['days_behind'] === null && $staleness['latest_code_commit'])
                                     The doc has no <code class="font-data text-xs px-1 py-0.2 rounded bg-[var(--color-surface)] border border-[var(--color-border)]">updated:</code> date but tracks code that has commits
-                                @endif
-                                @if ($staleness['latest_code_commit'])
                                     (latest commit <span class="font-data font-medium">{{ $staleness['latest_code_commit']->format('M j, Y') }}</span>).
-                                @else
-                                    .
+                                @endif
+                                @if ($deadTracks !== [])
+                                    It tracks code that no longer exists at
+                                    @foreach ($deadTracks as $t)
+                                        <code class="font-data text-[11px] px-1.5 py-0.5 rounded bg-[var(--color-surface)] border border-[var(--color-border)] text-[var(--color-ink-strong)]">{{ $t }}</code>@if (! $loop->last), @endif
+                                    @endforeach
+                                    &mdash; it was moved, renamed or removed.
                                 @endif
                             </p>
                             <div class="text-[11px] text-[var(--color-ink-muted)] mt-2 flex items-center gap-1.5 flex-wrap">

@@ -21,27 +21,23 @@ describe('TelemetryPayloadBuilder', function () {
             'schema_version',
             'install_id',
             'sent_at',
-            'sites_count',
-            'servers_count',
             'sites_count_bucket',
             'servers_count_bucket',
             'modules_enabled',
-            'module_site_counts',
-            'module_server_counts',
+            'module_site_count_buckets',
+            'module_server_count_buckets',
         ];
 
         expect(array_keys($payload))->toEqualCanonicalizing($allowedKeys)
-            ->and($payload['schema_version'])->toBe(1)
+            ->and($payload['schema_version'])->toBe(2)
             ->and($payload['install_id'])->toBeString()->not->toBeEmpty()
             ->and($payload['sent_at'])->toBeString()->not->toBeEmpty()
-            ->and($payload['sites_count'])->toBeInt()
-            ->and($payload['servers_count'])->toBeInt()
             ->and($payload['sites_count_bucket'])->toBeIn(['0', '1-5', '6-25', '26-100', '101-500', '500+'])
             ->and($payload['servers_count_bucket'])->toBeIn(['0', '1-5', '6-25', '26-100', '101-500', '500+'])
             ->and($payload)->not->toHaveKey('hosting_provider_mix')
             ->and($payload['modules_enabled'])->toBeArray()
-            ->and($payload['module_site_counts'])->toBeArray()
-            ->and($payload['module_server_counts'])->toBeArray();
+            ->and($payload['module_site_count_buckets'])->toBeArray()
+            ->and($payload['module_server_count_buckets'])->toBeArray();
     });
 
     it('persists and reuses the install_id across multiple build calls', function () {
@@ -100,7 +96,7 @@ describe('TelemetryPayloadBuilder', function () {
             ->and($payload['modules_enabled'])->not->toContain('disabled_module');
     });
 
-    it('calculates exact server and site counts separately for active modules', function () {
+    it('sends per-module counts only as ranges, and keeps exact counts for the local breakdown', function () {
         $server = Server::factory()->create([
             'provider' => 'digitalocean',
         ]);
@@ -140,13 +136,19 @@ describe('TelemetryPayloadBuilder', function () {
         $builder = new TelemetryPayloadBuilder($settings);
         $payload = $builder->build();
 
-        expect($payload['sites_count'])->toBe(2)
-            ->and($payload['servers_count'])->toBe(1)
-            ->and($payload['module_server_counts'])->toHaveKey('digitalocean', 1)
-            ->and($payload['module_server_counts'])->not->toHaveKey('spinupwp')
-            ->and($payload['module_site_counts'])->toHaveKey('digitalocean', 1)
-            ->and($payload['module_site_counts'])->toHaveKey('spinupwp', 1)
-            ->and($payload['module_site_counts'])->toHaveKey('backup-relay', 1);
+        expect($payload)->not->toHaveKey('sites_count')
+            ->and($payload)->not->toHaveKey('servers_count')
+            ->and($payload['sites_count_bucket'])->toBe('1-5')
+            ->and($payload['servers_count_bucket'])->toBe('1-5')
+            ->and($payload['module_server_count_buckets'])->toBe(['digitalocean' => '1-5'])
+            ->and($payload['module_site_count_buckets'])->toBe(['backup-relay' => '1-5', 'digitalocean' => '1-5', 'spinupwp' => '1-5']);
+
+        // Apart from the schema version, no number leaves the install.
+        array_walk_recursive($payload, function ($value, $key) {
+            if ($key !== 'schema_version') {
+                expect($value)->not->toBeInt();
+            }
+        });
 
         $breakdown = $builder->moduleBreakdown();
         $doRow = collect($breakdown)->firstWhere('id', 'digitalocean');

@@ -12,6 +12,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\View\View;
+use Modules\EmailAuth\Models\EmailAuthCheck;
 use Modules\EmailAuth\Models\EmailAuthDomain;
 use Modules\EmailAuth\Services\EmailAuthScanner;
 
@@ -202,6 +203,10 @@ class EmailAuthController extends Controller
                 'ok' => true,
                 'check' => $check,
             ]);
+        }
+
+        if ($check->overall_status === EmailAuthCheck::STATUS_UNKNOWN) {
+            return back()->with('error', "Couldn't check {$apex}: {$check->error} The previous result was kept; try again in a few minutes.");
         }
 
         return back()->with('status', "Scanned email authentication for {$apex}: ".strtoupper($check->overall_status).'.');
