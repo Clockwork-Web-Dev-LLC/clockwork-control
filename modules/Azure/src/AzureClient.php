@@ -196,7 +196,12 @@ class AzureClient
             usleep($this->delayMs * 1000);
         }
 
-        $response = $this->client()->get($path, $query);
+        // No query option at all when there is none: Guzzle replaces the
+        // URL's own query string with the `query` option, so passing [] for a
+        // nextLink (which carries api-version and $skiptoken) drops both.
+        $response = $query === []
+            ? $this->client()->get($path)
+            : $this->client()->get($path, $query);
 
         if ($response->failed()) {
             throw new RuntimeException(
