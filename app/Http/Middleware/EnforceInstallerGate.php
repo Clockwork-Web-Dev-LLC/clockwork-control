@@ -64,21 +64,53 @@ class EnforceInstallerGate
         return file_exists(static::sentinelPath());
     }
 
+    public const DB_POPULATED = 'populated';
+
+    public const DB_EMPTY = 'empty';
+
+    public const DB_UNREACHABLE = 'unreachable';
+
     /**
      * Check if the database contains existing active user accounts.
      */
     public static function hasExistingDatabase(): bool
     {
-        try {
-            if (empty(config('app.key'))) {
-                return false;
-            }
+        return static::databaseState() === self::DB_POPULATED;
+    }
 
-            return Schema::hasTable('users')
-                && User::query()->whereNull('revoked_at')->exists();
-        } catch (\Throwable) {
-            return false;
+    /**
+     * Whether the configured database has active users (populated), is
+     * reachable without them (empty — a fresh install), or could not be
+     * queried at all (unreachable).
+     */
+    public static function databaseState(): string
+    {
+        if (empty(config('app.key'))) {
+            return self::DB_EMPTY;
         }
+
+        try {
+            return Schema::hasTable('users') && User::query()->whereNull('revoked_at')->exists()
+                ? self::DB_POPULATED
+                : self::DB_EMPTY;
+        } catch (\Throwable) {
+            return self::DB_UNREACHABLE;
+        }
+    }
+
+    /**
+     * True when the environment has been configured past a fresh checkout,
+     * so it should be treated as installed even when the sentinel file is
+     * gone and the database cannot be reached to prove it. A fresh checkout
+     * runs on .env.example: file sessions and cache, and an empty
+     * DB_PASSWORD. The web installer switches sessions and cache to the
+     * database, and a real MySQL install has a password.
+     */
+    public static function environmentLooksInstalled(): bool
+    {
+        return config('session.driver') === 'database'
+            || config('cache.default') === 'database'
+            || (string) config('database.connections.mysql.password', '') !== '';
     }
 
     /**
@@ -127,10 +159,13 @@ class EnforceInstallerGate
         // reopened the installer via the CLI sentinel (storage/installer_reopened),
         // automatically seal the gate with the sentinel and deny unauthenticated access
         // to the installer wizard.
+        $reopened = file_exists(storage_path('installer_reopened'));
+        $databaseState = static::$fakeInstalled === null ? static::databaseState() : self::DB_EMPTY;
+
         if (
             static::$fakeInstalled === null &&
-            static::hasExistingDatabase() &&
-            ! file_exists(storage_path('installer_reopened'))
+            $databaseState === self::DB_POPULATED &&
+            ! $reopened
         ) {
             static::writeSentinel([
                 'auto_healed' => true,
@@ -142,6 +177,20 @@ class EnforceInstallerGate
             }
 
             return $next($request);
+        }
+
+        // Fail closed: with storage/installed missing and the database down we
+        // cannot tell an installed app from a fresh one, and opening the
+        // unauthenticated installer on an installed app would let anyone
+        // re-point it at their own database and admin account. Only an
+        // environment that still looks like a fresh checkout gets the
+        // installer; an operator can always reopen it from the CLI.
+        if ($databaseState === self::DB_UNREACHABLE && static::environmentLooksInstalled() && ! $reopened) {
+            return response()->view('install.error', [
+                'message' => 'Clockwork Control cannot reach its database. The installer stays locked while the '
+                    .'database is unavailable; restore the database connection, or run '
+                    .'`php artisan clockwork:installer:reopen` on the server to reinstall deliberately.',
+            ], 503);
         }
 
         // If reopened via CLI (`clockwork:installer:reopen`), enforce the one-time

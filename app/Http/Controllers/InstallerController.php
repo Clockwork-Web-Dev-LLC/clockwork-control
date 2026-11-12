@@ -144,6 +144,11 @@ class InstallerController extends Controller
         ],
     ];
 
+    /**
+     * Minimum PHP version, kept in step with composer.json's "php" constraint.
+     */
+    public const MIN_PHP_VERSION = '8.4.0';
+
     public function __construct(
         protected UserProvisioner $userProvisioner,
         protected InstallerEnvWriter $envWriter,
@@ -159,7 +164,8 @@ class InstallerController extends Controller
         }
 
         $phpVersion = PHP_VERSION;
-        $phpOk = version_compare($phpVersion, '8.2.0', '>=');
+        // Must match the "php" constraint in composer.json.
+        $phpOk = version_compare($phpVersion, self::MIN_PHP_VERSION, '>=');
 
         $extensions = [
             'pdo' => extension_loaded('pdo'),
@@ -202,8 +208,10 @@ class InstallerController extends Controller
             'port' => ! empty($saved['port']) ? (string) $saved['port'] : (string) config('database.connections.mysql.port', 3306),
             'database' => ! empty($saved['database']) ? $saved['database'] : (string) config('database.connections.mysql.database', 'clockwork'),
             'username' => ! empty($saved['username']) ? $saved['username'] : (string) config('database.connections.mysql.username', 'root'),
-            // Never echo live .env DB_PASSWORD into the HTML response on initial page load.
-            'password' => array_key_exists('password', $saved) && $saved['password'] !== null ? (string) $saved['password'] : '',
+            // Never echo a password into the page. A blank field keeps the
+            // one already entered in this wizard or set in .env.
+            'password' => '',
+            'password_set' => $this->existingDatabasePassword($request) !== '',
         ];
 
         return view('install.database', [
@@ -229,7 +237,7 @@ class InstallerController extends Controller
         $port = (int) $validated['port'];
         $database = $validated['database'];
         $username = $validated['username'];
-        $password = $validated['password'] ?? '';
+        $password = ($validated['password'] ?? '') !== '' ? (string) $validated['password'] : $this->existingDatabasePassword($request);
 
         try {
             $dsn = "mysql:host={$host};port={$port};dbname={$database};charset=utf8mb4";
@@ -269,6 +277,12 @@ class InstallerController extends Controller
             'username' => ['required', 'string', 'max:128'],
             'password' => ['nullable', 'string', 'max:512'],
         ]);
+
+        // Blank keeps the existing password (re-running a reopened installer
+        // must not wipe DB_PASSWORD).
+        if (($validated['password'] ?? '') === '') {
+            $validated['password'] = $this->existingDatabasePassword($request);
+        }
 
         $request->session()->put('install.wizard.database', $validated);
 
@@ -323,8 +337,10 @@ class InstallerController extends Controller
             'host' => ! empty($saved['host']) ? $saved['host'] : (string) config('mail.mailers.smtp.host', '127.0.0.1'),
             'port' => ! empty($saved['port']) ? (string) $saved['port'] : (string) config('mail.mailers.smtp.port', 587),
             'username' => ! empty($saved['username']) ? $saved['username'] : (string) config('mail.mailers.smtp.username', ''),
-            // Never echo live .env MAIL_PASSWORD into the HTML response on initial page load.
-            'password' => ! empty($saved['password']) ? $saved['password'] : '',
+            // Never echo a password into the page. A blank field keeps the
+            // one already entered in this wizard or set in .env.
+            'password' => '',
+            'password_set' => $this->existingMailPassword($request) !== '',
             'from_address' => ! empty($saved['from_address']) ? $saved['from_address'] : (string) config('mail.from.address', 'hello@example.com'),
             'from_name' => ! empty($saved['from_name']) ? $saved['from_name'] : (string) config('mail.from.name', 'Clockwork Control'),
             'skipped' => $isSkipped,
@@ -384,6 +400,12 @@ class InstallerController extends Controller
             'from_name' => ['required', 'string', 'max:120'],
         ]);
 
+        // Blank keeps the existing password (re-running a reopened installer
+        // must not wipe MAIL_PASSWORD).
+        if (($validated['password'] ?? '') === '') {
+            $validated['password'] = $this->existingMailPassword($request);
+        }
+
         $validated['skipped'] = false;
         $request->session()->put('install.wizard.mail', $validated);
 
@@ -408,12 +430,14 @@ class InstallerController extends Controller
         $saved = (array) $request->session()->get('install.wizard.google', []);
 
         $clientId = ! empty($saved['client_id']) ? $saved['client_id'] : (string) config('services.google.client_id', '');
-        $clientSecret = ! empty($saved['client_secret']) ? $saved['client_secret'] : (string) config('services.google.client_secret', '');
         $hd = ! empty($saved['hd']) ? $saved['hd'] : (string) config('services.google.hosted_domain', '');
 
         $data = [
             'client_id' => $clientId,
-            'client_secret' => $clientSecret,
+            // The installer is reachable before anyone has signed in, so the
+            // stored secret is never sent to the browser; a blank field keeps it.
+            'client_secret' => '',
+            'client_secret_set' => $this->existingGoogleSecret($request) !== '',
             'hd' => $hd,
         ];
 
@@ -432,6 +456,11 @@ class InstallerController extends Controller
         // If credentials are completely blank, treat as skip
         if (empty($request->input('client_id')) && empty($request->input('client_secret'))) {
             return $this->skipGoogle($request);
+        }
+
+        // A blank secret keeps the one already entered or set in .env.
+        if (empty($request->input('client_secret')) && ($existing = $this->existingGoogleSecret($request)) !== '') {
+            $request->merge(['client_secret' => $existing]);
         }
 
         $validated = $request->validate([
@@ -705,6 +734,40 @@ class InstallerController extends Controller
         @unlink(storage_path('installer_reopened'));
 
         return redirect()->route('login');
+    }
+
+    /**
+     * The database password already known to the installer: entered earlier
+     * in this wizard, or the live DB_PASSWORD. Used when the form is blank.
+     */
+    private function existingDatabasePassword(Request $request): string
+    {
+        $saved = (array) $request->session()->get('install.wizard.database', []);
+        if (isset($saved['password']) && (string) $saved['password'] !== '') {
+            return (string) $saved['password'];
+        }
+
+        return (string) config('database.connections.mysql.password', '');
+    }
+
+    private function existingMailPassword(Request $request): string
+    {
+        $saved = (array) $request->session()->get('install.wizard.mail', []);
+        if (isset($saved['password']) && (string) $saved['password'] !== '') {
+            return (string) $saved['password'];
+        }
+
+        return (string) config('mail.mailers.smtp.password', '');
+    }
+
+    private function existingGoogleSecret(Request $request): string
+    {
+        $saved = (array) $request->session()->get('install.wizard.google', []);
+        if (! empty($saved['client_secret'])) {
+            return (string) $saved['client_secret'];
+        }
+
+        return (string) config('services.google.client_secret', '');
     }
 
     /**

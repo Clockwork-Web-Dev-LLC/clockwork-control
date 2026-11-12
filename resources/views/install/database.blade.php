@@ -9,7 +9,7 @@
         port: @js(old('port', $data['port'] ?? '3306')),
         database: @js(old('database', $data['database'] ?? 'clockwork')),
         username: @js(old('username', $data['username'] ?? 'root')),
-        password: @js(old('password', $data['password'] ?? '')),
+        password: '',
         testing: false,
         testedOk: false,
         statusMessage: '',
@@ -135,7 +135,7 @@
                 <input type="password"
                        name="password"
                        x-model="password"
-                       placeholder="••••••••"
+                       placeholder="{{ ! empty($data['password_set']) ? 'Currently set — leave empty to keep' : '••••••••' }}"
                        class="w-full px-3.5 py-2.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-ink-strong)] text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[var(--color-brand)]" />
             </div>
         </div>
