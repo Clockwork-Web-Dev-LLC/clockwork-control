@@ -3,6 +3,7 @@
 namespace Modules\EmailAuth\Services;
 
 use Modules\EmailAuth\Contracts\DnsTxtResolver;
+use Modules\EmailAuth\Support\DnsLookupFailed;
 use Throwable;
 
 class NativeDnsTxtResolver implements DnsTxtResolver
@@ -78,14 +79,26 @@ class NativeDnsTxtResolver implements DnsTxtResolver
 
     public function resolveTxt(string $domain): array
     {
-        $res = $this->query($domain, 'TXT');
-
-        return $res['status'] === self::STATUS_OK ? $res['records'] : [];
+        return $this->recordsOrFail($domain, 'TXT');
     }
 
     public function resolveMx(string $domain): array
     {
-        $res = $this->query($domain, 'MX');
+        return $this->recordsOrFail($domain, 'MX');
+    }
+
+    /**
+     * A failed lookup is not an empty answer: reporting it as one recorded
+     * "no SPF, no DMARC, no MX" for every domain whenever the resolver timed out.
+     *
+     * @return array<int, mixed>
+     */
+    private function recordsOrFail(string $domain, string $type): array
+    {
+        $res = $this->query($domain, $type);
+        if ($res['status'] === self::STATUS_ERROR) {
+            throw DnsLookupFailed::for($domain, $type, $res['error']);
+        }
 
         return $res['status'] === self::STATUS_OK ? $res['records'] : [];
     }

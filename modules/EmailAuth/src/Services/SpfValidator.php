@@ -3,6 +3,7 @@
 namespace Modules\EmailAuth\Services;
 
 use Modules\EmailAuth\Contracts\DnsTxtResolver;
+use Modules\EmailAuth\Support\DnsLookupFailed;
 
 class SpfValidator
 {
@@ -23,6 +24,8 @@ class SpfValidator
      *     lookup_count: int,
      *     findings: array<int, array{check: string, severity: string, code: string, message: string}>
      * }
+     *
+     * @throws DnsLookupFailed when a lookup the result depends on failed
      */
     public function validate(string $domain): array
     {
@@ -237,8 +240,10 @@ class SpfValidator
             return;
         }
 
+        // An include that can't be looked up is a temporary error for the
+        // whole record (RFC 7208 4.4): its result is unknown, not "fine".
         if ($targetQuery['status'] !== DnsTxtResolver::STATUS_OK) {
-            return;
+            throw DnsLookupFailed::for($target, 'TXT', $targetQuery['error'] ?? null);
         }
 
         $subSpf = array_values(array_filter($targetQuery['records'], function ($rec) {

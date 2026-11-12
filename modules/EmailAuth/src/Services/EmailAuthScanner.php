@@ -4,9 +4,11 @@ namespace Modules\EmailAuth\Services;
 
 use App\Services\Chat\ChatNotifier;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 use Modules\EmailAuth\Contracts\DnsTxtResolver;
 use Modules\EmailAuth\Models\EmailAuthCheck;
 use Modules\EmailAuth\Models\EmailAuthDomain;
+use Modules\EmailAuth\Support\DnsLookupFailed;
 use Throwable;
 
 class EmailAuthScanner
@@ -20,11 +22,41 @@ class EmailAuthScanner
 
     /**
      * Scan a single apex domain and record results.
+     *
+     * When a DNS lookup fails (both resolvers timed out, say) nothing is
+     * known about the domain, so nothing is recorded: the previous result
+     * stays the latest one (it is what the client notice is built from),
+     * no "degraded" alert fires, and the returned check is an unsaved one
+     * with overall_status "unknown" and the reason in `error`.
      */
     public function scan(string $domain): EmailAuthCheck
     {
         $domain = strtolower(trim($domain));
         $domainModel = EmailAuthDomain::firstOrCreate(['domain' => $domain]);
+
+        try {
+            return $this->scanAndRecord($domain, $domainModel);
+        } catch (DnsLookupFailed $e) {
+            Log::warning('email_auth.scan.dns_lookup_failed', ['domain' => $domain, 'error' => $e->getMessage()]);
+
+            return new EmailAuthCheck([
+                'domain' => $domain,
+                'overall_status' => EmailAuthCheck::STATUS_UNKNOWN,
+                'spf_status' => EmailAuthCheck::STATUS_UNKNOWN,
+                'dmarc_status' => EmailAuthCheck::STATUS_UNKNOWN,
+                'dkim_status' => EmailAuthCheck::STATUS_UNKNOWN,
+                'findings' => [],
+                'checked_at' => Carbon::now(),
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * @throws DnsLookupFailed before anything is written
+     */
+    private function scanAndRecord(string $domain, EmailAuthDomain $domainModel): EmailAuthCheck
+    {
 
         $customSelectors = $domainModel->custom_dkim_selectors ?? [];
         $findings = [];
