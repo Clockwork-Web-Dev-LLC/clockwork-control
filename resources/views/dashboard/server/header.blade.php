@@ -214,7 +214,8 @@
                 </form>
             @endif
 
-            @if ($moduleState->isEnabled('ai-remedy'))
+            {{-- Diagnosing calls the LLM and offers fixes to run: admin-only routes. --}}
+            @if ($moduleState->isEnabled('ai-remedy') && auth()->user()?->isAdmin())
                 <button type="button"
                         @click="$dispatch('open-ai-remedy', { serverId: {{ $server->id }}, serverName: '{{ addslashes($server->name) }}', reason: 'Manual server health audit' })"
                         class="btn-pill-nav text-xs text-[var(--color-brand)] border-[var(--color-brand)]/30 hover:bg-[var(--color-brand)]/10 font-semibold cursor-pointer"

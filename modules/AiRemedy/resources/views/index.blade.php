@@ -121,11 +121,13 @@ function aiRemedyIndex(pageIds) {
                 <i class="fa-solid fa-chart-pie text-xs"></i>
                 <span>Accuracy & Outcomes</span>
             </a>
-            <a href="{{ route('ai-remedy.settings') }}"
-               class="btn-pill-nav text-xs md:text-sm py-1.5 px-3 flex items-center gap-2 cursor-pointer font-medium border border-[var(--color-border)] hover:bg-[var(--color-surface-alt)]">
-                <i class="fa-solid fa-gear text-xs"></i>
-                <span>Configure Settings</span>
-            </a>
+            @if (auth()->user()?->isAdmin())
+                <a href="{{ route('ai-remedy.settings') }}"
+                   class="btn-pill-nav text-xs md:text-sm py-1.5 px-3 flex items-center gap-2 cursor-pointer font-medium border border-[var(--color-border)] hover:bg-[var(--color-surface-alt)]">
+                    <i class="fa-solid fa-gear text-xs"></i>
+                    <span>Configure Settings</span>
+                </a>
+            @endif
         </x-slot:actions>
     </x-page-header>
 
@@ -246,12 +248,14 @@ function aiRemedyIndex(pageIds) {
             <p class="text-xs mt-1 max-w-md mx-auto">
                 AiRemedy logs every server diagnosis, proposed command, and watch-mode audit. Run a test simulation in settings to verify.
             </p>
-            <div class="mt-4">
-                <a href="{{ route('ai-remedy.settings') }}" class="btn-primary text-xs py-2 px-4 inline-flex items-center gap-2">
-                    <i class="fa-solid fa-play text-xs"></i>
-                    <span>Run Simulation in Settings</span>
-                </a>
-            </div>
+            @if (auth()->user()?->isAdmin())
+                <div class="mt-4">
+                    <a href="{{ route('ai-remedy.settings') }}" class="btn-primary text-xs py-2 px-4 inline-flex items-center gap-2">
+                        <i class="fa-solid fa-play text-xs"></i>
+                        <span>Run Simulation in Settings</span>
+                    </a>
+                </div>
+            @endif
         </div>
     @else
         @if($canManageRuns)

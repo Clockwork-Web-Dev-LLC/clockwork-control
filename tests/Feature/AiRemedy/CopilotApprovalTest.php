@@ -606,3 +606,15 @@ test('runs stuck executing after their worker died are failed by the reaper and 
         ->and($stuck->fresh()->error_message)->toContain('never finished')
         ->and($live->fresh()->status)->toBe(AiRemedyRun::STATUS_EXECUTING);
 });
+
+test('operators see no AiRemedy settings links or diagnose button; admins do', function () {
+    $operator = User::factory()->operator()->create();
+    airCopilotRun($this->server);
+
+    $this->actingAs($operator)->get(route('ai-remedy.index'))->assertOk()->assertDontSee(route('ai-remedy.settings'), false);
+    $this->actingAs($operator)->get(route('ai-remedy.accuracy'))->assertOk()->assertDontSee(route('ai-remedy.settings'), false);
+    $this->actingAs($operator)->get(route('servers.show', $this->server))->assertOk()->assertDontSee('Diagnose with AiRemedy');
+
+    $this->actingAs($this->admin)->get(route('ai-remedy.index'))->assertOk()->assertSee(route('ai-remedy.settings'), false);
+    $this->actingAs($this->admin)->get(route('servers.show', $this->server))->assertOk()->assertSee('Diagnose with AiRemedy');
+});

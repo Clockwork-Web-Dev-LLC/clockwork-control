@@ -9,6 +9,7 @@ use App\Models\Tag;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use Modules\AiRemedy\Models\AiRemedyRun;
 use Tests\Concerns\RendersAuthenticatedPages;
 
 /*
@@ -142,6 +143,17 @@ it('offers operators no admin-only controls on the pages they use', function () 
         route('settings.slack.index'),
         route('settings.mattermost.index'),
     ];
+    if (class_exists(AiRemedyRun::class)) {
+        $aiRun = AiRemedyRun::create([
+            'trigger_type' => 'server_spike', 'status' => 'analyzed', 'server_id' => $server->id,
+            'actor' => 'interactive', 'model_used' => 'anthropic/claude-sonnet-4.5',
+            'proposed_commands' => ['sudo systemctl reload nginx'], 'started_at' => now(),
+        ]);
+        $pages[] = route('ai-remedy.index');
+        $pages[] = route('ai-remedy.index', ['hidden' => 1]);
+        $pages[] = route('ai-remedy.accuracy');
+        $pages[] = route('ai-remedy.show', $aiRun);
+    }
     foreach (['sites', 'settings', 'updates', 'bans'] as $tab) {
         $pages[] = route('servers.show', ['server' => $server, 'tab' => $tab]);
     }
