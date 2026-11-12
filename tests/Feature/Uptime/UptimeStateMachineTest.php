@@ -506,4 +506,40 @@ describe('CheckSiteUptime command (uptime_monitoring_enabled gate)', function ()
 
         expect($site->refresh()->uptime_state)->toBe('maintenance');
     });
+
+    it('sends the recovery SMS when a paged outage passes through maintenance before coming back up', function () {
+        $site = Site::factory()->create(['uptime_state' => 'up', 'uptime_consecutive_failures' => 0, 'care_plan_enabled' => true]);
+        $this->mock(UptimeDiagnostician::class)->shouldReceive('diagnose')->andReturn(null);
+
+        $chat = $this->mock(ChatNotifier::class);
+        $chat->shouldReceive('siteWentDown')->once()->andReturn(true);
+        $chat->shouldReceive('siteEnteredMaintenance')->once()->andReturn(true);
+        $chat->shouldReceive('siteExitedMaintenance')->once()->andReturn(true);
+
+        $sms = $this->mock(SmsNotifier::class);
+        $sms->shouldReceive('siteWentDown')->once()->andReturn(true);
+        $sms->shouldReceive('siteWentUp')->once()->withArgs(fn ($s, $sec) => $s->id === $site->id && $sec >= 1200)->andReturn(true);
+
+        $updater = app(UptimeStateUpdater::class);
+        $updater->update($site, UptimeProbeResult::badStatus(500, 90, 'HTTP 500'));
+        $updater->update($site, UptimeProbeResult::badStatus(500, 90, 'HTTP 500'));
+        $this->travel(10)->minutes();
+        $updater->update($site, UptimeProbeResult::maintenance(503, 90, 'HTTP 503 (scheduled maintenance)'));
+        $this->travel(10)->minutes();
+        $updater->update($site, UptimeProbeResult::success(200, 90));
+
+        expect($site->refresh()->uptime_state)->toBe('up');
+    });
+
+    it('sends no recovery SMS when maintenance was not preceded by an outage', function () {
+        $site = Site::factory()->create(['uptime_state' => 'up']);
+        $chat = $this->mock(ChatNotifier::class);
+        $chat->shouldReceive('siteEnteredMaintenance')->once()->andReturn(true);
+        $chat->shouldReceive('siteExitedMaintenance')->once()->andReturn(true);
+        $this->mock(SmsNotifier::class)->shouldNotReceive('siteWentUp');
+
+        $updater = app(UptimeStateUpdater::class);
+        $updater->update($site, UptimeProbeResult::maintenance(503, 90, 'HTTP 503 (scheduled maintenance)'));
+        $updater->update($site, UptimeProbeResult::success(200, 90));
+    });
 });
