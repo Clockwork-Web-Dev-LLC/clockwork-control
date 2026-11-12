@@ -664,7 +664,8 @@ abstract class WebhookChatNotifier implements ChatNotifier
     }
 
     /**
-     * The uptime probe has been rate-limited (HTTP 429) for a long stretch.
+     * The uptime probe has been refused for a long stretch: rate-limited
+     * (HTTP 429), or a plain web-server 403 with no WAF signature.
      * Not an outage alert: the state machine does not count this as
      * downtime, but it can't confirm the site is up either, so a person
      * should look. Fires once per blocked stretch.
@@ -676,13 +677,20 @@ abstract class WebhookChatNotifier implements ChatNotifier
         }
 
         $duration = $this->formatDowntime($blockedSec);
-        $detail = $statusCode !== null ? "HTTP {$statusCode}" : 'rate-limited';
+        $detail = $statusCode !== null ? "HTTP {$statusCode}" : 'refused';
         $title = sprintf(':no_entry: %s is blocking the uptime probe (%s for %s)', $site->domain, $detail, $duration);
 
-        $body = 'The site has kept answering the uptime probe with "Too Many Requests" for this long, so Clockwork cannot tell whether it is up. '
-            .'This is not counted as downtime. A host rate limiter or a security plugin\'s anti-bot challenge is the usual cause: '
+        $refusal = match ($statusCode) {
+            429 => '"429 Too Many Requests"',
+            403 => '"403 Forbidden"',
+            default => 'a refusal',
+        };
+
+        $body = "The site has kept answering the uptime probe with {$refusal} for this long, so Clockwork cannot tell whether it is up. "
+            .'This is not counted as downtime. A host rate limiter, a firewall or allowlist rule, or a security plugin\'s anti-bot challenge is the usual cause: '
             .'allowlist the uptime monitor\'s User-Agent ('.UptimeProber::userAgent().') there. '
-            .'If real visitors are being throttled too, treat it as an outage.';
+            .($statusCode === 403 ? 'A 403 can also mean the web server cannot read the site\'s files. ' : '')
+            .'If real visitors are being refused too, treat it as an outage.';
 
         $attachment = [
             'fallback' => $title,

@@ -596,6 +596,27 @@ describe('probe-blocked ops notice', function () {
         });
     });
 
+    it('names the refusal it saw instead of always calling it "Too Many Requests"', function () {
+        config([
+            'clockwork.mattermost.enabled' => true,
+            'clockwork.mattermost.webhook_url' => 'https://chat.example.com/hooks/test',
+        ]);
+        Http::fake(['chat.example.com/*' => Http::response('ok', 200)]);
+
+        $site = Site::factory()->create(['domain' => 'forbidden.example.com']);
+
+        app(MattermostNotifier::class)->uptimeProbeBlocked($site, 7 * 3600, 403);
+        app(MattermostNotifier::class)->uptimeProbeBlocked($site, 7 * 3600, 429);
+
+        $bodies = collect(Http::recorded())->map(fn ($pair) => (string) ($pair[0]['attachments'][0]['text'] ?? ''))->values();
+
+        expect($bodies[0])->toContain('"403 Forbidden"')
+            ->not->toContain('Too Many Requests')
+            ->toContain('cannot read the site\'s files')
+            ->and($bodies[1])->toContain('"429 Too Many Requests"')
+            ->not->toContain('403');
+    });
+
     it('is not sent when the event is switched off for the channel', function () {
         config([
             'clockwork.mattermost.enabled' => true,

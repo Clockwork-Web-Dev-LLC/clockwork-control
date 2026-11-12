@@ -43,7 +43,7 @@ interface ChatNotifier
         ],
         'uptime_probe_blocked' => [
             'label' => 'Uptime probe blocked',
-            'description' => 'A site has rate-limited the uptime probe (HTTP 429) for longer than the hours set on Monitoring → Settings, so its real status cannot be confirmed. Sent once per blocked stretch.',
+            'description' => 'A site has refused the uptime probe (HTTP 429 rate limit, or a plain web-server 403) for longer than the hours set on Monitoring → Settings, so its real status cannot be confirmed. Sent once per blocked stretch.',
             'default' => true,
         ],
         'ssl_state_changed' => [

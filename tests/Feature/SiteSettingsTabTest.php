@@ -189,3 +189,12 @@ it('resets settings card layout to default via patch', function () {
     expect($site->fresh()->settings_layout)->toBeNull();
     expect($site->fresh()->resolvedSettingsLayout())->toBe(Site::DEFAULT_SETTINGS_LAYOUT);
 });
+
+it('explains that skipping the body check also skips error-signature matching', function () {
+    $site = Site::factory()->spinupwp()->create(['domain' => 'body-check.example.com', 'is_wordpress' => true]);
+
+    $this->actingAs($this->user)
+        ->get(route('sites.show', ['site' => $site, 'tab' => 'settings']))
+        ->assertOk()
+        ->assertSee('Skipping turns off both checks.');
+});
