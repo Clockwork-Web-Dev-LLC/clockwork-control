@@ -252,9 +252,25 @@ class ClientSlackNotifier implements ChatNotifier
 
         $url = trim((string) ($snapshot['client_notifications']['slack_webhook_url'] ?? ''));
 
-        return preg_match('#^https://hooks\.slack(?:-gov)?\.com/services/[A-Za-z0-9/_-]+$#', $url) === 1
-            ? $url
-            : '';
+        if ($url === '') {
+            return '';
+        }
+
+        // Slack's documented webhook shapes: classic incoming webhooks
+        // (/services/...), Workflow Builder webhooks (/workflows/...) and
+        // workflow triggers (/triggers/...), on hooks.slack.com or the
+        // GovSlack host. Anything else is refused, and said so in the log —
+        // the client otherwise just never hears from us.
+        if (preg_match('#^https://hooks\.slack(?:-gov)?\.com/(?:services|workflows|triggers)/[A-Za-z0-9/_-]+$#', $url) === 1) {
+            return $url;
+        }
+
+        Log::warning('ClientSlackNotifier webhook URL rejected', [
+            'site_id' => $site->id,
+            'host' => parse_url($url, PHP_URL_HOST) ?: 'unparseable',
+        ]);
+
+        return '';
     }
 
     private function post(string $webhook, string $text, array $attachments): bool
