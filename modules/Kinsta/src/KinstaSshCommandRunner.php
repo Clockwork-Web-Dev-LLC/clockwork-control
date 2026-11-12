@@ -23,11 +23,13 @@ use RuntimeException;
  *      ssh/generate-password, ssh/set-allowed-ips) point at password auth,
  *      not key auth, so this runner uses SshConnector's
  *      password path instead of its private-key path. Password source is
- *      configurable (see resolvePassword()): a fixed CLOCKWORK_KINSTA_SSH_
+ *      configurable (see KinstaSshPasswordStore): a fixed CLOCKWORK_KINSTA_SSH_
  *      PASSWORD from config is used if set (simplest — matches an operator
  *      having enabled SSH and set a stable password once via the MyKinsta
- *      dashboard); otherwise a fresh one-time password is requested from
- *      Kinsta's API on every connection.
+ *      dashboard); otherwise one password is generated through Kinsta's API
+ *      the first time an environment is used and kept (encrypted) for later
+ *      runs — see KinstaSshPasswordStore for why it must not be regenerated
+ *      on every connection.
  *
  * Mirrors SshCommandRunner's existing behavior exactly (returns output
  * as-is regardless of exit code) — see SiteCommandRunner's docblock for why
@@ -49,39 +51,12 @@ class KinstaSshCommandRunner implements SiteCommandRunner
         }
 
         $info = $this->client->sshConnectionInfo($environmentId);
-        $password = $this->resolvePassword($environmentId);
-
-        $ssh = $this->connector->connect(
-            host: $info['host'],
-            port: $info['port'],
-            username: $info['username'],
-            password: $password,
-            execTimeout: $timeoutSeconds ?? 30,
-        );
+        $ssh = (new KinstaSshPasswordStore($this->client, $this->configuredPassword))
+            ->connect($this->connector, $environmentId, $info, $timeoutSeconds ?? 30);
 
         $output = $this->connector->exec($ssh, $command, $timeoutSeconds);
         $ssh->disconnect();
 
         return $output;
-    }
-
-    /**
-     * See class docblock. A pre-configured password is used verbatim (an
-     * operator is assumed to have already called setSshStatus(true) via the
-     * MyKinsta dashboard or a setup script); otherwise this generates a
-     * fresh one-time password for every single command invocation, which is
-     * correct but chatty — a caller running many commands back-to-back
-     * against the same environment should prefer configuring
-     * CLOCKWORK_KINSTA_SSH_PASSWORD instead.
-     */
-    private function resolvePassword(string $environmentId): string
-    {
-        if ($this->configuredPassword !== null && $this->configuredPassword !== '') {
-            return $this->configuredPassword;
-        }
-
-        $this->client->setSshStatus($environmentId, true);
-
-        return $this->client->generateSshPassword($environmentId);
     }
 }

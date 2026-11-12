@@ -72,15 +72,8 @@ class KinstaCompanionInstaller implements CompanionInstallerContract
 
         try {
             $info = $this->client->sshConnectionInfo($environmentId);
-            $password = $this->resolvePassword($environmentId);
-
-            $ssh = $this->connector->connect(
-                host: $info['host'],
-                port: $info['port'],
-                username: $info['username'],
-                password: $password,
-                execTimeout: 60,
-            );
+            $ssh = (new KinstaSshPasswordStore($this->client, $this->configuredPassword))
+                ->connect($this->connector, $environmentId, $info, 60);
         } catch (Throwable $e) {
             return ['result' => self::RESULT_FAILED, 'message' => 'SSH connection failed: '.$e->getMessage()];
         }
@@ -145,22 +138,6 @@ class KinstaCompanionInstaller implements CompanionInstallerContract
         }
 
         return ['result' => self::RESULT_ALREADY_CURRENT, 'message' => "Companion {$version} already current on {$site->domain}; secret refreshed.", 'version' => $version];
-    }
-
-    /**
-     * See KinstaSshCommandRunner::resolvePassword()'s docblock — identical
-     * policy, duplicated rather than shared because the two classes have no
-     * common base and this is the only line they'd share.
-     */
-    private function resolvePassword(string $environmentId): string
-    {
-        if ($this->configuredPassword !== null && $this->configuredPassword !== '') {
-            return $this->configuredPassword;
-        }
-
-        $this->client->setSshStatus($environmentId, true);
-
-        return $this->client->generateSshPassword($environmentId);
     }
 
     /**
