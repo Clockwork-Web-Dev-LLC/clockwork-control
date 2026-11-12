@@ -27,7 +27,7 @@ class BlockedIpsController extends Controller
 
         $active = BlockedIp::query()
             ->with(['server', 'site'])
-            ->whereNull('unbanned_at')
+            ->active()
             ->when($q !== '', function ($query) use ($q) {
                 $like = '%'.$q.'%';
                 $query->where(function ($w) use ($like) {
@@ -81,13 +81,13 @@ class BlockedIpsController extends Controller
             'server_id' => $server->id,
             'site_id' => null,
             'source' => BlockedIp::SOURCE_MANUAL,
-            'reason' => $validated['reason'] ?: 'Manual ban from dashboard',
+            'reason' => ($validated['reason'] ?? null) ?: 'Manual ban from dashboard',
             'llm_verdict' => null,
             'llm_reasoning' => null,
             'decision' => BlockedIp::DECISION_APPROVED,
             'decided_by' => 'manual',
-            'banned_at' => Carbon::now(),
-            'expires_at' => null,
+            'banned_at' => $bannedAt = Carbon::now(),
+            'expires_at' => Fail2banClient::banExpiresAt($bannedAt),
             'unbanned_at' => null,
         ]);
 

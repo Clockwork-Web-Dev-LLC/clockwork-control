@@ -102,8 +102,8 @@ class ProcessPendingBans extends Command
                     'llm_reasoning' => $entry->llm_reasoning,
                     'decision' => BlockedIp::DECISION_APPROVED,
                     'decided_by' => $entry->decided_by ?: 'manual',
-                    'banned_at' => Carbon::now(),
-                    'expires_at' => null,
+                    'banned_at' => $bannedAt = Carbon::now(),
+                    'expires_at' => Fail2banClient::banExpiresAt($bannedAt),
                     'unbanned_at' => null,
                 ]);
 

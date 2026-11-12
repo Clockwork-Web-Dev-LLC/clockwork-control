@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -86,6 +87,22 @@ class BlockedIp extends Model
     public function site(): BelongsTo
     {
         return $this->belongsTo(Site::class);
+    }
+
+    /**
+     * Rows whose ban is still in force: not lifted, and not past expires_at.
+     * fail2ban releases every ban on its own after the jail bantime, so a row
+     * that was never unbanned is not necessarily still blocking anyone.
+     *
+     * @param  Builder<BlockedIp>  $query
+     * @return Builder<BlockedIp>
+     */
+    public function scopeActive(Builder $query): Builder
+    {
+        return $query->whereNull('unbanned_at')
+            ->where(function (Builder $q) {
+                $q->whereNull('expires_at')->orWhere('expires_at', '>', Carbon::now());
+            });
     }
 
     public function isActive(): bool

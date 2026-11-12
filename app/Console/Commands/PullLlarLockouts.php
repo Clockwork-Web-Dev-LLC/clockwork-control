@@ -336,8 +336,8 @@ class PullLlarLockouts extends Command
                 'llm_reasoning' => null,
                 'decision' => BlockedIp::DECISION_AUTO,
                 'decided_by' => 'llar-auto',
-                'banned_at' => Carbon::now(),
-                'expires_at' => null,
+                'banned_at' => $bannedAt = Carbon::now(),
+                'expires_at' => Fail2banClient::banExpiresAt($bannedAt),
                 'unbanned_at' => null,
             ]);
 
