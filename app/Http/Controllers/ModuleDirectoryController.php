@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Site;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -146,6 +147,34 @@ class ModuleDirectoryController extends Controller
 
         $manifest = $matchedItem['manifest'];
         $canonicalId = $manifest->id;
+
+        // A hosting module can't be switched off under its own sites: every
+        // site of that host would lose its runner, installer and backups at
+        // once. Ask for the sites to be moved or archived first.
+        $hostingModuleIds = [
+            Site::HOSTING_PROVIDER_SPINUPWP,
+            Site::HOSTING_PROVIDER_PRESSABLE,
+            Site::HOSTING_PROVIDER_WPENGINE,
+            Site::HOSTING_PROVIDER_KINSTA,
+            Site::HOSTING_PROVIDER_CLOUDWAYS,
+            Site::HOSTING_PROVIDER_GRIDPANE,
+            Site::HOSTING_PROVIDER_TURNKEYWP,
+        ];
+        if (! $enabled && in_array($canonicalId, $hostingModuleIds, true)) {
+            // Global scope: archived sites are not counted.
+            $activeSites = Site::query()->where('hosting_provider', $canonicalId)->count();
+            if ($activeSites > 0) {
+                $message = "{$manifest->name} can't be disabled while {$activeSites} active site"
+                    .($activeSites === 1 ? ' is' : 's are')
+                    .' hosted on it. Archive or move those sites first.';
+
+                if ($request->wantsJson()) {
+                    return response()->json(['success' => false, 'message' => $message], 409);
+                }
+
+                return back()->with('error', $message);
+            }
+        }
 
         InstalledModule::updateOrCreate(
             ['module_id' => $canonicalId],

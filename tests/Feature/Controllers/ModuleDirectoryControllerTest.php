@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Site;
 use App\Models\User;
 use Illuminate\Support\Facades\Http;
 use Modules\Core\InstalledModule;
@@ -165,6 +166,29 @@ describe('toggle (POST /settings/modules/toggle)', function () {
 
         expect(InstalledModule::where('module_id', 'feedback')->value('enabled'))->toBeTrue();
         expect(app(ModuleStateResolver::class)->isEnabled('feedback'))->toBeTrue();
+    });
+
+    it('refuses to disable a hosting module that still has active sites', function () {
+        $user = User::factory()->create();
+        Site::factory()->kinsta()->create();
+        InstalledModule::updateOrCreate(['module_id' => 'kinsta'], ['name' => 'Kinsta', 'enabled' => true, 'status' => 'active']);
+
+        $this->actingAs($user)->postJson(route('settings.modules.toggle'), ['module' => 'kinsta', 'enabled' => false])
+            ->assertStatus(409)
+            ->assertJson(['success' => false]);
+
+        expect(InstalledModule::where('module_id', 'kinsta')->value('enabled'))->toBeTrue();
+    });
+
+    it('disables a hosting module whose sites are all archived', function () {
+        $user = User::factory()->create();
+        Site::factory()->kinsta()->create(['archived_at' => now()]);
+        InstalledModule::updateOrCreate(['module_id' => 'kinsta'], ['name' => 'Kinsta', 'enabled' => true, 'status' => 'active']);
+
+        $this->actingAs($user)->postJson(route('settings.modules.toggle'), ['module' => 'kinsta', 'enabled' => false])
+            ->assertOk();
+
+        expect(InstalledModule::where('module_id', 'kinsta')->value('enabled'))->toBeFalse();
     });
 
     it('returns 404 for unknown modules', function () {
