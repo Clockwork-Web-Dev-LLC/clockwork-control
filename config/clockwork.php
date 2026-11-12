@@ -208,6 +208,37 @@ return [
         ),
     ],
 
+    // Uptime prober (clockwork:check-site-uptime).
+    'uptime' => [
+        // Guard against the Control host's own network failing. When at
+        // least this share of a run's probes fail without any HTTP response
+        // (timeout, DNS, refused, TLS) AND at least `prober_failure_min_sites`
+        // sites failed that way, the run is treated as inconclusive: those
+        // failures change no site state and send no alerts, and ops gets one
+        // "prober network problem" notice instead.
+        'prober_failure_ratio' => (float) env('CLOCKWORK_UPTIME_PROBER_FAILURE_RATIO', 0.5),
+        'prober_failure_min_sites' => (int) env('CLOCKWORK_UPTIME_PROBER_FAILURE_MIN_SITES', 5),
+        // Optional comma-separated URLs (outside the monitored fleet) that
+        // should always answer. Checked only when a run has transport
+        // failures; if every one of them is unreachable too, the run is
+        // inconclusive regardless of the ratio above. Empty = ratio only.
+        'control_urls' => array_values(array_filter(array_map('trim', explode(
+            ',',
+            (string) env('CLOCKWORK_UPTIME_CONTROL_URLS', ''),
+        )))),
+        // Minimum minutes between two "prober network problem" chat notices.
+        'prober_notice_throttle_minutes' => (int) env('CLOCKWORK_UPTIME_PROBER_NOTICE_THROTTLE_MINUTES', 60),
+        // A 403 with no WAF/CDN/security-plugin signature is what an emptied
+        // or unreadable docroot returns, so it is reported as "probe blocked"
+        // (neither up nor down; ops notice after the probe-blocked hours)
+        // instead of up. false = the old behaviour: every 403 counts as up.
+        'plain_403_is_blocked' => (bool) env('CLOCKWORK_UPTIME_PLAIN_403_IS_BLOCKED', true),
+        // Bytes of each probed homepage kept in memory (the rest is read and
+        // discarded). Body checks look at the first 64 KB; a required keyword
+        // must appear within this much.
+        'max_body_bytes' => (int) env('CLOCKWORK_UPTIME_MAX_BODY_BYTES', 2 * 1024 * 1024),
+    ],
+
     'spinupwp' => [
         'token' => env('CLOCKWORK_SPINUPWP_TOKEN'),
         'base_url' => env('CLOCKWORK_SPINUPWP_BASE_URL', 'https://api.spinupwp.app/v1'),
@@ -548,6 +579,22 @@ return [
             'https://api.github.com/repos/Clockwork-Web-Dev-LLC/clockwork-control/releases/latest'
         ),
         'cache_ttl' => (int) env('CLOCKWORK_UPDATES_CACHE_TTL', 43200), // 12 hours
+    ],
+
+    // Fleet plugin/theme update queueing (nightly loop, Updates page).
+    'site_updates' => [
+        // Before queueing a plugin update, ask wordpress.org whether the
+        // plugin's folder belongs to an unrelated directory plugin (a private
+        // plugin sharing a public slug). Themes are always checked.
+        'plugin_identity_check' => (bool) env('CLOCKWORK_UPDATES_PLUGIN_IDENTITY_CHECK', true),
+        // The stale-job reaper fails a long-pending update only when the
+        // update queue has made no progress for this many minutes (or, on
+        // the database queue driver, when no queued job exists for it).
+        'stalled_queue_minutes' => (int) env('CLOCKWORK_UPDATES_STALLED_QUEUE_MINUTES', 30),
+        // The nightly loop skips a site whose Companion snapshot is older than
+        // this (the refresh just before the loop did not reach it), and any
+        // site the uptime monitor has down or in maintenance.
+        'max_snapshot_age_hours' => (int) env('CLOCKWORK_UPDATES_MAX_SNAPSHOT_AGE_HOURS', 6),
     ],
 
     // RDAP Domain Expiration & Registrar tracking settings.

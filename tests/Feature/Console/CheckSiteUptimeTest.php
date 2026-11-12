@@ -4,6 +4,8 @@ namespace Tests\Feature\Console;
 
 use App\Models\Server;
 use App\Models\Site;
+use App\Models\SiteUptimeEvent;
+use App\Services\Chat\ChatNotifier;
 use App\Support\Monitoring\DomainIgnoreList;
 use App\Support\Settings;
 use Illuminate\Http\Client\ConnectionException;
@@ -152,5 +154,70 @@ describe('clockwork:check-site-uptime', function () {
 
         expect($skipped->refresh()->uptime_state)->toBe('up')
             ->and($flagged->refresh()->uptime_state)->toBe('down');
+    });
+
+    it('treats a run where most probes get no HTTP answer as the prober\'s own network failing: no state change, one notice', function () {
+        $sites = collect(range(1, 6))->map(fn ($i) => Site::factory()->create([
+            'domain' => "netfail-{$i}.example.test",
+            'uptime_monitoring_enabled' => true,
+            'uptime_state' => 'up',
+            'uptime_consecutive_failures' => 1,
+        ]));
+
+        Http::fake(['*' => fn () => throw new ConnectionException('Could not resolve host')]);
+
+        $chat = $this->mock(ChatNotifier::class);
+        $chat->shouldReceive('send')->once()->with(\Mockery::on(fn ($t) => str_contains($t, 'prober network problem')), \Mockery::any())->andReturn(true);
+        $chat->shouldNotReceive('siteWentDown');
+
+        $this->artisan('clockwork:check-site-uptime')->assertSuccessful();
+        // A second run inside the throttle window stays quiet in chat.
+        $this->artisan('clockwork:check-site-uptime')->assertSuccessful();
+
+        foreach ($sites as $site) {
+            $site->refresh();
+            expect($site->uptime_state)->toBe('up')
+                ->and($site->uptime_consecutive_failures)->toBe(1);
+        }
+        expect(SiteUptimeEvent::count())->toBe(0);
+    });
+
+    it('still applies transport failures when only a minority of the fleet fails without an answer', function () {
+        $failing = Site::factory()->create([
+            'domain' => 'really-down.example.test',
+            'uptime_monitoring_enabled' => true,
+            'uptime_state' => 'up',
+            'uptime_consecutive_failures' => 1,
+        ]);
+        foreach (range(1, 5) as $i) {
+            Site::factory()->create(['domain' => "fine-{$i}.example.test", 'uptime_monitoring_enabled' => true, 'uptime_state' => 'up']);
+        }
+
+        Http::fake([
+            'really-down.example.test/*' => fn () => throw new ConnectionException('Connection refused'),
+            '*' => Http::response(str_repeat('Welcome to this monitored homepage. ', 20), 200),
+        ]);
+
+        $this->artisan('clockwork:check-site-uptime')->assertSuccessful();
+
+        expect($failing->refresh()->uptime_state)->toBe('down');
+    });
+
+    it('treats the run as inconclusive when every configured control URL is unreachable too', function () {
+        config(['clockwork.uptime.control_urls' => ['https://control.example.net/']]);
+
+        $site = Site::factory()->create([
+            'domain' => 'lonely.example.test',
+            'uptime_monitoring_enabled' => true,
+            'uptime_state' => 'up',
+            'uptime_consecutive_failures' => 1,
+        ]);
+
+        Http::fake(['*' => fn () => throw new ConnectionException('Network is unreachable')]);
+
+        $this->artisan('clockwork:check-site-uptime')->assertSuccessful();
+
+        expect($site->refresh()->uptime_state)->toBe('up')
+            ->and($site->uptime_consecutive_failures)->toBe(1);
     });
 });

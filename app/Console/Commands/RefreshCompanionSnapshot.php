@@ -151,13 +151,19 @@ class RefreshCompanionSnapshot extends Command
 
         if ($needle = $this->option('site')) {
             $q->where(function ($q) use ($needle) {
-                $q->where('id', $needle)->orWhere('domain', $needle);
+                // Only an all-digit value is an id: MySQL casts '12-web' to
+                // 12 when comparing it with an integer column, so a name or
+                // domain would otherwise also match row 12.
+                $q->where('domain', $needle);
+                if (ctype_digit((string) $needle)) {
+                    $q->orWhere('id', (int) $needle);
+                }
             });
         }
 
         if ($needle = $this->option('server')) {
             $q->whereHas('server', function ($q) use ($needle) {
-                $q->where('id', $needle)
+                $q->where(fn ($q) => ctype_digit((string) $needle) ? $q->where('id', (int) $needle) : $q->whereRaw('1 = 0'))
                     ->orWhere('name', $needle)
                     ->orWhere('hostname', $needle);
             });

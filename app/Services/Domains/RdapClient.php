@@ -18,6 +18,18 @@ class RdapClient
         'pending delete',
     ];
 
+    /**
+     * The registry renewed the domain on its own at expiration and is
+     * waiting for the registrar to pay or delete it (about 45 days for
+     * .com). The registry's expiration date already shows next year, so a
+     * registration that lapsed looks renewed until the day it is deleted.
+     * Reported ahead of informational statuses so Site can flag it.
+     */
+    private const AT_RISK_STATUSES = [
+        'autoRenewPeriod',
+        'auto renew period',
+    ];
+
     public function __construct(
         private readonly int $timeout = 10,
         private readonly int $tldBackoffHours = 2,
@@ -109,6 +121,17 @@ class RdapClient
             }
 
             $expiresAt = $this->parseExpirationDate($json);
+
+            // The registry's date is when the registry will next renew, not
+            // what the customer has paid for. When the registry links to the
+            // registrar's own RDAP record, take the earlier of the two: a
+            // lapsed registration in its auto-renew grace period shows last
+            // year's date there.
+            $registrarExpiresAt = $this->registrarExpiration($json);
+            if ($registrarExpiresAt !== null && ($expiresAt === null || $registrarExpiresAt->lessThan($expiresAt))) {
+                $expiresAt = $registrarExpiresAt;
+            }
+
             $registrar = $this->parseRegistrar($json);
             $status = $this->parseStatus($json);
 
@@ -153,6 +176,60 @@ class RdapClient
                     }
                 }
             }
+        }
+
+        return null;
+    }
+
+    /**
+     * Expiration from the registrar's RDAP record that the registry
+     * response links to (rel "related", an RDAP domain URL), or null when
+     * there is no such link or it can't be read. Never throws.
+     */
+    private function registrarExpiration(array $registryJson): ?CarbonImmutable
+    {
+        $links = $registryJson['links'] ?? [];
+        if (! is_array($links)) {
+            return null;
+        }
+
+        foreach ($links as $link) {
+            if (! is_array($link) || strtolower((string) ($link['rel'] ?? '')) !== 'related') {
+                continue;
+            }
+            $href = (string) ($link['href'] ?? '');
+            $type = strtolower((string) ($link['type'] ?? ''));
+            if (! str_starts_with(strtolower($href), 'https://') || ! str_contains(strtolower($href), '/domain/')
+                || ($type !== '' && ! str_contains($type, 'rdap') && ! str_contains($type, 'json'))) {
+                continue;
+            }
+
+            try {
+                SsrfGuard::assertPublic($href);
+                $response = Http::timeout($this->timeout)
+                    ->withOptions([
+                        'allow_redirects' => [
+                            'max' => 3,
+                            'strict' => false,
+                            'protocols' => ['https'],
+                            'on_redirect' => SsrfGuard::onRedirect(),
+                        ],
+                    ])
+                    ->withHeaders([
+                        'Accept' => 'application/rdap+json, application/json',
+                        'User-Agent' => 'Clockwork-Control/1.0 (Domain Expiration Monitor)',
+                    ])
+                    ->get($href);
+
+                $json = $response->successful() ? $response->json() : null;
+                if (is_array($json)) {
+                    return $this->parseExpirationDate($json);
+                }
+            } catch (Throwable $e) {
+                Log::info('RDAP registrar lookup failed: '.$e->getMessage());
+            }
+
+            return null;
         }
 
         return null;
@@ -205,12 +282,16 @@ class RdapClient
             return null;
         }
 
-        // Prioritize known dangerous or critical statuses
-        foreach ($statuses as $status) {
-            $s = (string) $status;
-            foreach (self::BAD_STATUSES as $bad) {
-                if (strcasecmp($s, $bad) === 0) {
-                    return $s;
+        // Prioritize known dangerous or critical statuses, then at-risk ones;
+        // only one status is stored, so an informational first entry
+        // ("client transfer prohibited") must not hide them.
+        foreach ([self::BAD_STATUSES, self::AT_RISK_STATUSES] as $priority) {
+            foreach ($statuses as $status) {
+                $s = (string) $status;
+                foreach ($priority as $wanted) {
+                    if (strcasecmp($s, $wanted) === 0) {
+                        return $s;
+                    }
                 }
             }
         }

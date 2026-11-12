@@ -33,11 +33,17 @@ use Throwable;
  * Per-site Cache::lock: prevents two concurrent updates targeting the same
  * site (e.g. plugin update + theme update would both run wp_filesystem and
  * race on wp-content/upgrade/). On contention the job re-queues with
- * release(15) so the second one waits behind the first.
+ * release(15) so the second one waits behind the first. The lock is owned
+ * by this job row (lockOwner()), so only this job can release it.
  *
- * tries=1: never auto-retry an upgrade. WP file replacement is partially
- * idempotent at best. Failed jobs land in failed_jobs for the operator to
- * inspect.
+ * Never auto-retry an upgrade: WP file replacement is partially idempotent
+ * at best. That is maxExceptions=1 (the first exception fails the job) plus
+ * failOnTimeout. $tries only budgets the lock waits: every release(15)
+ * counts as an attempt, and with tries=1 the first wait already exceeded
+ * it, so Laravel failed an update that never ran and failed() then freed
+ * the lock the other worker was still using, letting a third job in. A
+ * re-delivered attempt after a worker crash finds its row no longer
+ * pending and returns without touching the site.
  *
  * **Timeout hazard (found 2026-08-28, fixed here + in failed()).** A job
  * that exceeds $timeout is killed by Laravel's SIGALRM handler, which calls
@@ -65,7 +71,14 @@ abstract class AbstractRunUpdate implements ShouldQueue
     use Queueable;
     use SerializesModels;
 
-    public int $tries = 1;
+    /** Lock waits allowed (15s apart, so 30 minutes); see the class docblock. */
+    public int $tries = 120;
+
+    /** The first exception fails the job: an upgrade is never retried. */
+    public int $maxExceptions = 1;
+
+    /** A timed-out upgrade is failed (and failed() runs), never retried. */
+    public bool $failOnTimeout = true;
 
     public int $timeout = 180;
 
@@ -98,7 +111,7 @@ abstract class AbstractRunUpdate implements ShouldQueue
             return;
         }
 
-        $lock = Cache::lock("site_update:{$row->site_id}", self::LOCK_TTL_SECONDS);
+        $lock = Cache::lock("site_update:{$row->site_id}", self::LOCK_TTL_SECONDS, self::lockOwner($this->jobRowId));
         if (! $lock->get()) {
             // Another update is already running on this site — re-queue
             // behind it. The 15s delay is empirical: long enough that the
@@ -371,14 +384,13 @@ abstract class AbstractRunUpdate implements ShouldQueue
 
     /**
      * Laravel calls this synchronously — in the still-alive worker process,
-     * before the SIGKILL — whenever a queued attempt is about to exceed
-     * $tries. With tries=1 that includes every timeout, which is exactly
+     * before the SIGKILL — on a timeout ($failOnTimeout), which is exactly
      * the case handle()'s own finally{} can never reach (see class
-     * docblock). This is the real cleanup path for that case: force-release
-     * the per-site lock (we don't hold the original lock instance here, so
-     * a normal ->release() ownership check isn't possible — forceRelease()
-     * is the correct call), and mark the row failed if handle() never got
-     * the chance to.
+     * docblock); also after the first exception, and when the lock waits
+     * run out. This is the cleanup path: release the per-site lock if this
+     * job holds it — never one another job holds, or that job's update
+     * would be raced by the next one — and mark the row failed if handle()
+     * never got the chance to.
      *
      * Deliberately narrow: only touches the lock + this row. Does not retry,
      * does not fire Mattermost, does not trigger a snapshot refresh — those
@@ -389,7 +401,15 @@ abstract class AbstractRunUpdate implements ShouldQueue
     {
         $row = PluginUpdateJob::find($this->jobRowId);
 
-        if ($row && in_array($row->status, PluginUpdateJob::LIVE_STATUSES, true)) {
+        if ($row && $row->status === PluginUpdateJob::STATUS_PENDING) {
+            // Never started: it only ever waited for the site lock.
+            $row->forceFill([
+                'status' => PluginUpdateJob::STATUS_FAILED,
+                'error' => 'Did not run: another update on this site kept the update lock busy for too long. Nothing was changed on the site; queue it again. '
+                    .'('.($exception?->getMessage() ?? 'no exception captured').')',
+                'completed_at' => now(),
+            ])->save();
+        } elseif ($row && in_array($row->status, PluginUpdateJob::LIVE_STATUSES, true)) {
             $row->forceFill([
                 'status' => PluginUpdateJob::STATUS_FAILED,
                 'error' => 'Job timed out after '.$this->timeout.'s (or otherwise failed before completing): '
@@ -399,8 +419,19 @@ abstract class AbstractRunUpdate implements ShouldQueue
         }
 
         if ($row) {
-            Cache::lock("site_update:{$row->site_id}", self::LOCK_TTL_SECONDS)->forceRelease();
+            // release() is a no-op unless this job's owner token holds it.
+            Cache::lock("site_update:{$row->site_id}", self::LOCK_TTL_SECONDS, self::lockOwner($this->jobRowId))->release();
         }
+    }
+
+    /**
+     * The per-site lock's owner token: tied to the job row, so failed() —
+     * which runs without the lock instance handle() created — can release
+     * this job's own lock and nobody else's.
+     */
+    public static function lockOwner(int $jobRowId): string
+    {
+        return 'update-job-'.$jobRowId;
     }
 
     /**

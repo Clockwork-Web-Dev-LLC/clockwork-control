@@ -11,6 +11,7 @@ use App\Models\PluginUpdateIgnore;
 use App\Models\PluginUpdateJob;
 use App\Models\Site;
 use App\Models\Tag;
+use App\Services\Updates\ThemeIdentityGuard;
 use App\Services\Updates\UpdateFailureStreakRecorder;
 use App\Services\Updates\UpdateGrouping;
 use App\Support\Settings;
@@ -132,8 +133,13 @@ class UpdatesController extends Controller
      *     (no enqueueing of stale targets)
      *   - existing live job for the same (site, kind, slug) is dedup'd out
      *   - ignored (site, kind, slug) pairs are dropped
+     *   - themes and plugins that don't look like the item on offer, or that
+     *     wordpress.org couldn't be asked about, are held back — the same
+     *     ThemeIdentityGuard check as the nightly loop, so a bulk click can't
+     *     overwrite a custom theme or private plugin that shares its folder
+     *     name with an unrelated wordpress.org package
      */
-    public function bulkUpdate(Request $request): RedirectResponse
+    public function bulkUpdate(Request $request, ThemeIdentityGuard $identityGuard): RedirectResponse
     {
         $data = $request->validate([
             'targets' => ['required', 'array', 'min:1', 'max:500'],
@@ -149,6 +155,9 @@ class UpdatesController extends Controller
         $skippedIgnored = 0;
         $skippedDup = 0;
         $skippedStale = 0;
+        /** @var list<string> $heldIdentity */
+        $heldIdentity = [];
+        $checkPlugins = (bool) config('clockwork.site_updates.plugin_identity_check', true);
 
         foreach ($data['targets'] as $target) {
             $parsed = $this->parseTarget($target);
@@ -197,6 +206,25 @@ class UpdatesController extends Controller
                 continue;
             }
 
+            if ($kind === PluginUpdateJob::KIND_THEME || ($checkPlugins && $kind === PluginUpdateJob::KIND_PLUGIN)) {
+                try {
+                    $verdict = $identityGuard->assess($kind, $snapshotEntry);
+                } catch (\Throwable $e) {
+                    $verdict = ['code' => ThemeIdentityGuard::REASON_CODE_UNVERIFIED, 'reason' => 'The identity check failed: '.$e->getMessage()];
+                }
+                if ($verdict !== null) {
+                    $heldIdentity[] = sprintf('%s on %s: %s', (string) ($snapshotEntry['name'] ?? $slug), $site->domain, $verdict['reason']);
+                    Log::info('plugin_update.bulk_identity_held', [
+                        'site_id' => $siteId,
+                        'target_kind' => $kind,
+                        'target_slug' => $slug,
+                        'reason_code' => $verdict['code'],
+                    ]);
+
+                    continue;
+                }
+            }
+
             // Atomic create+dispatch: if dispatch throws, roll back the row.
             // Otherwise we'd leave an orphan plugin_update_jobs row at status
             // 'pending' with nothing in the `jobs` table to advance it — the
@@ -243,6 +271,12 @@ class UpdatesController extends Controller
         }
         if ($skippedStale > 0) {
             $bits[] = "{$skippedStale} no-longer-applicable";
+        }
+        if ($heldIdentity !== []) {
+            // The first reason in full so the operator can act on it; the
+            // rest are in the log.
+            $bits[] = count($heldIdentity).' held back (not verified as the theme/plugin on offer — update those from the site page if you are sure). '
+                .mb_strimwidth($heldIdentity[0], 0, 400, '…');
         }
 
         return redirect()

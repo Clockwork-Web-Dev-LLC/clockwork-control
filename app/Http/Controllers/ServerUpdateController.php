@@ -9,8 +9,19 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 
+/**
+ * Reboot times: "HH:MM" is always the server's own wall-clock time, because
+ * that is how `shutdown -r HH:MM` on the server reads it, and Control does
+ * not know each server's time zone. scheduled_reboot_at carries that wall
+ * clock as a timestamp in the app time zone (formatting it back in the same
+ * zone gives the same HH:MM, see ProcessServerUpdates); its date is only a
+ * display hint.
+ */
 class ServerUpdateController extends Controller
 {
+    /** 00:00–23:59. */
+    public const REBOOT_TIME_RULE = 'regex:/^([01]?\d|2[0-3]):[0-5]\d$/';
+
     /**
      * Mark a server as queued for update. The actual SSH work happens off the request
      * path in clockwork:process-server-updates (every minute via the scheduler).
@@ -26,7 +37,7 @@ class ServerUpdateController extends Controller
         }
 
         $validated = $request->validate([
-            'reboot_at' => ['nullable', 'regex:/^\d{1,2}:\d{2}$/'],
+            'reboot_at' => ['nullable', self::REBOOT_TIME_RULE],
         ]);
 
         $rebootAt = null;
@@ -35,7 +46,7 @@ class ServerUpdateController extends Controller
             // We don't run the reboot scheduling — the SSH script does that with `shutdown -r HH:MM`.
             // This stored value is only for surfacing "scheduled for X" in the UI.
             [$h, $m] = array_map('intval', explode(':', $validated['reboot_at']));
-            $tz = $server->timezone ?: config('app.timezone', 'UTC');
+            $tz = config('app.timezone', 'UTC');
             $when = Carbon::now($tz)->setTime($h, $m, 0);
             if ($when->isPast()) {
                 $when->addDay();
@@ -54,7 +65,7 @@ class ServerUpdateController extends Controller
         return back()->with(
             'status',
             $rebootAt
-                ? "Update queued for {$server->name}. Reboot will be scheduled for {$rebootAt->format('H:i T')}. The processor runs every minute."
+                ? "Update queued for {$server->name}. If the update needs a reboot, it will be scheduled for {$rebootAt->format('H:i')} server-local time. The processor runs every minute."
                 : "Update queued for {$server->name}. The processor runs every minute."
         );
     }
@@ -87,7 +98,7 @@ class ServerUpdateController extends Controller
         }
 
         $validated = $request->validate([
-            'reboot_at' => ['nullable', 'regex:/^\d{1,2}:\d{2}$/'],
+            'reboot_at' => ['nullable', self::REBOOT_TIME_RULE],
         ]);
 
         $atHHMM = ! empty($validated['reboot_at']) ? $validated['reboot_at'] : null;
@@ -100,7 +111,7 @@ class ServerUpdateController extends Controller
 
         // Surface the scheduled time to the UI. For a "now" reboot we still set it so users
         // see the timestamp; the value is approximate (+1 minute from issue).
-        $tz = $server->timezone ?: config('app.timezone', 'UTC');
+        $tz = config('app.timezone', 'UTC');
         $scheduledFor = $atHHMM
             ? Carbon::now($tz)->setTime(...array_map('intval', explode(':', $atHHMM)))
             : Carbon::now()->addMinute();

@@ -52,32 +52,41 @@ class WpCoreChecksumVerifier
     ];
 
     /**
-     * Path prefixes for files that WordPress ships as part of core but that
-     * wp-cli's verify-checksums flags as "should not exist" because the WP-CLI
-     * checksum manifest hasn't been updated to include them yet.
+     * Files WordPress 7.0+ ships in wp-includes that wp-cli's verify-checksums
+     * flags as "should not exist" because the checksum manifest at
+     * api.wordpress.org/core/checksums/1.0/ doesn't list them.
      *
-     * wp-includes/php-ai-client/ — bundled AI Client SDK merged into WP 7.0
+     * wp-includes/php-ai-client/ — the AI Client SDK bundled since WP 7.0
      *   (make.wordpress.org/core/2026/03/24/introducing-the-ai-client-in-wordpress-7-0/).
-     *   WP-CLI's checksums API at api.wordpress.org/core/checksums/1.0/ does not yet
-     *   list these files for the 7.0 release, so they are incorrectly reported as
-     *   unexpected. Remove this prefix once WP-CLI ships an updated checksum manifest.
+     *   A stock 7.1 tree holds autoload.php plus PHP classes under src/ and
+     *   third-party/, and nothing else, so only those shapes are exempt.
+     *
+     * Both exemptions apply only when the site runs WordPress 7.0 or later:
+     * on 6.x neither exists in core, so a file at one of these paths is
+     * exactly what an attacker hiding a shell would plant, and must be
+     * reported.
      */
-    private const KNOWN_SAFE_UNEXPECTED_PREFIXES = [
-        'wp-includes/php-ai-client/',
-    ];
+    private const KNOWN_SAFE_UNEXPECTED_AI_CLIENT_PATTERN = '#^wp-includes/php-ai-client/(?:autoload\.php|(?:src|third-party)/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-]+\.php)$#';
 
     /**
-     * WP 7.x ships `.htaccess` deny-execution stubs (blocking .php/.phtml/etc.)
-     * throughout wp-includes/ as anti-webshell hardening — flagging them as
-     * "should not exist" is backwards, since they're the opposite of
-     * tampering. Scattered across hundreds of subdirectories, so matched by
-     * pattern rather than a fixed prefix list. The WP-CLI checksum manifest
-     * doesn't include them yet; remove once it does.
+     * `.htaccess` deny-execution stubs (blocking .php/.phtml/etc.) found
+     * throughout wp-includes/ on WP 7.x sites — the opposite of tampering.
+     * Scattered across hundreds of subdirectories, so matched by pattern.
+     * Same WordPress 7.0+ gate as above.
      */
-    private const KNOWN_SAFE_UNEXPECTED_PATTERN = '#^wp-includes/(?:.*/)?\.htaccess$#';
+    private const KNOWN_SAFE_UNEXPECTED_HTACCESS_PATTERN = '#^wp-includes/(?:[^/]+/)*\.htaccess$#';
+
+    /** The first WordPress release that ships the files above. */
+    private const KNOWN_SAFE_UNEXPECTED_MIN_WP = '7.0';
 
     /** Pressable's fixed document root — see PressableCompanionInstaller::DOCROOT. */
     private const PRESSABLE_DOCROOT = '/srv/htdocs';
+
+    /** Reported files hashed per scan over SSH or a command runner. */
+    private const MAX_HASHED_PATHS = 200;
+
+    /** Files hashed per scan on Pressable (output budget, see verifyViaPressable()). */
+    private const PRESSABLE_PROBE_MAX_PATHS = 5;
 
     public function __construct(
         private readonly SshClient $ssh,
@@ -195,18 +204,49 @@ class WpCoreChecksumVerifier
             );
         }
 
-        $exit = -1;
-        if (preg_match('/'.$sentinel.':(\d+)/', $raw, $m)) {
-            $exit = (int) $m[1];
-            $raw = (string) preg_replace('/\s*'.$sentinel.':\d+\s*$/', '', $raw);
-        }
+        [$exit, $raw] = self::extractExit($raw, $sentinel);
         // sudo writes "[sudo] password for <user>:" to stderr even with -S;
         // strip it so the parser sees clean "Warning: File..." lines.
         $raw = (string) preg_replace('/\[sudo\] password for [^:]+:\s*/', '', $raw);
         $rawTrim = trim($raw);
         $elapsed = (int) (microtime(true) * 1000) - $started;
 
-        return $this->parseAndRecord($site, $rawTrim, $exit, $wpPath, $elapsed);
+        $server = $site->server;
+        $siteUser = (string) $site->site_user;
+        $probe = function (array $paths) use ($server, $siteUser, $wpPath): ?array {
+            // Read-only, so no password: as root, drop to the site user with
+            // sudo -n (the file viewer's convention); otherwise read as the
+            // SSH user, which can read world-readable core files.
+            $script = 'cd '.escapeshellarg($wpPath).' || exit 1; '.self::probeScript($paths);
+            $command = $server->ssh_user === 'root' && preg_match('/^[a-z_][a-z0-9_-]{0,31}$/i', $siteUser) === 1
+                ? 'sudo -n -u '.escapeshellarg($siteUser).' bash -c '.escapeshellarg($script)
+                : 'bash -c '.escapeshellarg($script);
+            try {
+                return self::parseProbeOutput($this->ssh->exec($server, $command, 60), $paths);
+            } catch (Throwable) {
+                return null;
+            }
+        };
+
+        return $this->parseAndRecord($site, $rawTrim, $exit, $wpPath, $elapsed, $probe);
+    }
+
+    /**
+     * Read the exit code the command appended as its very last line and
+     * strip that line. Only a sentinel on the final line counts: wp-cli's
+     * output comes first and repeats file paths from the site, so a file
+     * named after the sentinel (or a crafted warning line) must not be able
+     * to supply the exit code.
+     *
+     * @return array{0: int, 1: string} [exit (-1 when absent), output without the sentinel line]
+     */
+    private static function extractExit(string $raw, string $sentinel): array
+    {
+        if (preg_match('/(?:\A|\n)'.preg_quote($sentinel, '/').':(\d+)\s*\z/', $raw, $m, PREG_OFFSET_CAPTURE)) {
+            return [(int) $m[1][0], substr($raw, 0, $m[0][1])];
+        }
+
+        return [-1, $raw];
     }
 
     /**
@@ -259,7 +299,21 @@ class WpCoreChecksumVerifier
             );
         }
 
-        return $this->parseAndRecord($site, trim($result['output']), $result['exit'], self::PRESSABLE_DOCROOT, $elapsed);
+        $siteId = $site->pressable_site_id;
+        $probe = function (array $paths) use ($siteId): ?array {
+            // Pressable's activity log keeps about 1KB per command, command
+            // text included, so only a handful of paths fit in one call.
+            $paths = array_slice($paths, 0, self::PRESSABLE_PROBE_MAX_PATHS);
+            try {
+                $r = $this->pressableRunner->run($siteId, 'cd '.self::PRESSABLE_DOCROOT.' && { '.self::probeScript($paths).'; }', 60);
+            } catch (Throwable) {
+                return null;
+            }
+
+            return $r['exit'] === null ? null : self::parseProbeOutput($r['output'], $paths);
+        };
+
+        return $this->parseAndRecord($site, trim($result['output']), $result['exit'], self::PRESSABLE_DOCROOT, $elapsed, $probe);
     }
 
     /**
@@ -311,21 +365,29 @@ class WpCoreChecksumVerifier
             );
         }
 
-        $exit = -1;
-        if (preg_match('/'.$sentinel.':(\d+)/', $raw, $m)) {
-            $exit = (int) $m[1];
-            $raw = (string) preg_replace('/\s*'.$sentinel.':\d+\s*$/', '', $raw);
-        }
+        [$exit, $raw] = self::extractExit($raw, $sentinel);
         $elapsed = (int) (microtime(true) * 1000) - $started;
 
-        return $this->parseAndRecord($site, trim($raw), $exit, '(site root)', $elapsed);
+        $probe = function (array $paths) use ($runner, $site): ?array {
+            try {
+                return self::parseProbeOutput($runner->run($site, self::probeScript($paths), 60), $paths);
+            } catch (Throwable) {
+                return null;
+            }
+        };
+
+        return $this->parseAndRecord($site, trim($raw), $exit, '(site root)', $elapsed, $probe);
     }
 
     /**
      * Shared by both transports: parses raw `wp core verify-checksums`
      * output into structured findings and builds the final SecurityScanResult.
      */
-    private function parseAndRecord(Site $site, string $rawTrim, int $exit, string $wpPath, int $elapsed): SecurityScanResult
+    /**
+     * @param  ?\Closure(list<string>): ?array{version: ?string, hashes: array<string, string>}  $probe
+     *                                                                                                   one extra command over the same transport (see probeCommand())
+     */
+    private function parseAndRecord(Site $site, string $rawTrim, int $exit, string $wpPath, int $elapsed, ?\Closure $probe = null): SecurityScanResult
     {
         // Parse "Warning: File ..." lines into structured findings. The exact
         // wording varies by wp-cli version — match all known phrasings for
@@ -380,43 +442,70 @@ class WpCoreChecksumVerifier
             }
         ));
 
-        // Filter known-safe "unexpected" files — legitimate WP core additions
-        // that the WP-CLI checksum manifest hasn't caught up to yet.
+        // Filter known-safe "unexpected" files — legitimate WP 7 additions
+        // that the WP-CLI checksum manifest hasn't caught up to yet — but only
+        // once the site is known to run 7.0+. The version comes from the
+        // Companion snapshot; without one it is read from the site itself.
+        //
+        // The same single extra command hashes every reported modified or
+        // unexpected file, so an allowlist entry can be tied to the content
+        // that was approved (CoreChecksumAllowlist) and a later change to an
+        // allowlisted file is reported again. It runs only when the scan
+        // reported something, so a clean site costs nothing extra.
         $ignoredUnexpected = [];
-        $shouldNotExist = array_values(array_filter(
-            $shouldNotExist,
-            function (string $f) use (&$ignoredUnexpected) {
-                foreach (self::KNOWN_SAFE_UNEXPECTED_PREFIXES as $prefix) {
-                    if (str_starts_with($f, $prefix)) {
-                        $ignoredUnexpected[] = $f;
-
-                        return false;
+        $ignoredAiClient = 0;
+        $ignoredHtaccess = 0;
+        $candidates = array_values(array_filter($shouldNotExist, fn (string $f) => self::knownSafeKind($f) !== null));
+        $wpVersion = $candidates !== [] ? self::snapshotWpVersion($site) : null;
+        $needVersion = $candidates !== [] && $wpVersion === null;
+        $exemptKnown = $wpVersion !== null && self::isAtLeast($wpVersion, self::KNOWN_SAFE_UNEXPECTED_MIN_WP);
+        $hashPaths = array_values(array_unique(array_merge(
+            $modified,
+            $exemptKnown ? array_values(array_diff($shouldNotExist, $candidates)) : $shouldNotExist,
+        )));
+        $hashPaths = array_slice($hashPaths, 0, self::MAX_HASHED_PATHS);
+        $probed = null;
+        if ($probe !== null && ($hashPaths !== [] || $needVersion)) {
+            $probed = $probe($hashPaths);
+        }
+        if ($needVersion) {
+            $wpVersion = $probed['version'] ?? null;
+        }
+        $exemptionsApply = $wpVersion !== null && self::isAtLeast($wpVersion, self::KNOWN_SAFE_UNEXPECTED_MIN_WP);
+        if ($exemptionsApply) {
+            $shouldNotExist = array_values(array_filter(
+                $shouldNotExist,
+                function (string $f) use (&$ignoredUnexpected, &$ignoredAiClient, &$ignoredHtaccess) {
+                    $kind = self::knownSafeKind($f);
+                    if ($kind === null) {
+                        return true;
                     }
-                }
-
-                if (preg_match(self::KNOWN_SAFE_UNEXPECTED_PATTERN, $f)) {
                     $ignoredUnexpected[] = $f;
+                    $kind === 'ai_client' ? $ignoredAiClient++ : $ignoredHtaccess++;
 
                     return false;
                 }
-
-                return true;
-            }
-        ));
+            ));
+        }
 
         $totalFlagged = count($modified) + count($missing) + count($shouldNotExist);
+        $fileHashes = array_intersect_key($probed['hashes'] ?? [], array_flip(array_merge($modified, $shouldNotExist)));
 
         if ($totalFlagged > 0) {
             return $this->result($site, SiteSecurityScan::STATUS_ISSUES_FOUND,
                 modifiedFilesCount: $totalFlagged,
                 summary: $this->buildSummary($modified, $missing, $shouldNotExist),
-                details: [
+                details: array_filter([
                     'modified' => $modified,
                     'missing' => $missing,
                     'should_not_exist' => $shouldNotExist,
                     'wp_path' => $wpPath,
                     'exit' => $exit,
-                ],
+                    'wp_version' => $wpVersion,
+                    // path => sha256 of the reported file as it is now;
+                    // absent when it could not be read.
+                    'file_hashes' => $fileHashes,
+                ], fn ($v) => $v !== null),
                 elapsedMs: $elapsed,
             );
         }
@@ -440,8 +529,11 @@ class WpCoreChecksumVerifier
         if ($ignoredMissing !== []) {
             $ignoredParts[] = 'expected-absent: '.implode(', ', $ignoredMissing);
         }
-        if ($ignoredUnexpected !== []) {
-            $ignoredParts[] = 'known-safe additions: '.count($ignoredUnexpected).' wp-includes/php-ai-client file(s)';
+        if ($ignoredAiClient > 0) {
+            $ignoredParts[] = 'known-safe WordPress 7 additions: '.$ignoredAiClient.' wp-includes/php-ai-client file(s)';
+        }
+        if ($ignoredHtaccess > 0) {
+            $ignoredParts[] = 'known-safe WordPress 7 additions: '.$ignoredHtaccess.' wp-includes .htaccess file(s)';
         }
         $summary = $sawIgnoredOnly
             ? 'All core files match WordPress.org checksums (ignored '.implode('; ', $ignoredParts).').'
@@ -449,9 +541,84 @@ class WpCoreChecksumVerifier
 
         return $this->result($site, SiteSecurityScan::STATUS_CLEAN,
             summary: $summary,
-            details: ['wp_path' => $wpPath, 'exit' => $exit, 'ignored_missing' => $ignoredMissing, 'ignored_unexpected' => $ignoredUnexpected],
+            details: array_filter(['wp_path' => $wpPath, 'exit' => $exit, 'ignored_missing' => $ignoredMissing, 'ignored_unexpected' => $ignoredUnexpected, 'wp_version' => $wpVersion], fn ($v) => $v !== null),
             elapsedMs: $elapsed,
         );
+    }
+
+    /**
+     * 'ai_client' or 'htaccess' for a path one of the WordPress 7 exemptions
+     * covers, null otherwise.
+     */
+    private static function knownSafeKind(string $path): ?string
+    {
+        if (in_array('..', explode('/', $path), true)) {
+            return null;
+        }
+        if (preg_match(self::KNOWN_SAFE_UNEXPECTED_AI_CLIENT_PATTERN, $path) === 1) {
+            return 'ai_client';
+        }
+        if (preg_match(self::KNOWN_SAFE_UNEXPECTED_HTACCESS_PATTERN, $path) === 1) {
+            return 'htaccess';
+        }
+
+        return null;
+    }
+
+    /** WordPress core version from the latest Companion snapshot, if any. */
+    private static function snapshotWpVersion(Site $site): ?string
+    {
+        $v = $site->companion_snapshot['wp_core']['current_version'] ?? null;
+
+        return is_string($v) && preg_match('/^\d+\.\d+/', trim($v)) === 1 ? trim($v) : null;
+    }
+
+    /** "7.0-RC1" counts as 7.0: pre-releases already ship the new files. */
+    private static function isAtLeast(string $version, string $min): bool
+    {
+        $base = (string) preg_replace('/[-+].*$/', '', trim($version));
+
+        return version_compare($base, $min, '>=');
+    }
+
+    /**
+     * Shell snippet for the one extra command a scan may run, from the
+     * WordPress root: a line "H<index> <sha256>" per path (sha256 "-" when
+     * unreadable) and, last, the line defining $wp_version. Paths are
+     * numbered rather than echoed so the output stays short (Pressable keeps
+     * only the last 700 bytes) and a filename can't forge another's line.
+     *
+     * @param  list<string>  $paths
+     */
+    private static function probeScript(array $paths): string
+    {
+        $script = '';
+        if ($paths !== []) {
+            $script .= 'i=0; for f in '.implode(' ', array_map('escapeshellarg', $paths)).'; do '
+                .'h=$(sha256sum -- "$f" 2>/dev/null | cut -c1-64); echo "H$i ${h:--}"; i=$((i+1)); done; ';
+        }
+
+        return $script."echo \"V \$(grep -m1 '^\\\$wp_version' wp-includes/version.php 2>/dev/null)\"";
+    }
+
+    /**
+     * @param  list<string>  $paths
+     * @return array{version: ?string, hashes: array<string, string>}
+     */
+    private static function parseProbeOutput(string $output, array $paths): array
+    {
+        $hashes = [];
+        $version = null;
+        foreach (preg_split('/\r?\n/', $output) ?: [] as $line) {
+            $line = trim($line);
+            if (preg_match('/^H(\d+) ([0-9a-f]{64})$/', $line, $m) && isset($paths[(int) $m[1]])) {
+                $hashes[$paths[(int) $m[1]]] = $m[2];
+            } elseif (preg_match('/^V \$wp_version\s*=\s*[\'"]([0-9][0-9A-Za-z.+-]*)[\'"]/', $line, $m)) {
+                $version = $m[1];
+            }
+        }
+
+        return ['version' => $version, 'hashes' => $hashes];
     }
 
     /**

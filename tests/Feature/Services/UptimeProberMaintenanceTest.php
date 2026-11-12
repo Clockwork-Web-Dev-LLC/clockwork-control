@@ -9,20 +9,36 @@ describe('UptimeProber maintenance mode detection', function () {
         SsrfGuard::fake(['maint.example' => ['93.184.216.34']]);
     });
 
-    it('identifies 503 with Retry-After header as maintenance mode', function () {
+    it('treats a 503 whose only maintenance hint is Retry-After as a failure (a proxy\'s dead-backend answer)', function () {
         Http::fake([
-            'https://maint.example/' => Http::response('Service Temporarily Unavailable', 503, [
+            'https://maint.example/' => Http::response('<html><head><title>503 Service Temporarily Unavailable</title></head><body>Service Temporarily Unavailable</body></html>', 503, [
                 'Retry-After' => '600',
             ]),
         ]);
 
         $result = (new UptimeProber)->probe('https://maint.example/');
 
-        expect($result->succeeded)->toBeTrue()
-            ->and($result->isMaintenance)->toBeTrue()
+        expect($result->succeeded)->toBeFalse()
+            ->and($result->isMaintenance)->toBeFalse()
             ->and($result->retryAfter)->toBe('600')
             ->and($result->statusCode)->toBe(503)
             ->and($result->error)->toContain('Retry-After: 600');
+    });
+
+    it('does not take the words "maintenance mode" in a 503 error body as maintenance', function () {
+        Http::fake([
+            'https://maint.example/' => Http::response('<html><head><title>Error</title></head><body>Upstream unavailable. If you enabled maintenance mode, disable it.</body></html>', 503),
+        ]);
+
+        expect((new UptimeProber)->probe('https://maint.example/')->isMaintenance)->toBeFalse();
+    });
+
+    it('recognises the Companion maintenance screen with a customised title', function () {
+        Http::fake([
+            'https://maint.example/' => Http::response('<html><head><title>Back soon</title><style>.icon { background: rgba(20, 86, 240, 0.15); }</style></head><body><h1>Back soon</h1></body></html>', 503, ['Retry-After' => '3600']),
+        ]);
+
+        expect((new UptimeProber)->probe('https://maint.example/')->isMaintenance)->toBeTrue();
     });
 
     it('identifies 503 with WordPress core maintenance copy as maintenance mode', function () {

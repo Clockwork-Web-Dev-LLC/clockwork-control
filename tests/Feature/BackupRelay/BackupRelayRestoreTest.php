@@ -600,6 +600,74 @@ class BackupRelayRestoreTest extends TestCase
         $this->assertTrue(ActionLog::query()->where('action_type', ActionLog::TYPE_BACKUP_RESTORE_FAILED)->exists());
     }
 
+    public function test_backup_restore_command_apply_surfaces_a_companion_409_immediately(): void
+    {
+        $site = $this->createCustomSite();
+        $archiveKey = "archives/{$site->domain}/2026-09-11.zip";
+
+        Cache::put("backup_restore.site.{$site->id}.state", [
+            'status' => 'staged',
+            'phase' => 'stage',
+            'staged_id' => 'staged_006',
+            'archive_key' => $archiveKey,
+        ]);
+
+        Http::fake([
+            "https://{$site->domain}/wp-json/clockwork/v1/backup/restore/apply*" => Http::response([
+                'code' => 'archive_mismatch',
+                'message' => 'Provided archive_key does not match the staged archive.',
+                'data' => ['status' => 409],
+            ], 409),
+            "https://{$site->domain}/wp-json/clockwork/v1/backup/restore/status*" => Http::response(['status' => 'staged', 'staged_id' => 'staged_006'], 200),
+            '*' => Http::response(['ok' => true], 200),
+        ]);
+
+        $this->artisan('clockwork:backup-restore', [
+            '--site' => $site->id,
+            '--key' => $archiveKey,
+            '--phase' => 'apply',
+            '--actor' => 'admin@example.com',
+        ])->assertFailed();
+
+        $cached = Cache::get("backup_restore.site.{$site->id}.state");
+        $this->assertSame('failed', $cached['status']);
+        $this->assertSame('archive_mismatch', $cached['error']);
+        $this->assertFalse($cached['maintenance_left_on']);
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/backup/restore/status'));
+    }
+
+    public function test_backup_restore_command_stage_does_not_accept_a_stale_staged_state_for_another_archive(): void
+    {
+        BackupRestoreCommand::$maxPollSeconds = 1;
+
+        $site = $this->createCustomSite();
+        $key = "archives/{$site->domain}/2026-09-11.zip";
+        Storage::disk('s3-backup-relay')->put($key, 'data');
+        Storage::disk('s3-backup-relay')->put("{$key}.sha256.json", json_encode(['sha256' => 'hash_abc']));
+
+        Http::fake([
+            "https://{$site->domain}/wp-json/clockwork/v1/backup/restore/stage*" => Http::response(['ok' => true, 'status' => 'downloading'], 200),
+            "https://{$site->domain}/wp-json/clockwork/v1/backup/restore/status*" => Http::response([
+                'status' => 'staged',
+                'staged_id' => 'staged_old',
+                'archive_key' => "archives/{$site->domain}/2026-08-01.zip",
+            ], 200),
+            '*' => Http::response(['ok' => true], 200),
+        ]);
+
+        $this->artisan('clockwork:backup-restore', [
+            '--site' => $site->id,
+            '--key' => $key,
+            '--phase' => 'stage',
+            '--actor' => 'admin@example.com',
+        ])->assertFailed();
+
+        $cached = Cache::get("backup_restore.site.{$site->id}.state");
+        $this->assertSame('failed', $cached['status']);
+        $this->assertSame($key, $cached['archive_key']);
+        $this->assertFalse(ActionLog::query()->where('action_type', ActionLog::TYPE_BACKUP_RESTORE_STAGED)->exists());
+    }
+
     public function test_backup_restore_command_apply_poll_timeout_sets_maintenance_left_on(): void
     {
         BackupRestoreCommand::$maxPollSeconds = 0;

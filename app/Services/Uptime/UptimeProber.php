@@ -28,12 +28,113 @@ use Throwable;
  *     — still fails). Cert chain validity is `clockwork:check-ssl-certs`'s
  *     job; uptime is reachability only.
  *
- * Treats 2xx, 3xx, and auth-protected 4xx (401 with WWW-Authenticate, 403)
- * as success; 429 as "probe blocked" (neither success nor failure — see
+ * Treats 2xx, 3xx, and auth-protected 4xx (401 with WWW-Authenticate, a 403
+ * from a recognisable WAF) as success; 429 and a plain web-server 403 as
+ * "probe blocked" (neither success nor failure — see
  * UptimeProbeResult::blocked()); everything else as failure.
  */
 class UptimeProber
 {
+    private const MAINTENANCE_SAMPLE_CHARS = 8000;
+
+    /**
+     * Markers a site's own maintenance page carries, matched
+     * case-insensitively:
+     *   - WordPress core's wp_maintenance() text (also the Companion
+     *     maintenance screen's default title);
+     *   - the WP Maintenance Mode / LightStart plugin's markup;
+     *   - SeedProd's coming-soon/maintenance page markup;
+     *   - the Companion maintenance screen's own styling, which stays the
+     *     same when its title and message are customised.
+     * A <title> mentioning maintenance is matched separately below.
+     */
+    public const MAINTENANCE_SIGNATURES = [
+        'Briefly unavailable for scheduled maintenance',
+        'wp-maintenance-mode',
+        'seedprod',
+        'background: rgba(20, 86, 240, 0.15)',
+    ];
+
+    /**
+     * Response headers (lower-case name => value pattern, '' = any value)
+     * that mark a 403 as coming from a WAF, CDN or bot shield.
+     */
+    private const WAF_HEADERS = [
+        'cf-ray' => '',
+        'cf-mitigated' => '',
+        'x-sucuri-id' => '',
+        'x-sucuri-block' => '',
+        'x-iinfo' => '',
+        'x-datadome' => '',
+        'x-amz-cf-id' => '',
+        'x-amzn-waf-action' => '',
+        'server' => '/cloudflare|sucuri|akamai|incapsula|imperva|awselb|cloudfront|ddos-guard|stackpath|bunnycdn|fastly/i',
+        'x-cdn' => '/incapsula|imperva/i',
+    ];
+
+    /** Block-page text of security plugins and server-side WAFs. */
+    private const WAF_BODY_SIGNATURES = [
+        'wordfence',
+        'mod_security',
+        'modsecurity',
+        'sucuri website firewall',
+        'access denied - sucuri',
+        'cloudflare',
+        'incapsula incident',
+        'request unsuccessful. incapsula',
+        'reference&#32;&#35;',
+        'solid security',
+        'ithemes security',
+        'all in one wp security',
+        'imunify360',
+        'bulletproof security',
+        'ninjafirewall',
+        'blocked by',
+    ];
+
+    /**
+     * @param  array<string, array<int, string>>  $headers
+     */
+    public static function looksLikeWafBlock(array $headers, string $bodySample): bool
+    {
+        foreach ($headers as $name => $values) {
+            $pattern = self::WAF_HEADERS[strtolower((string) $name)] ?? null;
+            if ($pattern === null) {
+                continue;
+            }
+            if ($pattern === '') {
+                return true;
+            }
+            foreach ((array) $values as $value) {
+                if (preg_match($pattern, (string) $value) === 1) {
+                    return true;
+                }
+            }
+        }
+
+        foreach (self::WAF_BODY_SIGNATURES as $signature) {
+            if (stripos($bodySample, $signature) !== false) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static function hasMaintenanceSignature(string $sample): bool
+    {
+        foreach (self::MAINTENANCE_SIGNATURES as $signature) {
+            if (stripos($sample, $signature) !== false) {
+                return true;
+            }
+        }
+
+        // The page's own title saying "maintenance" (most maintenance
+        // plugins and custom maintenance.php pages). A proxy's stock error
+        // page is titled "503 Service Unavailable" or similar.
+        return preg_match('#<title[^>]*>[^<]*\bmaintenance\b[^<]*</title>#i', $sample) === 1;
+    }
+
     public static function userAgent(): string
     {
         $contactEmail = config('clockwork.operator.contact_email');
@@ -46,10 +147,13 @@ class UptimeProber
         $started = microtime(true);
 
         try {
-            SsrfGuard::assertPublic($url);
+            // pinnedOptions() runs the public-address check and pins the
+            // connection to the addresses it checked (no DNS rebinding
+            // between check and connect).
+            $pinned = SsrfGuard::pinnedOptions($url);
             $response = Http::timeout($timeoutSec)
                 ->withUserAgent(self::userAgent())
-                ->withOptions([
+                ->withOptions(array_merge($pinned, [
                     'allow_redirects' => [
                         'max' => 5,
                         'strict' => false,
@@ -58,7 +162,14 @@ class UptimeProber
                     ],
                     // See class docblock — chain validation is not our job.
                     'verify' => false,
-                ])
+                    // The whole fleet is probed one after another in one
+                    // process: keep only the first N bytes of a body so one
+                    // site streaming a huge or endless response can't
+                    // exhaust memory and stop every later probe. The rest is
+                    // read and dropped (not aborted, which would read as a
+                    // transport failure). See CappedBodySink.
+                    'sink' => CappedBodySink::path(max(65536, (int) config('clockwork.uptime.max_body_bytes', 2 * 1024 * 1024))),
+                ]))
                 ->get($url);
         } catch (Throwable $e) {
             return UptimeProbeResult::transportFailed($e->getMessage());
@@ -71,6 +182,8 @@ class UptimeProber
 
         // 2xx → up (subject to body check for WSOD, fatal errors, and required keyword).
         if ($status >= 200 && $status < 300) {
+            // $skipBodyLengthCheck is the site's "skip body check" flag: it
+            // now skips the error signatures as well as the length check.
             $bodyFailure = app(HomepageBodyCheck::class)->evaluate($body, $requireKeyword, $skipBodyLengthCheck);
             if ($bodyFailure !== null) {
                 return UptimeProbeResult::badStatus($status, $elapsed, $bodyFailure, $body, $xRobotsTag);
@@ -92,13 +205,24 @@ class UptimeProber
         //   - 401: must carry WWW-Authenticate per RFC 7235 §3.1. Servers that
         //     emit 401 without it are malformed; treat those as down so we still
         //     flag a genuinely broken backend.
-        //   - 403: no required header. Trust it — the server chose to refuse,
-        //     which means it's alive.
+        //   - 403 from a WAF/CDN/security plugin (recognisable by its headers
+        //     or block page): the probe was refused, the site is alive.
+        //   - any other 403: the web server itself refused the request. That
+        //     is also what an emptied or unreadable docroot looks like
+        //     (nginx "directory index forbidden"), so it is not proof of
+        //     life. It isn't proof of an outage either — IP allowlists answer
+        //     the same way — so it gets the 429 treatment: "probe blocked",
+        //     neither up nor down, with an ops notice if it lasts.
         if ($status === 401 && $response->header('WWW-Authenticate') !== '') {
             return UptimeProbeResult::authProtected($status, $elapsed, 'HTTP 401 (auth required)', $body, $xRobotsTag);
         }
         if ($status === 403) {
-            return UptimeProbeResult::authProtected($status, $elapsed, 'HTTP 403 (forbidden — likely WAF or allowlist)', $body, $xRobotsTag);
+            if (self::looksLikeWafBlock($response->headers(), mb_substr($body, 0, self::MAINTENANCE_SAMPLE_CHARS))
+                || ! config('clockwork.uptime.plain_403_is_blocked', true)) {
+                return UptimeProbeResult::authProtected($status, $elapsed, 'HTTP 403 (forbidden — likely WAF or allowlist)', $body, $xRobotsTag);
+            }
+
+            return UptimeProbeResult::blocked($status, $elapsed, 'HTTP 403 (forbidden by the web server, no WAF signature — probe blocked, or the site\'s files are unreadable)', null, $body, $xRobotsTag);
         }
 
         // Rate-limited (RFC 6585 §4). A host rate limiter or a security
@@ -115,29 +239,28 @@ class UptimeProber
             return UptimeProbeResult::blocked($status, $elapsed, $reason, $retryAfter, $body, $xRobotsTag);
         }
 
-        // Scheduled maintenance mode (RFC 7231 §6.6.4): WordPress core and
-        // reputable maintenance plugins (SeedProd, Kadence, WP Maintenance Mode)
-        // emit 503 + Retry-After (or recognizable maintenance copy) for SEO
-        // protection. The origin is alive and intentionally in scheduled maintenance.
+        // Scheduled maintenance: only on evidence that the site itself is
+        // serving a maintenance page (WordPress core's .maintenance response,
+        // the Companion's maintenance screen, or a maintenance plugin's
+        // page). Retry-After alone proves nothing: reverse proxies and load
+        // balancers answer "503 + Retry-After" for a dead backend, and
+        // calling that maintenance would hide a real outage (no alert,
+        // counted as uptime, an open outage closed). A 503 Control knows it
+        // put the site into maintenance for is handled by the state updater.
         if ($status === 503) {
             $rawRetry = $response->header('Retry-After');
             $cleanRetry = $rawRetry !== '' ? trim((string) preg_replace('/[\x00-\x1F\x7F]+/', ' ', $rawRetry)) : '';
             $retryAfter = $cleanRetry !== '' ? mb_substr($cleanRetry, 0, 64) : null;
-            $bodySample = mb_substr($body, 0, 4000);
 
-            $hasRetryAfter = $retryAfter !== null;
-            $hasMaintenanceSignature = str_contains($bodySample, 'Briefly unavailable for scheduled maintenance')
-                || str_contains($bodySample, 'Scheduled Maintenance')
-                || str_contains($bodySample, 'scheduled maintenance')
-                || str_contains($bodySample, 'Maintenance Mode')
-                || str_contains($bodySample, 'maintenance mode')
-                || str_contains($bodySample, 'undergoing scheduled maintenance');
-
-            if ($hasRetryAfter || $hasMaintenanceSignature) {
-                $reason = 'HTTP 503 (scheduled maintenance'.($hasRetryAfter ? " · Retry-After: {$retryAfter}" : '').')';
+            if (self::hasMaintenanceSignature(mb_substr($body, 0, self::MAINTENANCE_SAMPLE_CHARS))) {
+                $reason = 'HTTP 503 (scheduled maintenance'.($retryAfter !== null ? " · Retry-After: {$retryAfter}" : '').')';
 
                 return UptimeProbeResult::maintenance($status, $elapsed, $reason, $retryAfter, $body, $xRobotsTag);
             }
+
+            $reason = 'HTTP 503'.($retryAfter !== null ? " (Retry-After: {$retryAfter})" : '');
+
+            return new UptimeProbeResult(false, $status, $elapsed, $reason, $body, $xRobotsTag, retryAfter: $retryAfter);
         }
 
         return UptimeProbeResult::badStatus($status, $elapsed, "HTTP {$status}", $body, $xRobotsTag);
