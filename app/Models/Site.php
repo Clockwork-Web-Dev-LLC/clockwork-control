@@ -1242,7 +1242,8 @@ class Site extends Model
      *
      * - none: no expiration data yet (never RDAP-checked, or lookup failed every time).
      * - green: > 30 days until expiration.
-     * - yellow: <= 30 days until expiration.
+     * - yellow: <= 30 days until expiration, OR the RDAP status is the
+     *   registry's auto-renew grace period.
      * - red: <= 7 days until expiration, OR the RDAP status includes redemptionPeriod/pendingDelete
      *   (the domain may already be functionally lost even if the raw date hasn't passed).
      */
@@ -1272,6 +1273,13 @@ class Site extends Model
         }
 
         if ($daysLeft <= 30) {
+            return self::DOMAIN_EXPIRATION_STATE_YELLOW;
+        }
+
+        // Registry auto-renew grace: the registry's date already shows next
+        // year whether or not the registrant paid, so the registration may
+        // have lapsed and be deleted within weeks. At risk until it clears.
+        if ($this->domain_rdap_status && in_array(strtolower($this->domain_rdap_status), ['autorenewperiod', 'auto renew period'], true)) {
             return self::DOMAIN_EXPIRATION_STATE_YELLOW;
         }
 

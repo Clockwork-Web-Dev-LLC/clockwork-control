@@ -153,4 +153,46 @@ class RdapClientTest extends TestCase
 
         Http::assertNothingSent();
     }
+
+    public function test_auto_renew_period_is_reported_ahead_of_informational_statuses(): void
+    {
+        $this->assertSame('auto renew period', $this->client->parseStatus([
+            'status' => ['client transfer prohibited', 'auto renew period'],
+        ]));
+    }
+
+    public function test_prefers_the_registrars_earlier_expiration_when_the_registry_links_to_it(): void
+    {
+        Http::fake([
+            'https://rdap.org/domain/example.com' => Http::response([
+                'events' => [['eventAction' => 'expiration', 'eventDate' => '2027-10-01T04:00:00Z']],
+                'status' => ['client transfer prohibited', 'auto renew period'],
+                'links' => [
+                    ['rel' => 'self', 'href' => 'https://rdap.example.net/domain/EXAMPLE.COM', 'type' => 'application/rdap+json'],
+                    ['rel' => 'related', 'href' => 'https://rdap.registrar.example/domain/EXAMPLE.COM', 'type' => 'application/rdap+json'],
+                ],
+            ], 200),
+            'https://rdap.registrar.example/domain/EXAMPLE.COM' => Http::response([
+                'events' => [['eventAction' => 'expiration', 'eventDate' => '2026-10-01T04:00:00Z']],
+            ], 200),
+        ]);
+
+        $result = $this->client->lookup('example.com');
+
+        $this->assertSame('2026-10-01', $result->expiresAt?->toDateString());
+        $this->assertSame('auto renew period', $result->status);
+    }
+
+    public function test_keeps_the_registry_date_when_the_registrar_record_cannot_be_read(): void
+    {
+        Http::fake([
+            'https://rdap.org/domain/example.com' => Http::response([
+                'events' => [['eventAction' => 'expiration', 'eventDate' => '2027-10-01T04:00:00Z']],
+                'links' => [['rel' => 'related', 'href' => 'https://rdap.registrar.example/domain/EXAMPLE.COM', 'type' => 'application/rdap+json']],
+            ], 200),
+            'https://rdap.registrar.example/*' => Http::response('', 500),
+        ]);
+
+        $this->assertSame('2027-10-01', $this->client->lookup('example.com')?->expiresAt?->toDateString());
+    }
 }
