@@ -22,7 +22,7 @@ Claude can ask Control for an SEO client's numbers instead of someone reading th
 | `seo_daily_series` | Day-by-day clicks, impressions, CTR, position, organic sessions and AI Assistant sessions, with site outages and known Google changes in the same range. | No |
 | `seo_search_rows` | Search Console rows by page, query, or both, added up over 1 to 16 months, filtered, compared and paged. | No |
 | `seo_ai_impressions_record` | Store a month's total from Search Console's Generative AI report, or mark it not available. | Yes |
-| `seo_site_profile_update` | Change brand terms, GA4 key events or the year-over-year flag. | Yes |
+| `seo_site_profile_update` | Change brand terms, GA4 key events or the year-over-year flag. Admins only, like the profile page. | Yes |
 | `seo_keyword_metrics` | Search volume, difficulty, CPC and intent for up to 700 keywords from what Control already bought, plus a quote for the ones it doesn't have. Never spends. | No |
 | `seo_keyword_metrics_fetch` | Buys the keywords in a quote from DataForSEO. Spends money, so Claude asks first. | Yes, and spends |
 | `seo_rankings` | Where a site ranks on Google for its tracked keywords: latest position, change, ranking page, competitor positions and AI Overview. Filters for top 3, top 10, improved, declined and not found. | No |

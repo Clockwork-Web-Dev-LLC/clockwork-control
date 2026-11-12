@@ -46,6 +46,12 @@ class SyncSiteGoogleDataJob implements ShouldQueue
     {
         $lock = Cache::lock(self::lockKey($this->siteId), self::LOCK_SECONDS);
         if (! $lock->get()) {
+            // A plain sync can wait for the next run, but a brand terms
+            // re-pull would otherwise be lost: try it again in a minute.
+            if ($this->repullNonbrandedFrom !== null) {
+                self::dispatch($this->siteId, $this->backfill, $this->repullNonbrandedFrom)->delay(now()->addMinute());
+            }
+
             return;
         }
 

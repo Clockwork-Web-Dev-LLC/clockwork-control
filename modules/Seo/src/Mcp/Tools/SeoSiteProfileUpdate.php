@@ -29,6 +29,9 @@ use Modules\Seo\Support\GscDates;
  * properties (changing one deletes stored history) and report notes (the
  * report follows them as instructions, so text Claude read somewhere must
  * never be able to plant one). Both are edited on the profile page.
+ *
+ * Admin only, like saving the profile page: a brand terms change re-marks
+ * every stored query row and re-pulls 16 months of totals.
  */
 #[Name('seo_site_profile_update')]
 #[Title('Update a site\'s SEO profile')]
@@ -39,6 +42,8 @@ use Modules\Seo\Support\GscDates;
 class SeoSiteProfileUpdate extends SeoTool
 {
     public const NAME = 'seo_site_profile_update';
+
+    public const ADMIN_ONLY = 'Only a Control admin can change an SEO profile.';
 
     private const MAX_BRAND_TERMS = 50;
 
@@ -63,6 +68,10 @@ class SeoSiteProfileUpdate extends SeoTool
         $user = $this->caller($request);
         if ($user === null) {
             return Response::error(self::NO_USER);
+        }
+
+        if (! $user->isAdmin()) {
+            return Response::error(self::ADMIN_ONLY);
         }
 
         foreach (['gsc_site_url', 'ga4_property_id', 'ga4_custom_primary_channel', 'report_notes'] as $locked) {

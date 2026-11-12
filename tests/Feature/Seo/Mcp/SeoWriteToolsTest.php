@@ -121,6 +121,21 @@ describe('seo_ai_impressions_record', function () {
 });
 
 describe('seo_site_profile_update', function () {
+    beforeEach(function () {
+        // Changing an SEO profile is admin-only, as on the profile page.
+        $this->operator = $this->user;
+        $this->user = User::factory()->admin()->create();
+    });
+
+    it('refuses an operator, even for a confirmed brand terms change', function () {
+        ClockworkServer::actingAs($this->operator)
+            ->tool(SeoSiteProfileUpdate::class, ['site' => 'acme.com', 'brand_terms' => ['acme', 'apex'], 'confirm_purge' => true])
+            ->assertHasErrors([SeoSiteProfileUpdate::ADMIN_ONLY]);
+
+        expect($this->profile->fresh()->brand_terms)->not->toContain('apex');
+        Queue::assertNothingPushed();
+    });
+
     it('saves key events and the year-over-year flag, and logs before and after', function () {
         $content = seoWrite($this->user, SeoSiteProfileUpdate::class, [
             'site' => 'acme.com', 'key_events' => ['generate_lead', 'phone_click'], 'compare_yoy' => true,

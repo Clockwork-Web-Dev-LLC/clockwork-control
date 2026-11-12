@@ -59,10 +59,13 @@ class PageAuditor
         $urls = array_slice(array_values(array_unique(array_map('trim', $urls))), 0, self::MAX_URLS);
         $timeout = (int) config('clockwork.seo.page_audit_timeout', 12);
         $blockedBefore = [];
+        $pinned = [];
 
         foreach ($urls as $index => $url) {
             try {
-                SsrfGuard::assertPublic($url);
+                // Checks the address and pins the connection to what was
+                // checked, so the name cannot be re-pointed in between.
+                $pinned[$index] = SsrfGuard::pinnedOptions($url);
             } catch (Throwable $e) {
                 $blockedBefore[$index] = $e->getMessage();
             }
@@ -71,14 +74,14 @@ class PageAuditor
         $fetchable = array_diff_key($urls, $blockedBefore);
 
         /** @var array<int, Response|Throwable> $responses */
-        $responses = $fetchable === [] ? [] : Http::pool(function (Pool $pool) use ($fetchable, $timeout, $site) {
+        $responses = $fetchable === [] ? [] : Http::pool(function (Pool $pool) use ($fetchable, $timeout, $site, $pinned) {
             $requests = [];
             foreach ($fetchable as $index => $url) {
                 $requests[] = $pool->as((string) $index)
                     ->timeout($timeout)
                     ->withUserAgent(UptimeProber::userAgent())
                     ->withHeaders(['Accept' => 'text/html,application/xhtml+xml'])
-                    ->withOptions(['allow_redirects' => [
+                    ->withOptions($pinned[$index] + ['allow_redirects' => [
                         'max' => 4,
                         'strict' => false,
                         'protocols' => ['https'],

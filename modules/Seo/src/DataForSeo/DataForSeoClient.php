@@ -4,9 +4,11 @@ namespace Modules\Seo\DataForSeo;
 
 use App\Models\User;
 use App\Support\CredentialResolver;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Modules\Seo\Models\ApiUsage;
 use Throwable;
@@ -24,6 +26,12 @@ use Throwable;
  */
 class DataForSeoClient
 {
+    public const BUDGET_LOCK = 'seo.dataforseo.budget';
+
+    private const BUDGET_LOCK_SECONDS = 180;
+
+    private const BUDGET_LOCK_WAIT_SECONDS = 30;
+
     public const PROVIDER = 'dataforseo';
 
     public const LIVE_URL = 'https://api.dataforseo.com';
@@ -66,21 +74,48 @@ class DataForSeoClient
         }
 
         // The sandbox is free, so it never counts against a cap.
-        if (! $this->usesSandbox()) {
-            $refusal = $this->budget->refusal($feature, $estimateUsd, $user);
-            if ($refusal !== null) {
-                $this->record($feature, $path, $siteId, $user, count($tasks), 0.0, ApiUsage::STATUS_REFUSED, $refusal);
-
-                return DataForSeoResult::failure($refusal, refused: true);
-            }
+        if ($this->usesSandbox()) {
+            return $this->sendPaid($path, $tasks, $feature, $estimateUsd, $siteId, $user);
         }
 
-        $result = $this->send('POST', $path, $tasks);
+        // Check, send and record under one lock, so calls made at the same
+        // time cannot all pass the caps against the same total.
+        try {
+            return Cache::lock(self::BUDGET_LOCK, self::BUDGET_LOCK_SECONDS)->block(
+                self::BUDGET_LOCK_WAIT_SECONDS,
+                function () use ($path, $tasks, $feature, $estimateUsd, $siteId, $user): DataForSeoResult {
+                    $refusal = $this->budget->refusal($feature, $estimateUsd, $user);
+                    if ($refusal !== null) {
+                        $this->record($feature, $path, $siteId, $user, count($tasks), 0.0, ApiUsage::STATUS_REFUSED, $refusal);
+
+                        return DataForSeoResult::failure($refusal, refused: true);
+                    }
+
+                    return $this->sendPaid($path, $tasks, $feature, $estimateUsd, $siteId, $user);
+                },
+            );
+        } catch (LockTimeoutException) {
+            return DataForSeoResult::failure('Another DataForSEO purchase is still running. Try again in a minute.');
+        }
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $tasks
+     */
+    private function sendPaid(string $path, array $tasks, string $feature, float $estimateUsd, ?int $siteId, ?User $user): DataForSeoResult
+    {
+        $result = $this->send('POST', $path, $tasks, retry: false);
+
+        // No answer at all (timeout, dropped connection): DataForSEO may
+        // still have done, and charged for, the work. Count the estimate so
+        // the caps stay on the safe side, and say so in the ledger.
+        $unknown = ! $result->ok && $result->httpStatus === 0 && ! $this->usesSandbox();
 
         $this->record(
-            $feature, $path, $siteId, $user, count($tasks), $result->cost,
+            $feature, $path, $siteId, $user, count($tasks),
+            $unknown ? $estimateUsd : $result->cost,
             $result->ok ? ApiUsage::STATUS_OK : ApiUsage::STATUS_ERROR,
-            $result->error,
+            $unknown ? $result->error.' No answer, so it may have been charged: counted at the estimate. Check DataForSEO billing.' : $result->error,
         );
 
         return $result;
@@ -133,12 +168,12 @@ class DataForSeoClient
     /**
      * @param  list<array<string, mixed>>  $tasks
      */
-    private function send(string $method, string $path, array $tasks = []): DataForSeoResult
+    private function send(string $method, string $path, array $tasks = [], bool $retry = true): DataForSeoResult
     {
         $url = ($this->usesSandbox() ? self::SANDBOX_URL : self::LIVE_URL).'/'.ltrim($path, '/');
 
         try {
-            $response = $method === 'GET' ? $this->http()->get($url) : $this->http()->post($url, $tasks);
+            $response = $method === 'GET' ? $this->http($retry)->get($url) : $this->http($retry)->post($url, $tasks);
         } catch (Throwable $e) {
             return DataForSeoResult::failure('DataForSEO request failed: '.$e->getMessage());
         }
@@ -174,16 +209,21 @@ class DataForSeoClient
         );
     }
 
-    private function http(): PendingRequest
+    private function http(bool $retry): PendingRequest
     {
-        // Retry a dropped connection or a server hiccup, never an answer
-        // that means "no": bad login, no funds, too many requests.
-        return Http::withBasicAuth($this->login(), $this->password())
+        $request = Http::withBasicAuth($this->login(), $this->password())
             ->timeout((int) config('clockwork.seo.dataforseo_timeout', 60))
-            ->retry(2, 1000, fn (Throwable $e) => ! (
+            ->acceptJson();
+
+        // Free reads retry a dropped connection or a server hiccup, never an
+        // answer that means "no": bad login, no funds, too many requests.
+        // Paid calls are never retried: DataForSEO charges for work it did
+        // even when the answer never arrived, so a retry could buy twice.
+        return $retry
+            ? $request->retry(2, 1000, fn (Throwable $e) => ! (
                 $e instanceof RequestException && $e->response->status() < 500
             ), throw: false)
-            ->acceptJson();
+            : $request;
     }
 
     private function record(string $feature, string $path, ?int $siteId, ?User $user, int $tasks, float $cost, string $status, ?string $error): void
