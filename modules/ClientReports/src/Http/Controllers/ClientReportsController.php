@@ -141,7 +141,8 @@ class ClientReportsController extends Controller
      */
     public function show(ClientReport $report, Request $request, ReportBrowser $browser): View
     {
-        $report->load('site.client', 'schedule');
+        // A report outlives its site's archiving; keep the site readable.
+        $report->load(['site' => fn ($q) => $q->withoutGlobalScopes(), 'site.client', 'schedule']);
 
         return view('client-reports::reports.show', [
             'report' => $report,
@@ -156,7 +157,7 @@ class ClientReportsController extends Controller
      */
     public function email(ClientReport $report, Request $request, ReportBrowser $browser): View
     {
-        $report->load('site.client', 'schedule');
+        $report->load(['site' => fn ($q) => $q->withoutGlobalScopes(), 'site.client', 'schedule']);
         $mail = new ClientReportMail($report);
         $content = $mail->content();
         $envelope = $mail->envelope();
@@ -182,7 +183,7 @@ class ClientReportsController extends Controller
         $report = ClientReport::query()
             ->where('public_token', $token)
             ->where('status', '!=', ClientReport::STATUS_SUPERSEDED)
-            ->with('site')
+            ->with(['site' => fn ($q) => $q->withoutGlobalScopes()])
             ->firstOrFail();
 
         return response()
