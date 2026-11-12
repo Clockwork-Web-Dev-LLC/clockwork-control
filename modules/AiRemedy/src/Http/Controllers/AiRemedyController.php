@@ -92,7 +92,8 @@ class AiRemedyController extends Controller
 
     /**
      * Delete selected runs from the incident log. A run that is executing
-     * right now is kept. Executed fixes keep their immutable `ai_remediation`
+     * right now is kept; one stuck in `executing` long after its worker
+     * must have died can be deleted. Executed fixes keep their immutable `ai_remediation`
      * action-log entry, so deleting a run never erases what ran on a server.
      */
     public function destroyMany(Request $request, ActionLogger $actionLogger): RedirectResponse
@@ -102,9 +103,11 @@ class AiRemedyController extends Controller
             'ids.*' => ['integer'],
         ]);
 
-        $runs = AiRemedyRun::query()->whereIn('id', $validated['ids'])->get(['id', 'status', 'server_id']);
-        $executing = $runs->where('status', AiRemedyRun::STATUS_EXECUTING);
-        $deletable = $runs->reject(fn (AiRemedyRun $run) => $run->status === AiRemedyRun::STATUS_EXECUTING);
+        $runs = AiRemedyRun::query()->whereIn('id', $validated['ids'])->get(['id', 'status', 'server_id', 'updated_at']);
+        $staleBefore = now()->subMinutes(AiRemedyRun::STALE_EXECUTING_MINUTES);
+        $isLive = fn (AiRemedyRun $run) => $run->status === AiRemedyRun::STATUS_EXECUTING && $run->updated_at > $staleBefore;
+        $executing = $runs->filter($isLive);
+        $deletable = $runs->reject($isLive);
         $ids = $deletable->pluck('id')->all();
 
         if ($ids !== []) {

@@ -587,3 +587,22 @@ test('held Auto-Heal runs appear under needs review and expire like Copilot runs
         ->and($copilot->fresh()->status)->toBe(AiRemedyRun::STATUS_EXPIRED)
         ->and($manual->fresh()->status)->toBe(AiRemedyRun::STATUS_ANALYZED);
 });
+
+test('runs stuck executing after their worker died are failed by the reaper and can be deleted', function () {
+    $stuck = airCopilotRun($this->server, ['status' => AiRemedyRun::STATUS_EXECUTING]);
+    AiRemedyRun::query()->whereKey($stuck->id)->update(['updated_at' => now()->subMinutes(AiRemedyRun::STALE_EXECUTING_MINUTES + 5)]);
+    $live = airCopilotRun($this->server, ['status' => AiRemedyRun::STATUS_EXECUTING]);
+
+    // Deletable straight away, even before the reaper has run.
+    $other = airCopilotRun($this->server, ['status' => AiRemedyRun::STATUS_EXECUTING]);
+    AiRemedyRun::query()->whereKey($other->id)->update(['updated_at' => now()->subHours(2)]);
+    $this->actingAs($this->admin)
+        ->delete(route('ai-remedy.runs.destroy'), ['ids' => [$other->id, $live->id]])
+        ->assertSessionHas('status', '1 run deleted. 1 still executing was kept.');
+
+    $this->artisan('clockwork:ai-remedy-expire-unreviewed')->assertSuccessful();
+
+    expect($stuck->fresh()->status)->toBe(AiRemedyRun::STATUS_FAILED)
+        ->and($stuck->fresh()->error_message)->toContain('never finished')
+        ->and($live->fresh()->status)->toBe(AiRemedyRun::STATUS_EXECUTING);
+});

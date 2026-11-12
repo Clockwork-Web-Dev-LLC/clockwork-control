@@ -116,6 +116,12 @@ class AiRemedyRun extends Model
      */
     public const REVIEWABLE_ACTORS = ['interactive', 'autonomous'];
 
+    /**
+     * An execution holds its server lock for at most a few minutes; a run
+     * still `executing` after this long belongs to a worker that died.
+     */
+    public const STALE_EXECUTING_MINUTES = 30;
+
     protected $table = 'ai_remedy_runs';
 
     protected $fillable = [
