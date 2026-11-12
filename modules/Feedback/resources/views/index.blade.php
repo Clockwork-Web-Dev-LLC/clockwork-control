@@ -84,14 +84,14 @@
                          x-transition
                          x-cloak
                          class="absolute right-0 mt-1.5 w-48 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] shadow-xl z-20 py-1 text-xs">
-                        <form method="POST" action="{{ route('feedback.prompt.mark-in-progress') }}" onsubmit="return confirm('Mark all {{ $stats['approved'] }} approved items as In Progress?');">
+                        <form method="POST" action="{{ route('feedback.prompt.mark-in-progress') }}" onsubmit="return confirm(@js('Mark all ' . $stats['approved'] . ' approved items as In Progress?'));">
                             @csrf
                             <button type="submit" class="w-full text-left px-3 py-2 text-[var(--color-ink)] hover:bg-[var(--color-surface-alt)] flex items-center gap-2 cursor-pointer">
                                 <i class="fa-solid fa-arrow-right text-blue-500 w-4"></i>
                                 <span>Mark In Progress</span>
                             </button>
                         </form>
-                        <form method="POST" action="{{ route('feedback.prompt.mark-resolved') }}" onsubmit="return confirm('Mark all {{ $stats['approved'] }} approved items as Resolved?');">
+                        <form method="POST" action="{{ route('feedback.prompt.mark-resolved') }}" onsubmit="return confirm(@js('Mark all ' . $stats['approved'] . ' approved items as Resolved?'));">
                             @csrf
                             <button type="submit" class="w-full text-left px-3 py-2 text-[var(--color-ink)] hover:bg-[var(--color-surface-alt)] flex items-center gap-2 cursor-pointer">
                                 <i class="fa-solid fa-check-double text-emerald-500 w-4"></i>

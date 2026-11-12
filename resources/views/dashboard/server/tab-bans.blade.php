@@ -58,7 +58,7 @@
                     </div>
                 </div>
                 @if (auth()->user()?->isAdmin())
-                <form method="POST" action="{{ route('settings.exploit-shield.servers.toggle', $server) }}" onsubmit="return confirm('Turn off Exploit Shield on {{ $server->name }}?');">
+                <form method="POST" action="{{ route('settings.exploit-shield.servers.toggle', $server) }}" onsubmit="return confirm(@js('Turn off Exploit Shield on ' . ($server->name) . '?'));">
                     @csrf
                     <input type="hidden" name="enabled" value="0">
                     <button type="submit" class="btn-pill-nav text-xs text-[var(--color-ink-soft)] hover:text-[var(--color-status-red)]">

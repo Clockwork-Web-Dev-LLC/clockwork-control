@@ -51,7 +51,7 @@
                     @else
                         <input type="hidden" name="enabled" value="1">
                         <button type="submit" class="btn-pill-nav text-xs bg-amber-600 hover:bg-amber-700 text-white border-none px-4 py-2 font-medium"
-                                onclick="return confirm('Enable maintenance mode on {{ $site->domain }}? Visitors will see a 503 maintenance page.');">
+                                onclick="return confirm(@js('Enable maintenance mode on ' . ($site->domain) . '? Visitors will see a 503 maintenance page.'));">
                             <i class="fa-solid fa-person-digging mr-1"></i> Enable Maintenance Mode
                         </button>
                     @endif
@@ -90,7 +90,7 @@
             {{-- Purge Spam & Trash Button --}}
             @if (auth()->user()?->isAdmin())
             <form method="POST" action="{{ route('sites.comments.cleanup', $site) }}"
-                  onsubmit="return confirm('Purge all spam and trash comments older than 30 days on {{ $site->domain }}? This action cannot be undone.');">
+                  onsubmit="return confirm(@js('Purge all spam and trash comments older than 30 days on ' . ($site->domain) . '? This action cannot be undone.'));">
                 @csrf
                 <input type="hidden" name="older_than_days" value="30">
                 <button type="submit" class="btn-pill-nav text-xs text-rose-600 hover:bg-rose-50 hover:border-rose-300 transition-colors">

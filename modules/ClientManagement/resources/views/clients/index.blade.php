@@ -216,7 +216,7 @@
                                             <span>Edit</span>
                                         </button>
                                         @if (auth()->user()?->isAdmin())
-                                        <form method="POST" action="{{ route('clients.destroy', $client) }}" class="inline" onsubmit="return confirm('Delete client \'{{ $client->name }}\'? Assigned sites will be unlinked safely.');">
+                                        <form method="POST" action="{{ route('clients.destroy', $client) }}" class="inline" onsubmit="return confirm(@js('Delete client \'' . ($client->name) . '\'? Assigned sites will be unlinked safely.'));">
                                             @csrf
                                             @method('DELETE')
                                             <button type="submit" class="btn-pill-secondary text-xs py-1 px-2.5 text-rose-600 hover:border-rose-300 hover:bg-rose-50" title="Delete Client">
