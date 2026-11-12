@@ -115,6 +115,15 @@ class UnsentReportRecipients
                         $report->save();
                     }
                 });
+
+            // A report nobody has yet belongs to whoever has the site now;
+            // anything already sent stays in the history of the client who got it.
+            ClientReport::query()
+                ->where('site_id', $site->id)
+                ->where('status', ClientReport::STATUS_GENERATED)
+                ->get()
+                ->filter(fn (ClientReport $report) => empty($report->sent_to) && $report->client_id !== $site->client_id)
+                ->each(fn (ClientReport $report) => $report->forceFill(['client_id' => $site->client_id])->save());
         }
 
         return $flagged;

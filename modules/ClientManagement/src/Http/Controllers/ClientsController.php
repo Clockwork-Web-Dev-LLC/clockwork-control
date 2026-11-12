@@ -107,7 +107,8 @@ class ClientsController extends Controller
                 $query->orderBy('domain');
             },
             'reports' => function ($query) {
-                $query->with('site')->orderByDesc('created_at');
+                // A report outlives its site's archiving; keep the domain readable.
+                $query->with(['site' => fn ($q) => $q->withoutGlobalScopes()])->orderByDesc('created_at');
             },
         ]);
 
