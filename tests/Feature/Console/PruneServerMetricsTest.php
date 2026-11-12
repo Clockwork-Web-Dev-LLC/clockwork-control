@@ -57,4 +57,13 @@ describe('PruneServerMetrics', function () {
             ->expectsOutputToContain('Pruned 3 row(s)')
             ->assertSuccessful();
     });
+
+    it('refuses --days=0 or a non-numeric value instead of deleting every row', function (string $days) {
+        $server = Server::factory()->create();
+        $row = ServerMetric::factory()->create(['server_id' => $server->id, 'recorded_at' => now()->subHour()]);
+
+        $this->artisan('clockwork:prune-server-metrics', ['--days' => $days])->assertFailed();
+
+        expect(ServerMetric::query()->whereKey($row->id)->exists())->toBeTrue();
+    })->with(['0', 'abc', '-5']);
 });

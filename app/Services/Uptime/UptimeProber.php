@@ -147,10 +147,13 @@ class UptimeProber
         $started = microtime(true);
 
         try {
-            SsrfGuard::assertPublic($url);
+            // pinnedOptions() runs the public-address check and pins the
+            // connection to the addresses it checked (no DNS rebinding
+            // between check and connect).
+            $pinned = SsrfGuard::pinnedOptions($url);
             $response = Http::timeout($timeoutSec)
                 ->withUserAgent(self::userAgent())
-                ->withOptions([
+                ->withOptions(array_merge($pinned, [
                     'allow_redirects' => [
                         'max' => 5,
                         'strict' => false,
@@ -159,7 +162,14 @@ class UptimeProber
                     ],
                     // See class docblock — chain validation is not our job.
                     'verify' => false,
-                ])
+                    // The whole fleet is probed one after another in one
+                    // process: keep only the first N bytes of a body so one
+                    // site streaming a huge or endless response can't
+                    // exhaust memory and stop every later probe. The rest is
+                    // read and dropped (not aborted, which would read as a
+                    // transport failure). See CappedBodySink.
+                    'sink' => CappedBodySink::path(max(65536, (int) config('clockwork.uptime.max_body_bytes', 2 * 1024 * 1024))),
+                ]))
                 ->get($url);
         } catch (Throwable $e) {
             return UptimeProbeResult::transportFailed($e->getMessage());

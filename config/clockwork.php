@@ -233,6 +233,10 @@ return [
         // (neither up nor down; ops notice after the probe-blocked hours)
         // instead of up. false = the old behaviour: every 403 counts as up.
         'plain_403_is_blocked' => (bool) env('CLOCKWORK_UPTIME_PLAIN_403_IS_BLOCKED', true),
+        // Bytes of each probed homepage kept in memory (the rest is read and
+        // discarded). Body checks look at the first 64 KB; a required keyword
+        // must appear within this much.
+        'max_body_bytes' => (int) env('CLOCKWORK_UPTIME_MAX_BODY_BYTES', 2 * 1024 * 1024),
     ],
 
     'spinupwp' => [
