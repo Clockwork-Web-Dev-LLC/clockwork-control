@@ -57,7 +57,7 @@ it('sends MySQL credentials to the remote shell on stdin, not in the command', f
         ->andReturnUsing(function (Server $s, string $script, string $stdin) use (&$captured) {
             $captured = compact('script', 'stdin');
 
-            return "v\n8.0.36\n";
+            return "v\n8.0.36\n__CLOCKWORK_MYSQL_EXIT__:0\n";
         });
 
     $rows = app(SiteMySqlClient::class)->query($site, 'SELECT VERSION() AS v');

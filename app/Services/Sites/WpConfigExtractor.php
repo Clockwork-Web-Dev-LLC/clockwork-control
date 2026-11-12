@@ -126,10 +126,13 @@ SH;
         ];
 
         foreach ($defines as $constant => $key) {
-            $pattern = '/define\s*\(\s*[\'"]'.preg_quote($constant, '/').'[\'"]\s*,\s*[\'"](.*?)[\'"]\s*\)/s';
+            // The value is a PHP string literal; match it escape-aware (so a
+            // `\'` inside does not end it) and decode it the way PHP would.
+            $pattern = '/define\s*\(\s*[\'"]'.preg_quote($constant, '/').'[\'"]\s*,\s*'
+                .'(?:\'((?:[^\'\\\\]|\\\\.)*)\'|"((?:[^"\\\\]|\\\\.)*)")\s*\)/s';
             if (preg_match($pattern, $contents, $m)) {
-                $val = str_replace(["\r", "\n", "\0"], '', $m[1]);
-                $result[$key] = $val;
+                $val = isset($m[2]) && $m[2] !== '' ? self::unescapeDoubleQuoted($m[2]) : self::unescapeSingleQuoted($m[1]);
+                $result[$key] = str_replace(["\r", "\n", "\0"], '', $val);
             }
         }
 
@@ -150,6 +153,18 @@ SH;
         }
 
         return $result;
+    }
+
+    private static function unescapeSingleQuoted(string $v): string
+    {
+        return (string) preg_replace_callback('/\\\\([\\\\\'])/', fn (array $m) => $m[1], $v);
+    }
+
+    private static function unescapeDoubleQuoted(string $v): string
+    {
+        $map = ['\\' => '\\', '"' => '"', '$' => '$', 'n' => "\n", 't' => "\t", 'r' => "\r"];
+
+        return (string) preg_replace_callback('/\\\\(.)/s', fn (array $m) => $map[$m[1]] ?? '\\'.$m[1], $v);
     }
 
     /**
