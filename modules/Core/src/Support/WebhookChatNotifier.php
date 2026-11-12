@@ -998,7 +998,8 @@ abstract class WebhookChatNotifier implements ChatNotifier
         }
 
         $isOk = $run->status === AiRemedyRun::STATUS_RESOLVED;
-        $serverName = $run->server->name;
+        // A run can target a site with no server row (or a server deleted since).
+        $serverName = $run->server->name ?? $run->site->domain ?? 'unknown target';
         $mode = $run->modeLabel();
 
         $emoji = $isOk ? ':sparkles:' : ':warning:';

@@ -8,6 +8,7 @@ use App\Models\Server;
 use App\Models\Site;
 use App\Models\SiteSecurityScan;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 use Modules\AiRemedy\Models\AiRemedyRun;
 
 /**
@@ -208,8 +209,17 @@ class ChatNotifierDispatcher implements ChatNotifier
     {
         $sent = false;
         foreach ($this->notifiers as $notifier) {
-            if ($call($notifier)) {
-                $sent = true;
+            // One failing channel (a malformed payload, a bug in one
+            // notifier) must not stop the alert reaching the others.
+            try {
+                if ($call($notifier)) {
+                    $sent = true;
+                }
+            } catch (\Throwable $e) {
+                Log::warning('chat.notifier_failed', [
+                    'notifier' => $notifier::class,
+                    'error' => $e->getMessage(),
+                ]);
             }
         }
 
