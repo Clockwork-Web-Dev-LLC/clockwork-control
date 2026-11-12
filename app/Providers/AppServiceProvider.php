@@ -77,7 +77,7 @@ class AppServiceProvider extends ServiceProvider
             }
 
             try {
-                $data['activeBansCount'] = BlockedIp::query()->whereNull('unbanned_at')->count();
+                $data['activeBansCount'] = BlockedIp::query()->active()->count();
             } catch (Throwable) {
             }
 

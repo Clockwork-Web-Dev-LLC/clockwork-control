@@ -179,7 +179,7 @@ class SitesController extends Controller
         $site->load('server');
 
         // The header + tab nav need the active-bans count regardless of which tab is open.
-        $bansCount = $site->blockedIps()->whereNull('unbanned_at')->count();
+        $bansCount = $site->blockedIps()->active()->count();
 
         // Tab-specific data is loaded lazily — Traffic skips threat-log reads, Settings
         // skips ECharts payload generation, etc. Mirrors the servers.show pattern.
@@ -319,7 +319,7 @@ class SitesController extends Controller
         $perPage = max(10, min(500, $perPage));
 
         $bannedIps = $site->blockedIps()
-            ->whereNull('unbanned_at')
+            ->active()
             ->orderByDesc('banned_at')
             ->paginate($perPage)
             ->withQueryString();
