@@ -23,6 +23,7 @@ use Modules\ClientReports\Models\ClientReportTemplate;
 use Modules\ClientReports\Services\ClientReportCompiler;
 use Modules\ClientReports\Services\ClientReportSender;
 use Modules\ClientReports\Services\ReportBrowser;
+use Modules\ClientReports\Services\ReportNotSendableException;
 use Modules\ClientReports\Services\ScheduledReportRunner;
 use Modules\ClientReports\Support\ReportListFilters;
 use Modules\ClientReports\Support\ReportState;
@@ -212,6 +213,8 @@ class ClientReportsController extends Controller
             $run = $runner->recompile($report);
         } catch (InvalidArgumentException $e) {
             return back()->with('status_error', $e->getMessage());
+        } catch (LockTimeoutException) {
+            return back()->with('status_error', 'This report is being sent right now, so it was left as it was. Reload the page in a minute to see who has it.');
         } catch (Throwable $e) {
             Log::error("Recompiling client report #{$report->id} failed: {$e->getMessage()}", ['exception' => $e]);
 
@@ -278,6 +281,8 @@ class ClientReportsController extends Controller
             $failed = $sender->send($report, $recipients);
         } catch (LockTimeoutException) {
             return back()->with('status_error', 'This report is already being sent. Reload the page in a minute to see who has it.');
+        } catch (ReportNotSendableException $e) {
+            return back()->with('status_error', $e->getMessage());
         }
         $delivered = array_values(array_diff($recipients, $failed));
 
@@ -438,7 +443,7 @@ class ClientReportsController extends Controller
 
             try {
                 $failedTo = $sender->send($report, $report->recipientsToSend());
-            } catch (LockTimeoutException) {
+            } catch (LockTimeoutException|ReportNotSendableException) {
                 $skipped[] = $label;
 
                 continue;
