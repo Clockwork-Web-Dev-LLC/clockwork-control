@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\GuardsImportSweeps;
 use App\Models\Site;
 use App\Models\SiteIngestExclusion;
 use App\Support\SiteIngestExclusionSet;
@@ -15,6 +16,8 @@ use Modules\Pressable\PressableClient;
 #[Description('Import (or refresh) sites from the Pressable API. No server rows — Pressable has no server concept. Idempotent.')]
 class ImportPressable extends Command
 {
+    use GuardsImportSweeps;
+
     public function handle(PressableClient $pressable): int
     {
         if (! $pressable->isConfigured()) {
@@ -36,7 +39,7 @@ class ImportPressable extends Command
         $psSites = $pressable->sites();
         $this->line('  '.count($psSites).' sites');
 
-        $stats = ['created' => 0, 'updated' => 0, 'unchanged' => 0, 'skipped_no_domain' => 0, 'skipped_active_spinupwp' => 0, 'skipped_excluded' => 0, 'pressable_id_nulled' => 0];
+        $stats = ['created' => 0, 'updated' => 0, 'unchanged' => 0, 'skipped_no_domain' => 0, 'skipped_active_spinupwp' => 0, 'skipped_other_host' => 0, 'skipped_excluded' => 0, 'pressable_id_nulled' => 0];
 
         try {
             DB::transaction(function () use ($psSites, &$stats, $dryRun) {
@@ -49,12 +52,13 @@ class ImportPressable extends Command
                 // the API's response has been deleted/moved off Pressable. Null
                 // its tracking id rather than silently leaving stale data — mirrors
                 // clockwork:import-spinupwp's spinupwp_id-nulling sweep.
-                $liveIds = collect($psSites)->pluck('id')->map(fn ($id) => (string) $id)->all();
-                $stats['pressable_id_nulled'] = Site::query()
-                    ->withoutGlobalScopes()
-                    ->whereNotNull('pressable_site_id')
-                    ->whereNotIn('pressable_site_id', $liveIds)
-                    ->update(['pressable_site_id' => null, 'updated_at' => now()]);
+                $liveIds = collect($psSites)->pluck('id')->filter(fn ($id) => $id !== null && $id !== '')->map(fn ($id) => (string) $id)->values()->all();
+                $stats['pressable_id_nulled'] = $this->guardedSweep(
+                    Site::query()->withoutGlobalScopes()->whereNotNull('pressable_site_id'),
+                    'pressable_site_id',
+                    $liveIds,
+                    'Pressable sites',
+                );
 
                 if ($dryRun) {
                     throw new \RuntimeException('DRY_RUN_ROLLBACK');
@@ -136,11 +140,23 @@ class ImportPressable extends Command
         // web51, got its server_id wiped by an earlier, unguarded version
         // of this import.) Only applies when we matched by domain — a row
         // already linked by pressable_site_id is unambiguously this site.
-        if ($site && $site->pressable_site_id !== $pressableId && $site->isSpinupWp() && $site->spinupwp_id !== null && $site->archived_at === null) {
-            $this->warn("  Skipping {$domain}: still an active SpinupWP site (spinupwp_id={$site->spinupwp_id}) — not overwriting.");
-            $stats['skipped_active_spinupwp']++;
+        if ($site && $site->pressable_site_id !== $pressableId && $site->archived_at === null) {
+            if ($site->isSpinupWp() && $site->spinupwp_id !== null) {
+                $this->warn("  Skipping {$domain}: still an active SpinupWP site (spinupwp_id={$site->spinupwp_id}) — not overwriting.");
+                $stats['skipped_active_spinupwp']++;
 
-            return;
+                return;
+            }
+
+            // Same for every other host that tracks the row by its own id,
+            // and for a hand-added custom site (no host id to go by).
+            $owner = $this->otherHostOwner($site);
+            if ($owner !== null) {
+                $this->warn("  Skipping {$domain}: still tracked by {$owner} — not overwriting.");
+                $stats['skipped_other_host']++;
+
+                return;
+            }
         }
 
         $site ??= new Site(['domain' => $domain]);
@@ -175,5 +191,33 @@ class ImportPressable extends Command
         } else {
             $stats['unchanged']++;
         }
+    }
+
+    /**
+     * Host-id columns of the other hosting integrations (SpinupWP is handled
+     * separately above).
+     */
+    private const OTHER_HOST_ID_COLUMNS = [
+        'spinupwp_id',
+        'wpengine_install_name',
+        'kinsta_environment_id',
+        'cloudways_app_id',
+        'gridpane_site_id',
+        'turnkeywp_site_id',
+    ];
+
+    private function otherHostOwner(Site $site): ?string
+    {
+        foreach (self::OTHER_HOST_ID_COLUMNS as $column) {
+            if (! empty($site->{$column})) {
+                return $site->hostLabel()." ({$column} {$site->{$column}})";
+            }
+        }
+
+        if ($site->hosting_provider === Site::HOSTING_PROVIDER_CUSTOM) {
+            return $site->hostLabel();
+        }
+
+        return null;
     }
 }

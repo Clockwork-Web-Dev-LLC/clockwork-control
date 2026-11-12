@@ -6,6 +6,7 @@ use App\Support\Settings;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Modules\Core\Support\IdempotentRetry;
 use RuntimeException;
 
 /**
@@ -102,11 +103,19 @@ class KinstaClient
 
         $response = $this->rawClient()->get('/sites');
 
-        if ($response->status() === 401) {
-            throw new RuntimeException('Kinsta API key rejected (HTTP 401).');
+        $status = $response->status();
+        if ($status === 401 || $status === 403) {
+            throw new RuntimeException("Kinsta API key rejected (HTTP {$status}).");
         }
 
-        return ['status' => $response->status()];
+        // Only a 2xx, or the 400/422 a valid key gets for the missing
+        // `company` parameter, shows the key was accepted. A 429 or 5xx says
+        // nothing about the key, so it must not read as a passing check.
+        if ($status === 429 || $status >= 500 || ($status >= 300 && ! in_array($status, [400, 422], true))) {
+            throw new RuntimeException("Kinsta API did not confirm the key (HTTP {$status}); try again later.");
+        }
+
+        return ['status' => $status];
     }
 
     /**
@@ -321,7 +330,8 @@ class KinstaClient
             // response once retries are exhausted, which every other
             // caller here already guards against via its own explicit
             // $response->failed() check below.
-            $request->retry($this->retryAttempts, 500, throw: false);
+            // Writes are not retried on 5xx/connection errors: see IdempotentRetry.
+            $request->retry($this->retryAttempts, 500, IdempotentRetry::when(), throw: false);
         }
 
         return $request;

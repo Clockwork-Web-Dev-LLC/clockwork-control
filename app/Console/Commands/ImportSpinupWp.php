@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\GuardsImportSweeps;
 use App\Models\Server;
 use App\Models\ServerUpdateSnapshot;
 use App\Models\Site;
@@ -20,6 +21,8 @@ use Modules\Vultr\VultrClient;
 #[Description('Import (or refresh) servers and sites from the SpinupWP API. Cross-references DigitalOcean, Hetzner, and Vultr servers by IP when the respective tokens are configured. Idempotent.')]
 class ImportSpinupWp extends Command
 {
+    use GuardsImportSweeps;
+
     public function handle(SpinupWpClient $spinupwp, DigitalOceanClient $digitalocean, HetznerClient $hetzner, VultrClient $vultr): int
     {
         if (! $spinupwp->isConfigured()) {
@@ -69,18 +72,21 @@ class ImportSpinupWp extends Command
                 // has been deleted on the SpinupWP side. Null its tracking id so
                 // `clockwork:find-orphan-sites` (cron 03:35) classifies it on the
                 // next tick. Without this sweep the deletion is invisible to the app.
-                $liveSiteIds = collect($spSites)->pluck('id')->map(fn ($id) => (string) $id)->all();
-                $siteStats['spinupwp_id_nulled'] = Site::query()
-                    ->withoutGlobalScopes()
-                    ->whereNotNull('spinupwp_id')
-                    ->whereNotIn('spinupwp_id', $liveSiteIds)
-                    ->update(['spinupwp_id' => null, 'updated_at' => now()]);
+                $liveSiteIds = collect($spSites)->pluck('id')->filter(fn ($id) => $id !== null && $id !== '')->map(fn ($id) => (string) $id)->values()->all();
+                $siteStats['spinupwp_id_nulled'] = $this->guardedSweep(
+                    Site::query()->withoutGlobalScopes()->whereNotNull('spinupwp_id'),
+                    'spinupwp_id',
+                    $liveSiteIds,
+                    'SpinupWP sites',
+                );
 
-                $liveServerIds = collect($spServers)->pluck('id')->map(fn ($id) => (string) $id)->all();
-                $serverStats['spinupwp_id_nulled'] = Server::query()
-                    ->whereNotNull('spinupwp_id')
-                    ->whereNotIn('spinupwp_id', $liveServerIds)
-                    ->update(['spinupwp_id' => null, 'updated_at' => now()]);
+                $liveServerIds = collect($spServers)->pluck('id')->filter(fn ($id) => $id !== null && $id !== '')->map(fn ($id) => (string) $id)->values()->all();
+                $serverStats['spinupwp_id_nulled'] = $this->guardedSweep(
+                    Server::query()->whereNotNull('spinupwp_id'),
+                    'spinupwp_id',
+                    $liveServerIds,
+                    'SpinupWP servers',
+                );
 
                 if ($dryRun) {
                     throw new \RuntimeException('DRY_RUN_ROLLBACK');
@@ -230,18 +236,32 @@ class ImportSpinupWp extends Command
             'name' => $name,
             'hostname' => $ip ?: $name,
             'ssh_port' => (int) ($row['ssh_port'] ?? 22),
-            'provider' => $provider,
-            'provider_id' => $providerSummary['id'] ?? null,
-            'size_slug' => $providerSummary['size_slug'] ?? null,
-            'vcpus' => $providerSummary['vcpus'] ?? null,
-            'memory_mb' => $providerSummary['memory_mb'] ?? null,
-            'disk_gb' => $providerSummary['disk_gb'] ?? null,
             // Mirrored from SpinupWP — refreshed daily on import. Their dashboard refreshes
             // these on-demand, so values may be a few hours stale relative to their UI.
             'ubuntu_version' => $row['ubuntu_version'] ?? null,
         ];
 
         $server = Server::firstOrNew(['spinupwp_id' => $spinupId]);
+
+        // Provider identity and size come from the cloud cross-reference, which
+        // only covers DigitalOcean, Hetzner and Vultr. When it did not match,
+        // keep whatever the row already has: clockwork:reconcile-provider (or
+        // an operator) may have linked a Linode, Azure or custom server that
+        // this import cannot see, and wiping provider_id makes it look deleted
+        // at its provider. `provider` itself is only taken from SpinupWP when
+        // the row is not linked to a provider instance yet.
+        if ($providerSummary !== null) {
+            $attributes += [
+                'provider' => $provider,
+                'provider_id' => $providerSummary['id'],
+                'size_slug' => $providerSummary['size_slug'],
+                'vcpus' => $providerSummary['vcpus'],
+                'memory_mb' => $providerSummary['memory_mb'],
+                'disk_gb' => $providerSummary['disk_gb'],
+            ];
+        } elseif (! $server->exists || $server->provider_id === null || $server->provider_id === '') {
+            $attributes['provider'] = $provider;
+        }
 
         // Same staleness problem as the reboot_required guard below, but for
         // patches: clockwork:poll-system-updates SSHes in nightly and writes
@@ -300,6 +320,10 @@ class ImportSpinupWp extends Command
             if ($manualMatch) {
                 $manualMatch->spinupwp_id = (int) $spinupId;
                 foreach ($attributes as $key => $value) {
+                    // Same rule as above: an already-linked row keeps its provider.
+                    if ($key === 'provider' && $providerSummary === null && ! empty($manualMatch->provider_id)) {
+                        continue;
+                    }
                     $manualMatch->{$key} = $value;
                 }
                 $manualMatch->save();

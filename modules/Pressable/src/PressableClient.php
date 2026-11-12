@@ -7,6 +7,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Modules\Core\Support\IdempotentRetry;
 use RuntimeException;
 
 /**
@@ -367,7 +368,13 @@ class PressableClient
             ]);
 
             $body = $response->json();
-            $all = array_merge($all, $body['data'] ?? []);
+            // A page without a data array is a broken response, not an empty
+            // page: returning what we have so far would make the import treat
+            // every unlisted site as deleted.
+            if (! is_array($body) || ! is_array($body['data'] ?? null)) {
+                throw new RuntimeException("{$path} page {$page} returned no data array.");
+            }
+            $all = array_merge($all, $body['data']);
 
             // Compare currentPage/lastPage rather than trusting nextPage to
             // be null on the final page — the docs don't guarantee that.
@@ -418,6 +425,12 @@ class PressableClient
         return $token;
     }
 
+    /** Lower-cased host of the Pressable API base URL. */
+    public function apiHost(): string
+    {
+        return strtolower((string) parse_url((string) $this->baseUrl, PHP_URL_HOST));
+    }
+
     public function getAccessToken(): string
     {
         return $this->accessToken();
@@ -435,7 +448,8 @@ class PressableClient
             ->timeout($this->timeout);
 
         if ($this->retryAttempts > 0) {
-            $request->retry($this->retryAttempts, 500, throw: false);
+            // Writes are not retried on 5xx/connection errors: see IdempotentRetry.
+            $request->retry($this->retryAttempts, 500, IdempotentRetry::when(), throw: false);
         }
 
         return $request;

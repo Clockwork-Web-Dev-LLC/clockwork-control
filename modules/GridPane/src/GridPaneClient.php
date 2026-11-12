@@ -3,10 +3,12 @@
 namespace Modules\GridPane;
 
 use App\Support\Settings;
+use App\Support\SsrfGuard;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Modules\Core\Support\IdempotentRetry;
 use RuntimeException;
 
 class GridPaneClient
@@ -296,6 +298,15 @@ class GridPaneClient
             throw new RuntimeException('GridPane API key is not configured.');
         }
 
+        // base_url is an operator-editable credential and every request
+        // carries the API key: refuse plain HTTP and internal addresses so a
+        // mistyped or malicious value can't send the key in clear text or
+        // aim it at the Control host's own network.
+        if (! str_starts_with(strtolower($this->baseUrl), 'https://')) {
+            throw new RuntimeException("GridPane base URL must use HTTPS: {$this->baseUrl}");
+        }
+        SsrfGuard::assertPublic($this->baseUrl);
+
         $request = Http::withToken($this->apiKey)
             ->timeout($this->timeout)
             ->acceptJson()
@@ -310,7 +321,7 @@ class GridPaneClient
                 }
 
                 return 500;
-            }, throw: false);
+            }, IdempotentRetry::when(), throw: false);
         }
 
         return $request;

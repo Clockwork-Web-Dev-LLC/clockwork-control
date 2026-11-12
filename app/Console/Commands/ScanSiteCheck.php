@@ -9,6 +9,7 @@ use App\Services\Security\SucuriSiteCheckClient;
 use App\Support\Settings;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
+use Modules\Core\ModuleStateResolver;
 
 /**
  * Run Sucuri's free SiteCheck scanner against every site (or a specific site
@@ -29,6 +30,12 @@ class ScanSiteCheck extends Command
 
     public function handle(SucuriSiteCheckClient $client, SecurityScanRecorder $recorder, Settings $settings): int
     {
+        if (! app(ModuleStateResolver::class)->isEnabled('sucuri')) {
+            $this->info('The Sucuri module is disabled — nothing to scan.');
+
+            return self::SUCCESS;
+        }
+
         $sites = $this->targetSites();
 
         if ($sites->isEmpty()) {

@@ -15,6 +15,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Modules\AiRemedy\Services\AiRemedyTriager;
 use Modules\Core\Contracts\CloudProvider;
+use Modules\Core\Contracts\ReportsInstanceStates;
 use Modules\Core\ModuleStateResolver;
 
 #[Signature('clockwork:poll-servers')]
@@ -70,8 +71,18 @@ class PollServers extends Command
         // this provider doesn't support the check, e.g. Azure), can't judge
         // deletion this run" — we skip the deletion check rather than
         // mass-flag everything as gone.
+        // Providers that report instance state (running / off / suspended /
+        // locked) answer the alive-ids question from the same listing.
         $aliveIdsByProvider = [];
+        $statesByProvider = [];
         foreach ($providers as $provider) {
+            if ($provider instanceof ReportsInstanceStates) {
+                $states = $provider->instanceStates();
+                $statesByProvider[$provider->id()] = $states;
+                $aliveIdsByProvider[$provider->id()] = $states === null ? null : array_map('strval', array_keys($states));
+
+                continue;
+            }
             $aliveIdsByProvider[$provider->id()] = $provider->aliveProviderIds();
         }
 
@@ -82,6 +93,7 @@ class PollServers extends Command
             Server::STATUS_UNKNOWN => 0,
             'errors' => 0,
             'deleted' => 0,
+            'not_running' => 0,
         ];
 
         foreach ($linked as $server) {
@@ -106,6 +118,14 @@ class PollServers extends Command
                     $server->provider_id,
                     $server->provider,
                 ));
+
+                continue;
+            }
+
+            $state = $statesByProvider[$provider->id()][(string) $server->provider_id] ?? null;
+            if ($state !== null && $this->handleInstanceState($server, $state, $now, $notifier)) {
+                $stats['not_running']++;
+                $stats[Server::STATUS_UNKNOWN]++;
 
                 continue;
             }
@@ -161,16 +181,67 @@ class PollServers extends Command
 
         $this->newLine();
         $this->info(sprintf(
-            'Done. green=%d yellow=%d red=%d unknown=%d errors=%d deleted=%d',
+            'Done. green=%d yellow=%d red=%d unknown=%d errors=%d deleted=%d not_running=%d',
             $stats[Server::STATUS_GREEN],
             $stats[Server::STATUS_YELLOW],
             $stats[Server::STATUS_RED],
             $stats[Server::STATUS_UNKNOWN],
             $stats['errors'],
             $stats['deleted'],
+            $stats['not_running'],
         ));
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Act on the provider-reported state of a server's instance. Returns true
+     * when the instance is not running (off, suspended, locked): the server is
+     * marked unknown, metrics are skipped, and the team is told once per
+     * change of state. A running instance clears a previously recorded state
+     * with a recovery message. Transitional states (booting, resizing) change
+     * nothing.
+     */
+    protected function handleInstanceState(Server $server, string $state, Carbon $now, ?ChatNotifier $notifier): bool
+    {
+        $previous = $server->provider_state;
+
+        if (in_array($state, ReportsInstanceStates::ALERT_STATES, true)) {
+            $server->status = Server::STATUS_UNKNOWN;
+            $server->last_polled_at = $now;
+            $server->provider_missing_since = null;
+            $server->provider_state = $state;
+            $server->save();
+
+            $this->warn("  ✗ {$server->name} [{$server->provider}]: instance {$server->provider_id} is {$state} at the provider — status=unknown");
+
+            if ($previous !== $state) {
+                $hint = $state === ReportsInstanceStates::STATE_SUSPENDED
+                    ? ' Suspensions are usually billing-related: check the provider account.'
+                    : '';
+                $this->notify($notifier, "🛑 Server **{$server->name}** ({$server->provider} {$server->provider_id}) is **{$state}** at the provider. Its sites are likely down.{$hint}");
+                Log::warning('poll_servers.instance_not_running', ['server_id' => $server->id, 'state' => $state]);
+            }
+
+            return true;
+        }
+
+        if ($state === ReportsInstanceStates::STATE_RUNNING && $previous !== null) {
+            $server->provider_state = null;
+            $server->save();
+            $this->notify($notifier, "✅ Server **{$server->name}** ({$server->provider} {$server->provider_id}) is running again at the provider (was {$previous}).");
+        }
+
+        return false;
+    }
+
+    private function notify(?ChatNotifier $notifier, string $message): void
+    {
+        try {
+            $notifier?->send($message);
+        } catch (\Throwable $e) {
+            Log::warning('poll_servers.notify_failed', ['error' => $e->getMessage()]);
+        }
     }
 
     protected function statusGlyph(string $status): string

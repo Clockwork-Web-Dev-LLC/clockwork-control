@@ -5,6 +5,8 @@ namespace Modules\Azure;
 use App\Support\Settings;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
@@ -148,6 +150,23 @@ class AzureClient
             return $this->cachedToken;
         }
 
+        // Clients are rebuilt on every container resolve (one per server per
+        // poll), so an in-memory cache alone meant one token request per
+        // server. Share the token through the app cache, encrypted, keyed by
+        // the credentials so a credential change never reuses an old token.
+        $cacheKey = 'azure:token:'.hash('sha256', $this->loginUrl.'|'.$this->tenantId.'|'.$this->clientId.'|'.$this->clientSecret);
+        try {
+            $shared = Cache::get($cacheKey);
+            if (is_array($shared) && ($shared['expires_at'] ?? 0) > time() + 60) {
+                $this->cachedToken = Crypt::decryptString((string) $shared['token']);
+                $this->tokenExpiresAt = (int) $shared['expires_at'];
+
+                return $this->cachedToken;
+            }
+        } catch (\Throwable) {
+            // Unreadable cache entry (APP_KEY rotated, store down): fetch a new token.
+        }
+
         $response = Http::asForm()
             ->timeout($this->timeout)
             ->post("{$this->loginUrl}/{$this->tenantId}/oauth2/v2.0/token", [
@@ -166,6 +185,15 @@ class AzureClient
         $data = $response->json();
         $this->cachedToken = $data['access_token'] ?? throw new RuntimeException('Azure token response missing access_token.');
         $this->tokenExpiresAt = time() + (int) ($data['expires_in'] ?? 3600);
+
+        try {
+            Cache::put($cacheKey, [
+                'token' => Crypt::encryptString($this->cachedToken),
+                'expires_at' => $this->tokenExpiresAt,
+            ], max(60, $this->tokenExpiresAt - time() - 60));
+        } catch (\Throwable) {
+            // Sharing is an optimisation; the in-memory copy still works.
+        }
 
         return $this->cachedToken;
     }
@@ -196,7 +224,12 @@ class AzureClient
             usleep($this->delayMs * 1000);
         }
 
-        $response = $this->client()->get($path, $query);
+        // No query option at all when there is none: Guzzle replaces the
+        // URL's own query string with the `query` option, so passing [] for a
+        // nextLink (which carries api-version and $skiptoken) drops both.
+        $response = $query === []
+            ? $this->client()->get($path)
+            : $this->client()->get($path, $query);
 
         if ($response->failed()) {
             throw new RuntimeException(

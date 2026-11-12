@@ -6,6 +6,7 @@ use App\Support\Settings;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Modules\Core\Support\IdempotentRetry;
 use RuntimeException;
 
 class SpinupWpClient
@@ -125,7 +126,13 @@ class SpinupWpClient
             ]);
 
             $body = $response->json();
-            $all = array_merge($all, $body['data'] ?? []);
+            // A page without a data array is a broken response, not an empty
+            // page: returning what we have so far would make the import treat
+            // every unlisted site as deleted.
+            if (! is_array($body) || ! is_array($body['data'] ?? null)) {
+                throw new RuntimeException("{$path} page {$page} returned no data array.");
+            }
+            $all = array_merge($all, $body['data']);
 
             $hasNext = ! empty($body['pagination']['next']);
             $page++;
@@ -150,7 +157,8 @@ class SpinupWpClient
             ->timeout($this->timeout);
 
         if ($this->retryAttempts > 0) {
-            $request->retry($this->retryAttempts, 500);
+            // Writes are not retried on 5xx/connection errors: see IdempotentRetry.
+            $request->retry($this->retryAttempts, 500, IdempotentRetry::when());
         }
 
         return $request;

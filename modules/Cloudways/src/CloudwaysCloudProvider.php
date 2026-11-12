@@ -5,6 +5,7 @@ namespace Modules\Cloudways;
 use App\Models\Server;
 use Illuminate\Support\Facades\Log;
 use Modules\Core\Contracts\CloudProvider;
+use Modules\Core\Contracts\ReportsInstanceStates;
 use Throwable;
 
 /**
@@ -15,7 +16,7 @@ use Throwable;
  * cloud's. See CloudwaysClient's docblock for the shape assumptions this
  * class's calls rest on.
  */
-class CloudwaysCloudProvider implements CloudProvider
+class CloudwaysCloudProvider implements CloudProvider, ReportsInstanceStates
 {
     public function __construct(
         private readonly CloudwaysClient $client,
@@ -121,12 +122,64 @@ class CloudwaysCloudProvider implements CloudProvider
             return null;
         }
         try {
-            return array_map(fn ($s) => (string) $s['id'], $this->client->servers());
+            $ids = array_map(fn ($s) => (string) $s['id'], $this->client->servers());
+
+            // A 200 with no instances at all is far more likely a broken or
+            // mis-scoped response than an account whose every server was
+            // deleted; don't let it flag the whole fleet as gone.
+            return $ids === [] ? null : $ids;
         } catch (Throwable $e) {
             Log::warning('cloud_provider.cloudways.alive_ids_fetch_failed', ['error' => $e->getMessage()]);
 
             return null;
         }
+    }
+
+    /**
+     * Cloudways servers: status (running/stopped/...), as documented for the Cloudways server object.
+     *
+     * @return array<string, string>|null
+     */
+    public function instanceStates(): ?array
+    {
+        if (! $this->client->isConfigured()) {
+            return null;
+        }
+
+        try {
+            $instances = $this->client->servers();
+        } catch (Throwable $e) {
+            Log::warning('cloud_provider.cloudways.instance_states_fetch_failed', ['error' => $e->getMessage()]);
+
+            return null;
+        }
+
+        if ($instances === []) {
+            return null;
+        }
+
+        $states = [];
+        foreach ($instances as $s) {
+            if (isset($s['id'])) {
+                $states[(string) $s['id']] = self::instanceState($s);
+            }
+        }
+
+        return $states;
+    }
+
+    /**
+     * @param  array<string, mixed>  $s
+     */
+    private static function instanceState(array $s): string
+    {
+        $status = strtolower((string) ($s['status'] ?? ''));
+
+        return match ($status) {
+            'stopped' => ReportsInstanceStates::STATE_OFF,
+            'running' => ReportsInstanceStates::STATE_RUNNING,
+            default => ReportsInstanceStates::STATE_TRANSITIONAL,
+        };
     }
 
     /**

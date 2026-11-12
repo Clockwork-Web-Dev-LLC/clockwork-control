@@ -72,15 +72,8 @@ class KinstaCompanionInstaller implements CompanionInstallerContract
 
         try {
             $info = $this->client->sshConnectionInfo($environmentId);
-            $password = $this->resolvePassword($environmentId);
-
-            $ssh = $this->connector->connect(
-                host: $info['host'],
-                port: $info['port'],
-                username: $info['username'],
-                password: $password,
-                execTimeout: 60,
-            );
+            $ssh = (new KinstaSshPasswordStore($this->client, $this->configuredPassword))
+                ->connect($this->connector, $environmentId, $info, 60);
         } catch (Throwable $e) {
             return ['result' => self::RESULT_FAILED, 'message' => 'SSH connection failed: '.$e->getMessage()];
         }
@@ -148,22 +141,6 @@ class KinstaCompanionInstaller implements CompanionInstallerContract
     }
 
     /**
-     * See KinstaSshCommandRunner::resolvePassword()'s docblock — identical
-     * policy, duplicated rather than shared because the two classes have no
-     * common base and this is the only line they'd share.
-     */
-    private function resolvePassword(string $environmentId): string
-    {
-        if ($this->configuredPassword !== null && $this->configuredPassword !== '') {
-            return $this->configuredPassword;
-        }
-
-        $this->client->setSshStatus($environmentId, true);
-
-        return $this->client->generateSshPassword($environmentId);
-    }
-
-    /**
      * @return array{output: string, exit: int}
      */
     private function extractOnRemote(SSH2 $ssh, string $wpPath, string $base64Tarball): array
@@ -182,6 +159,9 @@ class KinstaCompanionInstaller implements CompanionInstallerContract
         $script = <<<BASH
 set -euo pipefail
 WP_PATH={$escapedWpPath}
+# The configured path is relative to the login directory; resolve it before
+# the cd below, or every later use of \$MU and --path points nowhere.
+WP_PATH="\$(cd "\$WP_PATH" && pwd -P)"
 PLUGINS="\$WP_PATH/wp-content/plugins"
 MU="\$WP_PATH/wp-content/mu-plugins"
 mkdir -p "\$PLUGINS"
@@ -198,7 +178,7 @@ rm -rf .clockwork-stage
 rm -f "\$MU/clockwork-companion.php"
 rm -rf "\$MU/clockwork-companion"
 rm -f {$escapedB64Path}
-wp --path="\$WP_PATH" --skip-plugins --skip-themes plugin activate clockwork-companion >/dev/null 2>&1 || true
+wp --path="\$WP_PATH" --skip-plugins --skip-themes plugin activate clockwork-companion >/dev/null 2>&1 || echo "WARN: wp plugin activate clockwork-companion failed"
 echo "OK: companion staged at \$PLUGINS/clockwork-companion"
 BASH;
 
@@ -270,8 +250,11 @@ BASH;
             ."VALUES ('clockwork_companion_secret', '{$sqlEsc}', 'no') "
             ."ON DUPLICATE KEY UPDATE option_value = '{$sqlEsc}', autoload = 'no'";
 
+        // The flush is best-effort: once the db query succeeded the site
+        // holds the new secret, and failing the step on a flush error (no
+        // object cache, say) would make Control discard a live secret.
         $script = sprintf(
-            'wp --path=%s db query %s && wp --path=%s cache flush > /dev/null 2>&1 && echo OK: secret upserted',
+            'wp --path=%s db query %s && { wp --path=%s cache flush > /dev/null 2>&1 || true; } && echo OK: secret upserted',
             escapeshellarg($wpPath),
             escapeshellarg($sql),
             escapeshellarg($wpPath),

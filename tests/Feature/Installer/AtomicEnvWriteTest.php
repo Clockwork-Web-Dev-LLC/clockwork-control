@@ -63,7 +63,10 @@ it('replaces .env with a new file instead of truncating it in place, for both wr
     expect(glob($dir.'/.env.tmp.*'))->toBe([]);
 
     fclose($openBefore);
+    // The writers also set $_ENV/$_SERVER; clear all three, or every later
+    // test in this process sees a Hetzner token configured.
     putenv('CLOCKWORK_HETZNER_TOKEN');
+    unset($_ENV['CLOCKWORK_HETZNER_TOKEN'], $_SERVER['CLOCKWORK_HETZNER_TOKEN']);
     atomicEnvCleanup($dir);
 })->with(['credentials', 'installer']);
 

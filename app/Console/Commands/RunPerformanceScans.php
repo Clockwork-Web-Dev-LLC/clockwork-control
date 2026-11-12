@@ -12,6 +12,7 @@ use Carbon\CarbonInterface;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
 use Modules\Core\Contracts\HostingProvider;
+use Modules\Core\ModuleStateResolver;
 use Modules\GTmetrix\GtmetrixClient;
 use Modules\Pressable\PressableLighthouseClient;
 
@@ -73,6 +74,22 @@ class RunPerformanceScans extends Command
         $forcedEngine = (string) ($this->option('engine') ?? '');
         if ($forcedEngine !== '' && ! in_array($forcedEngine, ['gtmetrix', 'psi'], true)) {
             $this->error('--engine must be "gtmetrix" or "psi".');
+
+            return self::FAILURE;
+        }
+
+        // A disabled engine module must not keep scanning (and spending
+        // GTmetrix credits) just because its key is still configured: treat
+        // it as unconfigured for this run.
+        $modules = app(ModuleStateResolver::class);
+        if (! $modules->isEnabled('gtmetrix')) {
+            $gtmetrix = new GtmetrixClient(apiKey: '');
+        }
+        if (! $modules->isEnabled('psi')) {
+            $psi = new PageSpeedInsightsClient(apiKey: '');
+        }
+        if ($forcedEngine !== '' && ! $modules->isEnabled($forcedEngine)) {
+            $this->error("The {$forcedEngine} module is disabled.");
 
             return self::FAILURE;
         }

@@ -5,6 +5,7 @@ namespace Modules\GTmetrix;
 use App\Models\Site;
 use App\Models\SitePerformanceScan;
 use App\Services\Performance\PerformanceScanResult;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
@@ -202,10 +203,27 @@ class GtmetrixClient
                 sleep($this->pollInterval);
             }
 
-            $response = Http::withBasicAuth($this->apiKey, '')
-                ->timeout(30)
-                ->withHeaders(['Accept' => 'application/vnd.api+json'])
-                ->get("{$this->baseUrl}/tests/{$testId}");
+            try {
+                $response = Http::withBasicAuth($this->apiKey, '')
+                    ->timeout(30)
+                    ->withHeaders(['Accept' => 'application/vnd.api+json'])
+                    ->get("{$this->baseUrl}/tests/{$testId}");
+            } catch (ConnectionException) {
+                continue; // dropped connection: the test is still running
+            }
+
+            // Throttling and server errors are worth waiting out. Any other
+            // HTTP error (bad key, unknown test id) will not change, so stop
+            // here instead of polling until the timeout.
+            if ($response->failed() && $response->status() !== 429 && $response->status() < 500) {
+                return ['data' => ['type' => 'test', 'attributes' => [
+                    'state' => 'error',
+                    'error' => "GTmetrix poll failed: HTTP {$response->status()}",
+                ]]];
+            }
+            if ($response->failed()) {
+                continue;
+            }
 
             $body = is_array($response->json()) ? $response->json() : [];
             $type = data_get($body, 'data.type');

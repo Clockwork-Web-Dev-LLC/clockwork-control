@@ -67,10 +67,12 @@ class PageSpeedInsightsClient
             // PSI is a slow API — Lighthouse takes 20-60s on a real page.
             // We run sequentially, one site at a time, so the 90s timeout is
             // generous. retry(2) covers the occasional transient timeout.
+            // The key goes in a header, not the query string: a connection
+            // error's message carries the full request URL, and that message
+            // is stored on the scan row and in the action log.
             $query = http_build_query([
                 'url' => $url,
                 'strategy' => $strategy,
-                'key' => $this->apiKey,
             ]);
             $categories = ['performance', 'accessibility', 'best-practices', 'seo'];
             $catQuery = implode('&', array_map(fn ($c) => 'category='.urlencode($c), $categories));
@@ -79,6 +81,7 @@ class PageSpeedInsightsClient
             $response = Http::timeout($this->timeout)
                 ->retry(2, 2_000, throw: false)
                 ->acceptJson()
+                ->withHeaders(['X-goog-api-key' => (string) $this->apiKey])
                 ->get($requestUrl);
 
             $elapsedMs = (int) (microtime(true) * 1000) - $started;
@@ -91,7 +94,7 @@ class PageSpeedInsightsClient
                     status: SitePerformanceScan::STATUS_FAILED,
                     strategy: $strategy,
                     pageUrl: $url,
-                    error: substr("PSI HTTP {$response->status()}: {$body}", 0, 480),
+                    error: substr(self::redact("PSI HTTP {$response->status()}: {$body}"), 0, 480),
                     elapsedMs: $elapsedMs,
                 );
             }
@@ -115,10 +118,21 @@ class PageSpeedInsightsClient
                 status: SitePerformanceScan::STATUS_FAILED,
                 strategy: $strategy,
                 pageUrl: $url,
-                error: substr('PSI exception: '.$e->getMessage(), 0, 480),
+                error: substr(self::redact('PSI exception: '.$e->getMessage()), 0, 480),
                 elapsedMs: (int) (microtime(true) * 1000) - $started,
             );
         }
+    }
+
+    /**
+     * Strip anything that looks like an API key from text that will be
+     * stored or shown (a `key=` query parameter, or a Google API key).
+     */
+    public static function redact(string $text): string
+    {
+        $text = preg_replace('/([?&]key=)[^&\s"\']+/i', '$1[redacted]', $text) ?? $text;
+
+        return preg_replace('/AIza[0-9A-Za-z_\-]{20,}/', '[redacted]', $text) ?? $text;
     }
 
     /**

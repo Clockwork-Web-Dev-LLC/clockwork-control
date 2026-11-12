@@ -2,9 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Site;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
 use Modules\Core\InstalledModule;
 use Modules\Core\ModuleCatalog;
@@ -147,6 +150,34 @@ class ModuleDirectoryController extends Controller
         $manifest = $matchedItem['manifest'];
         $canonicalId = $manifest->id;
 
+        // A hosting module can't be switched off under its own sites: every
+        // site of that host would lose its runner, installer and backups at
+        // once. Ask for the sites to be moved or archived first.
+        $hostingModuleIds = [
+            Site::HOSTING_PROVIDER_SPINUPWP,
+            Site::HOSTING_PROVIDER_PRESSABLE,
+            Site::HOSTING_PROVIDER_WPENGINE,
+            Site::HOSTING_PROVIDER_KINSTA,
+            Site::HOSTING_PROVIDER_CLOUDWAYS,
+            Site::HOSTING_PROVIDER_GRIDPANE,
+            Site::HOSTING_PROVIDER_TURNKEYWP,
+        ];
+        if (! $enabled && in_array($canonicalId, $hostingModuleIds, true)) {
+            // Global scope: archived sites are not counted.
+            $activeSites = Site::query()->where('hosting_provider', $canonicalId)->count();
+            if ($activeSites > 0) {
+                $message = "{$manifest->name} can't be disabled while {$activeSites} active site"
+                    .($activeSites === 1 ? ' is' : 's are')
+                    .' hosted on it. Archive or move those sites first.';
+
+                if ($request->wantsJson()) {
+                    return response()->json(['success' => false, 'message' => $message], 409);
+                }
+
+                return back()->with('error', $message);
+            }
+        }
+
         InstalledModule::updateOrCreate(
             ['module_id' => $canonicalId],
             [
@@ -158,6 +189,15 @@ class ModuleDirectoryController extends Controller
         );
 
         $resolver->flush();
+
+        // Queue workers registered their modules when they booted; ask them
+        // to finish their current job and restart so the change applies
+        // there too (the supervisor/launchd brings them back up).
+        try {
+            Artisan::call('queue:restart');
+        } catch (\Throwable $e) {
+            Log::warning('modules.toggle.queue_restart_failed', ['error' => $e->getMessage()]);
+        }
 
         if ($request->wantsJson()) {
             return response()->json([

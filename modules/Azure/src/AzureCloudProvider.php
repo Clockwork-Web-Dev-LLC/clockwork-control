@@ -123,20 +123,33 @@ class AzureCloudProvider implements CloudProvider
             return [];
         }
 
+        // VM names are only unique within a resource group, so VMs are keyed
+        // by "{resource group}/{name}" and matched against the NIC's own
+        // resource group. A bare-name lookup is kept as a fallback (NIC in a
+        // different group than its VM) but only when that name is unique.
         $vmByName = [];
+        $nameCounts = [];
         foreach ($vms as $vm) {
             $name = strtolower($vm['name'] ?? '');
             if ($name === '') {
                 continue;
             }
             $size = $vm['properties']['hardwareProfile']['vmSize'] ?? null;
-            $vmByName[$name] = [
+            $summary = [
                 'id' => $vm['id'],
                 'size_slug' => $size,
                 'vcpus' => null,
                 'memory_mb' => null,
                 'disk_gb' => null,
             ];
+            $vmByName[self::resourceGroup((string) ($vm['id'] ?? '')).'/'.$name] = $summary;
+            $vmByName[$name] = $summary;
+            $nameCounts[$name] = ($nameCounts[$name] ?? 0) + 1;
+        }
+        foreach ($nameCounts as $name => $count) {
+            if ($count > 1) {
+                unset($vmByName[$name]);
+            }
         }
 
         $byIp = [];
@@ -160,14 +173,22 @@ class AzureCloudProvider implements CloudProvider
 
             // Common Azure naming conventions: {vmname}-nic, {vmname}VMNic, {vmname}_nic.
             $vmName = preg_replace('/[-_]?vm[-_]?nic$|[-_]?nic\d*$/i', '', $nicName);
+            $group = self::resourceGroup($nicId);
 
-            if (isset($vmByName[$vmName])) {
-                $byIp[$ip] = $vmByName[$vmName];
-            } elseif (isset($vmByName[$nicName])) {
-                $byIp[$ip] = $vmByName[$nicName];
+            foreach (["{$group}/{$vmName}", "{$group}/{$nicName}", $vmName, $nicName] as $key) {
+                if (isset($vmByName[$key])) {
+                    $byIp[$ip] = $vmByName[$key];
+                    break;
+                }
             }
         }
 
         return $byIp;
+    }
+
+    /** Lower-cased resource group from an ARM resource id, or '' if absent. */
+    private static function resourceGroup(string $resourceId): string
+    {
+        return preg_match('~/resourceGroups/([^/]+)/~i', $resourceId, $m) ? strtolower($m[1]) : '';
     }
 }

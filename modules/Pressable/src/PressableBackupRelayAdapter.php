@@ -65,6 +65,19 @@ class PressableBackupRelayAdapter implements BackupRelayAdapter
     }
 
     /**
+     * The bearer token is account-wide: it may only go to Pressable's own API
+     * host. `download_url` comes from the backup listing and redirects lead
+     * to presigned storage URLs; neither may receive it.
+     */
+    public function sendsToken(string $url): bool
+    {
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        $apiHost = $this->client->apiHost();
+
+        return $host !== '' && $apiHost !== '' && $host === $apiHost;
+    }
+
+    /**
      * Open a readable stream resource for the specified backup.
      *
      * @return resource|null
@@ -83,7 +96,7 @@ class PressableBackupRelayAdapter implements BackupRelayAdapter
         // forwarding `Authorization: Bearer` leaks the API token cross-origin
         // and breaks S3 SigV4 query-authenticated requests.
         $currentUrl = $downloadUrl;
-        $sendAuth = true;
+        $sendAuth = $this->sendsToken($downloadUrl);
 
         for ($hop = 0; $hop <= 5; $hop++) {
             $headers = ['User-Agent: ClockworkControl-BackupRelay/1.0'];
@@ -129,8 +142,7 @@ class PressableBackupRelayAdapter implements BackupRelayAdapter
                 }
 
                 SsrfGuard::assertPublic($location);
-                $sameHost = strtolower((string) parse_url($location, PHP_URL_HOST)) === strtolower((string) parse_url($downloadUrl, PHP_URL_HOST));
-                $sendAuth = $sameHost;
+                $sendAuth = $this->sendsToken($location);
                 $currentUrl = $location;
 
                 continue;

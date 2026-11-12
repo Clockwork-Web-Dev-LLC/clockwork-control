@@ -5,9 +5,10 @@ namespace Modules\Linode;
 use App\Models\Server;
 use Illuminate\Support\Facades\Log;
 use Modules\Core\Contracts\CloudProvider;
+use Modules\Core\Contracts\ReportsInstanceStates;
 use Throwable;
 
-class LinodeCloudProvider implements CloudProvider
+class LinodeCloudProvider implements CloudProvider, ReportsInstanceStates
 {
     public function __construct(
         private readonly LinodeClient $client,
@@ -111,12 +112,64 @@ class LinodeCloudProvider implements CloudProvider
         }
 
         try {
-            return array_map(fn ($i) => (string) $i['id'], $this->client->instances());
+            $ids = array_map(fn ($i) => (string) $i['id'], $this->client->instances());
+
+            // A 200 with no instances at all is far more likely a broken or
+            // mis-scoped response than an account whose every server was
+            // deleted; don't let it flag the whole fleet as gone.
+            return $ids === [] ? null : $ids;
         } catch (Throwable $e) {
             Log::warning('cloud_provider.linode.alive_ids_fetch_failed', ['error' => $e->getMessage()]);
 
             return null;
         }
+    }
+
+    /**
+     * Linode instances: status (running/offline/booting/...).
+     *
+     * @return array<string, string>|null
+     */
+    public function instanceStates(): ?array
+    {
+        if (! $this->client->isConfigured()) {
+            return null;
+        }
+
+        try {
+            $instances = $this->client->instances();
+        } catch (Throwable $e) {
+            Log::warning('cloud_provider.linode.instance_states_fetch_failed', ['error' => $e->getMessage()]);
+
+            return null;
+        }
+
+        if ($instances === []) {
+            return null;
+        }
+
+        $states = [];
+        foreach ($instances as $i) {
+            if (isset($i['id'])) {
+                $states[(string) $i['id']] = self::instanceState($i);
+            }
+        }
+
+        return $states;
+    }
+
+    /**
+     * @param  array<string, mixed>  $i
+     */
+    private static function instanceState(array $i): string
+    {
+        $status = strtolower((string) ($i['status'] ?? ''));
+
+        return match ($status) {
+            'offline', 'stopped' => ReportsInstanceStates::STATE_OFF,
+            'running' => ReportsInstanceStates::STATE_RUNNING,
+            default => ReportsInstanceStates::STATE_TRANSITIONAL,
+        };
     }
 
     public function isDeletedAtProvider(Server $server, ?array $aliveIds): bool

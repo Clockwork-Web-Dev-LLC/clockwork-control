@@ -4,6 +4,7 @@ namespace App\Services\DigitalOcean;
 
 use App\Models\Site;
 use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\FileAttributes;
 use RuntimeException;
@@ -41,6 +42,9 @@ use RuntimeException;
  */
 class SpacesClient
 {
+    /** Disk built from this client's own credentials, when they differ from the named disk's. */
+    private ?Filesystem $resolvedDisk = null;
+
     public function __construct(
         protected ?string $key = null,
         protected ?string $secret = null,
@@ -80,7 +84,51 @@ class SpacesClient
     {
         $this->guardConfigured();
 
-        return Storage::disk('do_spaces');
+        $named = Storage::disk('do_spaces');
+
+        // The named disk is built from .env alone, but this client's
+        // credentials may come from Settings (database). Using the named disk
+        // then would authenticate with a different key — or none — while
+        // isConfigured() says everything is fine. Build the disk from the
+        // values this client actually holds whenever they differ. A disk that
+        // is not S3-backed (faked or locally overridden) is used as-is.
+        if (! $named instanceof AwsS3V3Adapter) {
+            return $named;
+        }
+
+        $base = (array) config('filesystems.disks.do_spaces', []);
+        $resolved = [
+            'key' => $this->key,
+            'secret' => $this->secret,
+            'region' => $this->region,
+            'bucket' => $this->bucket,
+            'endpoint' => 'https://'.$this->region.'.digitaloceanspaces.com',
+        ];
+
+        $sameAsNamed = true;
+        foreach ($resolved as $field => $value) {
+            if ((string) ($base[$field] ?? '') !== (string) $value) {
+                $sameAsNamed = false;
+                break;
+            }
+        }
+
+        if ($sameAsNamed) {
+            return $named;
+        }
+
+        return $this->resolvedDisk ??= Storage::build(array_merge($base, ['driver' => 's3'], $resolved));
+    }
+
+    /**
+     * Open one backup object for reading through the same disk the listings
+     * use, so reads and listings always share credentials.
+     *
+     * @return resource|null
+     */
+    public function readStream(string $key)
+    {
+        return $this->disk()->readStream($key);
     }
 
     /**
@@ -121,22 +169,21 @@ class SpacesClient
      * List raw S3 objects under one site's backup prefix.
      *
      * @return array<int, array{key: string, size: int, last_modified: ?int}>
+     *
+     * @throws \Throwable when the bucket cannot be listed
      */
     public function listSiteBackupObjects(Site $site): array
     {
-        try {
-            return $this->listSiteBackupObjectsOrFail($site);
-        } catch (\Throwable) {
-            // Surface upstream as an empty list — the puller treats "no spaces
-            // history" as graceful degradation. Logging happens at the caller
-            // layer where we know the site context.
-            return [];
-        }
+        // A bucket, credential or network failure must not look like "this
+        // site has no backups": an empty list here is rendered as an empty
+        // backup history. Callers decide how to degrade.
+        return $this->listSiteBackupObjectsOrFail($site);
     }
 
     /**
-     * Same listing, but a bucket/credential/network failure throws instead of
-     * looking like "no backups" — for callers that must tell the two apart.
+     * List raw S3 objects under one site's backup prefix; a
+     * bucket/credential/network failure throws rather than looking like
+     * "no backups".
      *
      * @return list<array{key: string, size: int, last_modified: ?int}>
      */

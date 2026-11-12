@@ -159,6 +159,16 @@ return [
         'email' => env('CLOCKWORK_ALERTS_EMAIL'),
     ],
 
+    // Hosting imports (SpinupWP, Pressable) detach sites the provider no
+    // longer lists. That sweep is refused when the listing is empty, or when
+    // it would detach more than sweep_max_fraction of the tracked rows (and
+    // more than sweep_min_rows) — a truncated API response must not detach
+    // the fleet. Raise the fraction for one run to accept a real mass removal.
+    'imports' => [
+        'sweep_max_fraction' => (float) env('CLOCKWORK_IMPORT_SWEEP_MAX_FRACTION', 0.25),
+        'sweep_min_rows' => (int) env('CLOCKWORK_IMPORT_SWEEP_MIN_ROWS', 3),
+    ],
+
     // Twilio SMS for site-down / site-up alerts on care-plan sites.
     // Recipients are configured at /settings/notifications (database-
     // backed via the notification_recipients table); this block holds
@@ -169,6 +179,14 @@ return [
         'auth_token' => env('TWILIO_AUTH_TOKEN'),
         'from' => env('TWILIO_FROM_NUMBER'),
         'enabled' => env('TWILIO_ENABLED', false),
+        // Storm breaker. Once this many OTHER sites have been alerted "down"
+        // inside the window, further sites are not texted: on-call gets one
+        // summary SMS + chat warning and withheld pages go to
+        // clockwork.alerts.email. Clients have a separate breaker so a
+        // fleet-wide (or false) outage does not message every client.
+        'storm_site_threshold' => (int) env('TWILIO_STORM_SITE_THRESHOLD', 4),
+        'client_storm_site_threshold' => (int) env('TWILIO_CLIENT_STORM_SITE_THRESHOLD', 4),
+        'storm_window_minutes' => (int) env('TWILIO_STORM_WINDOW_MINUTES', 10),
     ],
 
     // Identifies whoever is running this instance — used anywhere Clockwork
@@ -327,6 +345,11 @@ return [
         'base_url' => env('CLOCKWORK_PRESSABLE_BASE_URL', 'https://my.pressable.com/v1'),
         'timeout' => env('CLOCKWORK_PRESSABLE_TIMEOUT', 15),
         'view_only' => (bool) env('PRESSABLE_VIEW_ONLY', env('CLOCKWORK_PRESSABLE_VIEW_ONLY', false)),
+        // Companion install: when the bootstrap-secret write times out on our
+        // side (it may still run), poll /health this many times, this far
+        // apart, to learn whether the site picked it up.
+        'secret_reconcile_attempts' => (int) env('CLOCKWORK_PRESSABLE_SECRET_RECONCILE_ATTEMPTS', 6),
+        'secret_reconcile_interval_seconds' => (int) env('CLOCKWORK_PRESSABLE_SECRET_RECONCILE_INTERVAL', 10),
     ],
 
     // Backup relay: a standalone DigitalOcean droplet (separate project, not

@@ -5,6 +5,7 @@ namespace Modules\Slack;
 use App\Services\Diagnostics\CheckResult;
 use App\Services\Diagnostics\DiagnosticCheck;
 use Illuminate\Support\Facades\Http;
+use Modules\Core\Support\SecretUrlRedactor;
 use Throwable;
 
 /**
@@ -53,7 +54,7 @@ class SlackCheck implements DiagnosticCheck
         } catch (Throwable $e) {
             return CheckResult::fail(
                 'Request failed',
-                $e->getMessage(),
+                SecretUrlRedactor::redact($e->getMessage(), $url),
                 (int) ((microtime(true) - $start) * 1000),
             );
         }
