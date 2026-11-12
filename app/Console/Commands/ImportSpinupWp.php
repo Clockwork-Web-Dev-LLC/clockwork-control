@@ -236,18 +236,32 @@ class ImportSpinupWp extends Command
             'name' => $name,
             'hostname' => $ip ?: $name,
             'ssh_port' => (int) ($row['ssh_port'] ?? 22),
-            'provider' => $provider,
-            'provider_id' => $providerSummary['id'] ?? null,
-            'size_slug' => $providerSummary['size_slug'] ?? null,
-            'vcpus' => $providerSummary['vcpus'] ?? null,
-            'memory_mb' => $providerSummary['memory_mb'] ?? null,
-            'disk_gb' => $providerSummary['disk_gb'] ?? null,
             // Mirrored from SpinupWP — refreshed daily on import. Their dashboard refreshes
             // these on-demand, so values may be a few hours stale relative to their UI.
             'ubuntu_version' => $row['ubuntu_version'] ?? null,
         ];
 
         $server = Server::firstOrNew(['spinupwp_id' => $spinupId]);
+
+        // Provider identity and size come from the cloud cross-reference, which
+        // only covers DigitalOcean, Hetzner and Vultr. When it did not match,
+        // keep whatever the row already has: clockwork:reconcile-provider (or
+        // an operator) may have linked a Linode, Azure or custom server that
+        // this import cannot see, and wiping provider_id makes it look deleted
+        // at its provider. `provider` itself is only taken from SpinupWP when
+        // the row is not linked to a provider instance yet.
+        if ($providerSummary !== null) {
+            $attributes += [
+                'provider' => $provider,
+                'provider_id' => $providerSummary['id'],
+                'size_slug' => $providerSummary['size_slug'],
+                'vcpus' => $providerSummary['vcpus'],
+                'memory_mb' => $providerSummary['memory_mb'],
+                'disk_gb' => $providerSummary['disk_gb'],
+            ];
+        } elseif (! $server->exists || $server->provider_id === null || $server->provider_id === '') {
+            $attributes['provider'] = $provider;
+        }
 
         // Same staleness problem as the reboot_required guard below, but for
         // patches: clockwork:poll-system-updates SSHes in nightly and writes
@@ -306,6 +320,10 @@ class ImportSpinupWp extends Command
             if ($manualMatch) {
                 $manualMatch->spinupwp_id = (int) $spinupId;
                 foreach ($attributes as $key => $value) {
+                    // Same rule as above: an already-linked row keeps its provider.
+                    if ($key === 'provider' && $providerSummary === null && ! empty($manualMatch->provider_id)) {
+                        continue;
+                    }
                     $manualMatch->{$key} = $value;
                 }
                 $manualMatch->save();

@@ -643,4 +643,38 @@ describe('clockwork:import-spinupwp', function () {
 
         expect($server->fresh()->spinupwp_id)->toBe('80001');
     });
+
+    it('keeps a provider link it cannot cross-reference instead of wiping it every hour', function () {
+        spinupwpConfig();
+
+        $linked = Server::factory()->create([
+            'spinupwp_id' => '4242',
+            'hostname' => '203.0.113.42',
+            'provider' => 'linode',
+            'provider_id' => '987654',
+            'size_slug' => 'g6-standard-2',
+            'vcpus' => 2,
+            'memory_mb' => 4096,
+            'disk_gb' => 80,
+        ]);
+
+        Http::fake([
+            'api.spinupwp.app/v1/servers*' => Http::response(SpinupWpFixtures::listResponse([
+                SpinupWpFixtures::server(['id' => 4242, 'ip_address' => '203.0.113.42', 'provider_name' => 'Custom']),
+            ]), 200),
+            'api.spinupwp.app/v1/sites*' => Http::response(SpinupWpFixtures::listResponse([
+                SpinupWpFixtures::site(['id' => 1, 'server_id' => 4242, 'domain' => 'linked.example.com']),
+            ]), 200),
+        ]);
+
+        $this->artisan('clockwork:import-spinupwp')->assertSuccessful();
+
+        $fresh = $linked->fresh();
+        expect($fresh->provider)->toBe('linode')
+            ->and($fresh->provider_id)->toBe('987654')
+            ->and($fresh->size_slug)->toBe('g6-standard-2')
+            ->and($fresh->vcpus)->toBe(2)
+            ->and($fresh->memory_mb)->toBe(4096)
+            ->and($fresh->disk_gb)->toBe(80);
+    });
 });
