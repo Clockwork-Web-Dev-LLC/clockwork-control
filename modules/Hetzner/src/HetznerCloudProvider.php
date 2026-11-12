@@ -5,9 +5,10 @@ namespace Modules\Hetzner;
 use App\Models\Server;
 use Illuminate\Support\Facades\Log;
 use Modules\Core\Contracts\CloudProvider;
+use Modules\Core\Contracts\ReportsInstanceStates;
 use Throwable;
 
-class HetznerCloudProvider implements CloudProvider
+class HetznerCloudProvider implements CloudProvider, ReportsInstanceStates
 {
     public function __construct(
         private readonly HetznerClient $client,
@@ -103,12 +104,66 @@ class HetznerCloudProvider implements CloudProvider
             return null;
         }
         try {
-            return array_map(fn ($s) => (string) $s['id'], $this->client->servers());
+            $ids = array_map(fn ($s) => (string) $s['id'], $this->client->servers());
+
+            // A 200 with no instances at all is far more likely a broken or
+            // mis-scoped response than an account whose every server was
+            // deleted; don't let it flag the whole fleet as gone.
+            return $ids === [] ? null : $ids;
         } catch (Throwable $e) {
             Log::warning('cloud_provider.hetzner.alive_ids_fetch_failed', ['error' => $e->getMessage()]);
 
             return null;
         }
+    }
+
+    /**
+     * Hetzner servers: status (running/initializing/starting/stopping/off/...).
+     *
+     * @return array<string, string>|null
+     */
+    public function instanceStates(): ?array
+    {
+        if (! $this->client->isConfigured()) {
+            return null;
+        }
+
+        try {
+            $instances = $this->client->servers();
+        } catch (Throwable $e) {
+            Log::warning('cloud_provider.hetzner.instance_states_fetch_failed', ['error' => $e->getMessage()]);
+
+            return null;
+        }
+
+        if ($instances === []) {
+            return null;
+        }
+
+        $states = [];
+        foreach ($instances as $s) {
+            if (isset($s['id'])) {
+                $states[(string) $s['id']] = self::instanceState($s);
+            }
+        }
+
+        return $states;
+    }
+
+    /**
+     * @param  array<string, mixed>  $s
+     */
+    private static function instanceState(array $s): string
+    {
+        $status = strtolower((string) ($s['status'] ?? ''));
+
+        // Hetzner also sets `locked` while an action (backup, rescale) runs,
+        // so it is not treated as an alert state here.
+        return match ($status) {
+            'off' => ReportsInstanceStates::STATE_OFF,
+            'running' => ReportsInstanceStates::STATE_RUNNING,
+            default => ReportsInstanceStates::STATE_TRANSITIONAL,
+        };
     }
 
     public function isDeletedAtProvider(Server $server, ?array $aliveIds): bool

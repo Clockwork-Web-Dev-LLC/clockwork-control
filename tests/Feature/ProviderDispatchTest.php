@@ -179,8 +179,10 @@ class ProviderDispatchTest extends TestCase
         // three queued responses on one fake registration.
         Http::fake([
             'api.digitalocean.com/v2/droplets*' => Http::sequence()
-                ->push(['droplets' => [], 'links' => []])
-                ->push(['droplets' => [], 'links' => []])
+                // Another droplet is listed, so the listing is plausible and
+                // 999's absence counts (an empty listing is "can't judge").
+                ->push(['droplets' => [['id' => 111]], 'links' => []])
+                ->push(['droplets' => [['id' => 111]], 'links' => []])
                 ->push(['droplets' => [['id' => 999]], 'links' => []]),
             'api.digitalocean.com/*' => Http::response(['data' => ['result' => []]]),
         ]);

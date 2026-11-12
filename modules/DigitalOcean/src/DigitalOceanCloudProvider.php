@@ -5,9 +5,10 @@ namespace Modules\DigitalOcean;
 use App\Models\Server;
 use Illuminate\Support\Facades\Log;
 use Modules\Core\Contracts\CloudProvider;
+use Modules\Core\Contracts\ReportsInstanceStates;
 use Throwable;
 
-class DigitalOceanCloudProvider implements CloudProvider
+class DigitalOceanCloudProvider implements CloudProvider, ReportsInstanceStates
 {
     public function __construct(
         private readonly DigitalOceanClient $client,
@@ -113,12 +114,65 @@ class DigitalOceanCloudProvider implements CloudProvider
             return null;
         }
         try {
-            return array_map(fn ($d) => (string) $d['id'], $this->client->droplets());
+            $ids = array_map(fn ($d) => (string) $d['id'], $this->client->droplets());
+
+            // A 200 with no instances at all is far more likely a broken or
+            // mis-scoped response than an account whose every server was
+            // deleted; don't let it flag the whole fleet as gone.
+            return $ids === [] ? null : $ids;
         } catch (Throwable $e) {
             Log::warning('cloud_provider.digitalocean.alive_ids_fetch_failed', ['error' => $e->getMessage()]);
 
             return null;
         }
+    }
+
+    /**
+     * DigitalOcean droplets: status (new/active/off/archive) and a `locked` flag.
+     *
+     * @return array<string, string>|null
+     */
+    public function instanceStates(): ?array
+    {
+        if (! $this->client->isConfigured()) {
+            return null;
+        }
+
+        try {
+            $instances = $this->client->droplets();
+        } catch (Throwable $e) {
+            Log::warning('cloud_provider.digitalocean.instance_states_fetch_failed', ['error' => $e->getMessage()]);
+
+            return null;
+        }
+
+        if ($instances === []) {
+            return null;
+        }
+
+        $states = [];
+        foreach ($instances as $d) {
+            if (isset($d['id'])) {
+                $states[(string) $d['id']] = self::instanceState($d);
+            }
+        }
+
+        return $states;
+    }
+
+    /**
+     * @param  array<string, mixed>  $d
+     */
+    private static function instanceState(array $d): string
+    {
+        $status = strtolower((string) ($d['status'] ?? ''));
+
+        return match (true) {
+            ($d['locked'] ?? false) === true => ReportsInstanceStates::STATE_LOCKED,
+            in_array($status, ['off', 'archive'], true) => ReportsInstanceStates::STATE_OFF,
+            $status === 'active' => ReportsInstanceStates::STATE_RUNNING,
+            default => ReportsInstanceStates::STATE_TRANSITIONAL,
+        };
     }
 
     public function isDeletedAtProvider(Server $server, ?array $aliveIds): bool
