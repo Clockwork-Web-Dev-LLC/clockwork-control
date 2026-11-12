@@ -5,6 +5,7 @@ use App\Models\Site;
 use App\Services\Companion\CompanionInstaller;
 use App\Services\Companion\CompanionTarballBuilder;
 use App\Services\Ssh\SshClient;
+use Illuminate\Support\Facades\Cache;
 use Mockery\MockInterface;
 
 /*
@@ -117,15 +118,19 @@ it('extracts Companion into wp-content/plugins/clockwork-companion, cleans up le
         ->withArgs(fn (Server $s, string $cmd, ...$rest) => str_starts_with($cmd, 'printf %s '))
         ->andReturn('');
 
-    // 2) Extract script into wp-content/plugins + legacy mu-plugins cleanup + wp plugin activate
+    // 2) Extract script into wp-content/plugins + legacy mu-plugins cleanup + wp plugin activate,
+    //    in a per-run stage directory, with room for two wp-cli boots.
     $ssh->shouldReceive('execPrivileged')
         ->once()
         ->withArgs(function (Server $s, string $cmd, ...$rest): bool {
-            return str_contains($cmd, 'WP_PATH=')
+            return ($rest[0] ?? null) === 120
+                && str_contains($cmd, 'WP_PATH=')
                 && str_contains($cmd, '/sites/example.com/files')
                 && str_contains($cmd, 'PLUGINS="$WP_PATH/wp-content/plugins"')
                 && str_contains($cmd, 'MU="$WP_PATH/wp-content/mu-plugins"')
-                && str_contains($cmd, 'mv .clockwork-stage/clockwork-companion.php .clockwork-stage/clockwork-companion/clockwork-companion.php')
+                && preg_match('/STAGE=\.clockwork-stage-[0-9a-f]{12}\n/', $cmd) === 1
+                && str_contains($cmd, 'rm -rf "$STAGE"')
+                && str_contains($cmd, 'mv "$STAGE/clockwork-companion.php" "$STAGE/clockwork-companion/clockwork-companion.php"')
                 && str_contains($cmd, 'rm -f "$MU/clockwork-companion.php"')
                 && str_contains($cmd, 'plugin activate clockwork-companion');
         })
@@ -216,4 +221,27 @@ it('sends the secret upsert to wp db query on stdin, never on a command line, an
         ->and($captured['stdin'])->toContain("DELETE FROM `wp_options` WHERE option_name = 'clockwork_companion_secret_pending'")
         ->and($captured['stdin'])->toStartWith('START TRANSACTION;')
         ->and($captured['stdin'])->toContain('COMMIT;');
+});
+
+it('refuses to start a second install for a site while one is running', function () {
+    $server = Server::factory()->create(['ssh_password' => 'sudo-pw']);
+    $site = Site::factory()->for($server, 'server')->create(['site_user' => 'siteuser', 'is_wordpress' => true]);
+
+    $ssh = Mockery::mock(SshClient::class);
+    $ssh->shouldNotReceive('execPrivileged');
+    $ssh->shouldNotReceive('exec');
+    $builder = Mockery::mock(CompanionTarballBuilder::class);
+    $builder->shouldNotReceive('acquire');
+
+    $held = Cache::lock('companion_install:'.$site->id, 60);
+    expect($held->get())->toBeTrue();
+
+    try {
+        $result = (new CompanionInstaller($ssh, $builder))->installOrUpdate($site, true);
+    } finally {
+        $held->release();
+    }
+
+    expect($result['result'])->toBe(CompanionInstaller::RESULT_FAILED)
+        ->and($result['message'])->toContain('already running');
 });

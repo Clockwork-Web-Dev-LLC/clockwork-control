@@ -7,6 +7,7 @@ use App\Services\Gatekeeper\GatekeeperSettingsPusher;
 use App\Services\Sites\SiteUserName;
 use App\Services\Ssh\SshClient;
 use App\Services\Updates\UpdateFailureStreakRecorder;
+use Illuminate\Support\Facades\Cache;
 use Modules\Core\Contracts\CompanionInstaller as CompanionInstallerContract;
 use Throwable;
 
@@ -40,6 +41,12 @@ class CompanionInstaller implements CompanionInstallerContract
 
     public const RESULT_SKIPPED_NOT_WP = 'skipped-not-wp';
 
+    /** Upper bound on one install: upload, extract, secret push, health probe. */
+    private const LOCK_SECONDS = 600;
+
+    /** The extract step boots wp-cli twice (deactivate, activate). */
+    private const EXTRACT_TIMEOUT_SECONDS = 120;
+
     public function __construct(
         private readonly SshClient $ssh,
         private readonly CompanionTarballBuilder $tarballBuilder,
@@ -55,6 +62,34 @@ class CompanionInstaller implements CompanionInstallerContract
             return $preflight;
         }
 
+        // One install/update per site at a time. Two overlapping runs (a
+        // double-clicked rotate, a fleet deploy meeting a UI install) would
+        // each pick a secret and each push theirs, leaving the database and
+        // the site disagreeing about which one is current.
+        $lock = Cache::lock('companion_install:'.$site->id, self::LOCK_SECONDS);
+        if (! $lock->get()) {
+            return [
+                'result' => self::RESULT_FAILED,
+                'message' => "Another Companion install or update is already running for {$site->domain}; try again when it finishes.",
+            ];
+        }
+
+        try {
+            // Re-read under the lock: a run that just finished may have
+            // stored the secret this one should reuse.
+            $site->refresh();
+
+            return $this->installOrUpdateLocked($site, $rotateSecret);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * @return array{result: string, message: string, output?: string, version?: string}
+     */
+    private function installOrUpdateLocked(Site $site, bool $rotateSecret): array
+    {
         try {
             $tarball = $this->tarballBuilder->acquire();
         } catch (Throwable $e) {
@@ -191,6 +226,8 @@ class CompanionInstaller implements CompanionInstallerContract
 
         $escapedB64Path = escapeshellarg($remoteB64Path);
         $escapedWpPath = escapeshellarg($wpPath);
+        // A fresh name per run, so a run can never delete another's stage.
+        $stage = '.clockwork-stage-'.bin2hex(random_bytes(6));
 
         // Atomic swap pattern: stage in .clockwork-stage inside wp-content/plugins,
         // move clockwork-companion.php into clockwork-companion/ so it runs as a
@@ -207,15 +244,15 @@ PLUGINS="\$WP_PATH/wp-content/plugins"
 MU="\$WP_PATH/wp-content/mu-plugins"
 mkdir -p "\$PLUGINS"
 cd "\$PLUGINS"
-rm -rf .clockwork-stage
-mkdir .clockwork-stage
-base64 -d < {$escapedB64Path} | tar -xzf - -C .clockwork-stage
-if [ -f .clockwork-stage/clockwork-companion.php ] && [ -d .clockwork-stage/clockwork-companion ]; then
-    mv .clockwork-stage/clockwork-companion.php .clockwork-stage/clockwork-companion/clockwork-companion.php
+STAGE={$stage}
+trap 'rm -rf "\$STAGE"' EXIT
+mkdir "\$STAGE"
+base64 -d < {$escapedB64Path} | tar -xzf - -C "\$STAGE"
+if [ -f "\$STAGE/clockwork-companion.php" ] && [ -d "\$STAGE/clockwork-companion" ]; then
+    mv "\$STAGE/clockwork-companion.php" "\$STAGE/clockwork-companion/clockwork-companion.php"
 fi
 rm -rf clockwork-companion
-mv .clockwork-stage/clockwork-companion .
-rm -rf .clockwork-stage
+mv "\$STAGE/clockwork-companion" .
 rm -f "\$MU/clockwork-companion.php"
 rm -rf "\$MU/clockwork-companion"
 rm -f "\$MU/clockwork-renegade.php"
@@ -226,7 +263,7 @@ rm -rf clockwork-renegade
 echo "OK: companion staged at \$PLUGINS/clockwork-companion"
 BASH;
 
-        $result = $this->runAsSiteUser($site, $script);
+        $result = $this->runAsSiteUser($site, $script, timeoutSeconds: self::EXTRACT_TIMEOUT_SECONDS);
 
         // Best-effort cleanup of the /tmp staging file regardless of extract
         // success — leaking these would slowly fill /tmp on busy fleets. The
@@ -441,7 +478,7 @@ BASH;
      * $input, when given, becomes the script's stdin. It travels over the
      * SSH channel's stdin, never in a command line, so it can carry secrets.
      */
-    private function runAsSiteUser(Site $site, string $script, ?string $input = null): array
+    private function runAsSiteUser(Site $site, string $script, ?string $input = null, ?int $timeoutSeconds = null): array
     {
         $sentinel = '__CLOCKWORK_COMPANION_EXIT__';
 
@@ -449,8 +486,8 @@ BASH;
             $cmd = sprintf('bash -c %s 2>&1; echo "%s:$?"', escapeshellarg($script), $sentinel);
 
             $raw = $input === null
-                ? $this->ssh->exec($site->server, $cmd)
-                : $this->ssh->execWithStdin($site->server, $cmd, $input);
+                ? $this->ssh->exec($site->server, $cmd, $timeoutSeconds)
+                : $this->ssh->execWithStdin($site->server, $cmd, $input, $timeoutSeconds);
 
             return $this->parseSentinelOutput($raw, $sentinel);
         }
@@ -459,7 +496,7 @@ BASH;
             $inner = SshClient::asUserWithStdin((string) $site->site_user, 'bash -c '.escapeshellarg($script).' 2>&1')
                 .'; echo "'.$sentinel.':$?"';
 
-            return $this->parseSentinelOutput($this->ssh->execPrivileged($site->server, $inner, stdin: $input), $sentinel);
+            return $this->parseSentinelOutput($this->ssh->execPrivileged($site->server, $inner, $timeoutSeconds, stdin: $input), $sentinel);
         }
 
         $inner = sprintf(
@@ -469,7 +506,7 @@ BASH;
             $sentinel,
         );
 
-        return $this->parseSentinelOutput($this->ssh->execPrivileged($site->server, $inner), $sentinel);
+        return $this->parseSentinelOutput($this->ssh->execPrivileged($site->server, $inner, $timeoutSeconds), $sentinel);
     }
 
     /**
