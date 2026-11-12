@@ -57,12 +57,14 @@ function airCopilotRun(Server $server, array $overrides = []): AiRemedyRun
  *
  * @param  list<string>  $executed
  * @param  array<string, int>  $exitCodes
+ * @param  list<string>  $timesOut  commands that run out of time
  */
-function airFakeSsh(array &$executed, array $exitCodes = []): void
+function airFakeSsh(array &$executed, array $exitCodes = [], array $timesOut = []): void
 {
     $session = Mockery::mock(SSH2::class);
     $last = null;
     $session->shouldReceive('setTimeout');
+    $session->shouldReceive('getTimeout')->andReturn(30);
     $session->shouldReceive('exec')->andReturnUsing(function ($cmd) use (&$executed, &$last) {
         $executed[] = $cmd;
         $last = $cmd;
@@ -76,7 +78,9 @@ function airFakeSsh(array &$executed, array $exitCodes = []): void
     });
     $session->shouldReceive('sendEOF');
     $session->shouldReceive('read')->andReturn(true);
-    $session->shouldReceive('isTimeout')->andReturn(false);
+    $session->shouldReceive('isTimeout')->andReturnUsing(function () use (&$last, $timesOut) {
+        return in_array($last, $timesOut, true);
+    });
     $session->shouldReceive('getExitStatus')->andReturnUsing(function () use (&$last, $exitCodes) {
         return $exitCodes[$last] ?? 0;
     });
@@ -227,6 +231,25 @@ test('a failing command stops the run and later selected commands are recorded a
     expect($executed)->toBe([AIR_TIER1_A]);
     expect($response->json('results.1.not_run'))->toBeTrue();
     expect($run->fresh()->status)->toBe(AiRemedyRun::STATUS_FAILED);
+});
+
+test('a command that times out fails the run instead of reading a stale exit status', function () {
+    $executed = [];
+    // getExitStatus() would report 0 (left over from an earlier command).
+    airFakeSsh($executed, [], [AIR_TIER1_A]);
+    $run = airCopilotRun($this->server);
+
+    $response = $this->actingAs($this->admin)->postJson(route('ai-remedy.execute', $run), [
+        'selected' => [['index' => 0, 'command' => AIR_TIER1_A], ['index' => 1, 'command' => AIR_TIER1_B]],
+    ]);
+
+    $response->assertStatus(422);
+    expect($executed)->toBe([AIR_TIER1_A]);
+    expect($response->json('results.0.timed_out'))->toBeTrue();
+    expect($response->json('results.0.exit_status'))->toBeNull();
+    expect($response->json('results.1.not_run'))->toBeTrue();
+    expect($run->fresh()->status)->toBe(AiRemedyRun::STATUS_FAILED);
+    expect($run->fresh()->error_message)->toContain('timed out');
 });
 
 test('operators cannot execute fixes', function () {

@@ -300,40 +300,52 @@ class SshClient
      */
     public static function runWithStdin(SSH2 $ssh, string $command, string $stdin, int $timeoutSeconds, bool $throwOnTimeout = false): string
     {
-        $deadline = microtime(true) + max(1, $timeoutSeconds);
-        $ssh->setTimeout(max(1, $timeoutSeconds));
+        // The session may be shared with later plain exec() calls (callers
+        // run several commands on one connection). read() below shrinks the
+        // session timeout to whatever is left of this command's budget, so
+        // put the caller's timeout back afterwards; otherwise the next
+        // exec() inherits a few seconds, is cut short, and phpseclib (which
+        // never resets the exit status) reports the previous command's.
+        $previousTimeout = $ssh->getTimeout();
 
-        // false = open the channel and send the exec request, but leave the
-        // reading to us, so stdin can be written first.
-        if ($ssh->exec($command, false) === false) {
-            throw new RuntimeException('SSH command could not be run.');
-        }
+        try {
+            $deadline = microtime(true) + max(1, $timeoutSeconds);
+            $ssh->setTimeout(max(1, $timeoutSeconds));
 
-        if ($stdin !== '') {
-            $ssh->write($stdin, SSH2::CHANNEL_EXEC);
-        }
-        $ssh->sendEOF(SSH2::CHANNEL_EXEC);
+            // false = open the channel and send the exec request, but leave the
+            // reading to us, so stdin can be written first.
+            if ($ssh->exec($command, false) === false) {
+                throw new RuntimeException('SSH command could not be run.');
+            }
 
-        $output = '';
-        $timedOut = false;
-        while (true) {
-            $remaining = $deadline - microtime(true);
-            if ($remaining <= 0) {
-                $timedOut = true;
+            if ($stdin !== '') {
+                $ssh->write($stdin, SSH2::CHANNEL_EXEC);
+            }
+            $ssh->sendEOF(SSH2::CHANNEL_EXEC);
+
+            $output = '';
+            $timedOut = false;
+            while (true) {
+                $remaining = $deadline - microtime(true);
+                if ($remaining <= 0) {
+                    $timedOut = true;
+                    break;
+                }
+                // read() restarts its timer on every call; give it only what is
+                // left of the overall budget.
+                $ssh->setTimeout($remaining);
+                $chunk = $ssh->read('', SSH2::READ_NEXT, SSH2::CHANNEL_EXEC);
+                if (is_string($chunk)) {
+                    $output .= $chunk;
+
+                    continue;
+                }
+                // true = channel closed, or the read timed out.
+                $timedOut = $ssh->isTimeout();
                 break;
             }
-            // read() restarts its timer on every call; give it only what is
-            // left of the overall budget.
-            $ssh->setTimeout($remaining);
-            $chunk = $ssh->read('', SSH2::READ_NEXT, SSH2::CHANNEL_EXEC);
-            if (is_string($chunk)) {
-                $output .= $chunk;
-
-                continue;
-            }
-            // true = channel closed, or the read timed out.
-            $timedOut = $ssh->isTimeout();
-            break;
+        } finally {
+            $ssh->setTimeout($previousTimeout);
         }
 
         if ($timedOut && $throwOnTimeout) {

@@ -236,6 +236,7 @@ test('remedy executor executes approved commands over ssh, updates run, and logs
     // Mock SshClient
     $this->mock(SshClient::class, function ($mock) {
         $session = Mockery::mock(SSH2::class);
+        $session->shouldReceive('isTimeout')->andReturn(false);
         $session->shouldReceive('setTimeout')->with(30);
         $session->shouldReceive('exec')->with('sudo systemctl reload php8.3-fpm')->andReturn('');
         $session->shouldReceive('getExitStatus')->zeroOrMoreTimes()->andReturn(0);
@@ -757,6 +758,7 @@ test('remedy executor marks run failed when command exits with non-zero code', f
 
     $this->mock(SshClient::class, function ($mock) {
         $session = Mockery::mock(SSH2::class);
+        $session->shouldReceive('isTimeout')->andReturn(false);
         $session->shouldReceive('setTimeout')->with(30);
         $session->shouldReceive('exec')->with('sudo systemctl reload nginx')->andReturn('nginx: configuration test failed');
         $session->shouldReceive('getExitStatus')->andReturn(1);
@@ -797,6 +799,7 @@ test('remedy executor alerts ChatNotifier when execution completes', function ()
 
     $this->mock(SshClient::class, function ($mock) {
         $session = Mockery::mock(SSH2::class);
+        $session->shouldReceive('isTimeout')->andReturn(false);
         $session->shouldReceive('setTimeout')->with(30);
         $session->shouldReceive('exec')->with('sudo systemctl reload nginx')->andReturn('ok');
         $session->shouldReceive('getExitStatus')->andReturn(0);
@@ -1169,6 +1172,7 @@ test('remedy executor treats terminated PID exit code 1 as non-fatal and continu
 
     $this->mock(SshClient::class, function ($mock) {
         $session = Mockery::mock(SSH2::class);
+        $session->shouldReceive('isTimeout')->andReturn(false);
         $session->shouldReceive('setTimeout')->with(30);
 
         // Command 1: kill -15 returns exit 1 with "No such process"
@@ -1227,6 +1231,7 @@ test('remedy executor normalizes hallucinated per-site php-fpm units', function 
 
     $this->mock(SshClient::class, function ($mock) {
         $session = Mockery::mock(SSH2::class);
+        $session->shouldReceive('isTimeout')->andReturn(false);
         $session->shouldReceive('setTimeout')->with(30);
 
         // Expect the normalized canonical service name

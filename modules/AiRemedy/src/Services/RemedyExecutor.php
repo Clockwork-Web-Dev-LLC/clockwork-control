@@ -167,6 +167,11 @@ class RemedyExecutor
         return SshClient::runPrivileged($session, $server->ssh_password, $script, 30);
     }
 
+    private function redactSudoPassword(string $output, Server $server): string
+    {
+        return empty($server->ssh_password) ? $output : str_replace((string) $server->ssh_password, '[redacted]', $output);
+    }
+
     /**
      * @param  list<string>  $commandsToRun
      * @param  list<array<string, mixed>>  $decisions
@@ -202,6 +207,25 @@ class RemedyExecutor
                     $cmdOutput = $this->runOnSession($session, $cmd, $server);
                     $route = 'ssh';
 
+                    // A command cut off by the timeout has no exit status of
+                    // its own: phpseclib keeps whatever the previous command
+                    // on this session reported (often 0), so reading it would
+                    // record an unfinished fix as a success. Treat it as a
+                    // failure and stop; the channel may still be busy anyway.
+                    if ($session->isTimeout()) {
+                        $results[] = [
+                            'command' => $cmd,
+                            'route' => $route,
+                            'exit_status' => null,
+                            'timed_out' => true,
+                            'output' => Str::limit($this->redactSudoPassword($cmdOutput, $server), 2000),
+                        ];
+                        $fullOutput .= $this->redactSudoPassword($cmdOutput, $server)."\n[Command timed out before it finished]\n";
+                        $hadError = true;
+                        $errorMessage = "Command '{$cmd}' timed out before it finished; its exit status is unknown.";
+                        break;
+                    }
+
                     $exitStatus = 0;
                     try {
                         $status = $session->getExitStatus();
@@ -213,9 +237,7 @@ class RemedyExecutor
 
                 // Defense in depth: never persist or display the sudo password,
                 // even if a command's output somehow echoes it back.
-                if (! empty($server->ssh_password)) {
-                    $cmdOutput = str_replace((string) $server->ssh_password, '[redacted]', $cmdOutput);
-                }
+                $cmdOutput = $this->redactSudoPassword($cmdOutput, $server);
 
                 $fullOutput .= $cmdOutput."\n";
 

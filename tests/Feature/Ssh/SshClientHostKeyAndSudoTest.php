@@ -263,6 +263,19 @@ describe('privileged exec', function () {
         expect(SshClient::runPrivileged($fake, 'pw', 'sleep 999', 5))->toBe('partial');
         expect(fn () => SshClient::runPrivileged($fake, 'pw', 'sleep 999', 5, true))->toThrow(SshCommandTimedOut::class);
     });
+
+    it('puts the session timeout back afterwards so later commands on the session keep theirs', function () {
+        $fake = new FakeSsh2(fn () => "done\n");
+        $fake->setTimeout(30);
+
+        SshClient::runWithStdin($fake, 'cat', 'data', 5);
+        expect($fake->getTimeout())->toBe(30);
+
+        // Also when the command times out and the caller asked for an exception.
+        $fake->timesOut = true;
+        expect(fn () => SshClient::runPrivileged($fake, 'pw', 'sleep 999', 5, true))->toThrow(SshCommandTimedOut::class);
+        expect($fake->getTimeout())->toBe(30);
+    });
 });
 
 describe('clockwork:ssh-accept-host-key', function () {

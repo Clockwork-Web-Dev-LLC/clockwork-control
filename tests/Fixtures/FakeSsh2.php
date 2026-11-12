@@ -87,6 +87,7 @@ class FakeSsh2 extends SSH2
     public function setTimeout($timeout)
     {
         $this->timeouts[] = $timeout;
+        parent::setTimeout($timeout);
     }
 
     public function exec($command, $callback = null)
