@@ -8,6 +8,7 @@ use App\Models\ActionLog;
 use App\Models\PluginUpdateFailureStreak;
 use App\Models\PluginUpdateIgnore;
 use App\Models\PluginUpdateJob;
+use App\Models\PluginVulnerability;
 use App\Models\Site;
 use App\Services\ActionLog\ActionLogger;
 use App\Services\Chat\ChatNotifier;
@@ -649,7 +650,7 @@ class RunNightlyPluginUpdates extends Command
                 $patchedIn = ($row['patch_available'] ?? false)
                     ? trim((string) ($row['vulnerability']->patched_in ?? ''))
                     : '';
-                if ($patchedIn !== '' && ($highest === null || version_compare($patchedIn, $highest, '>'))) {
+                if ($patchedIn !== '' && ($highest === null || version_compare(PluginVulnerability::normalizeVersion($patchedIn), PluginVulnerability::normalizeVersion($highest), '>'))) {
                     $highest = $patchedIn;
                 }
 
@@ -783,7 +784,7 @@ class RunNightlyPluginUpdates extends Command
         $isNewVersion = $triedVersion !== '' && $offered !== $triedVersion;
 
         $patchedIn = (string) ($tuple['patched_in'] ?? '');
-        if ($tuple['is_vulnerable'] && $patchedIn !== '' && version_compare($offered, $patchedIn, '>=')) {
+        if ($tuple['is_vulnerable'] && $patchedIn !== '' && version_compare(PluginVulnerability::normalizeVersion($offered), PluginVulnerability::normalizeVersion($patchedIn), '>=')) {
             if ($isNewVersion) {
                 return self::BYPASS_SECURITY_FIX;
             }
