@@ -7,6 +7,7 @@ use App\Models\Site;
 use App\Services\ActionLog\ActionLogger;
 use App\Services\Companion\ClockworkCompanionClient;
 use App\Services\Ssh\SshClient;
+use App\Support\RecordLookup;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
@@ -309,9 +310,7 @@ class RemoveWflsPlugin extends Command
             ->hostMonitored();
 
         if ($needle = $this->argument('site')) {
-            $q->where(function ($q) use ($needle) {
-                $q->where('id', $needle)->orWhere('domain', $needle);
-            });
+            RecordLookup::whereIdOr($q, $needle, 'domain');
         } else {
             // --all: narrow to sites the cached snapshot already flags as
             // ready-to-remove, mirroring resolveSites() in

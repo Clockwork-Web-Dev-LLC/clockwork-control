@@ -18,6 +18,7 @@ use App\Services\Security\CoreChecksumAllowlist;
 use App\Services\Security\FleetAdminAuditor;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Log;
+use Modules\Core\Contracts\ReportsInstanceStates;
 use Throwable;
 
 class IssueCounter
@@ -69,6 +70,15 @@ class IssueCounter
         $unhealthy = Server::query()
             ->where('is_ignored', false)
             ->where('status', Server::STATUS_RED)
+            ->count();
+
+        // Instances the cloud provider reports off, suspended or locked
+        // (set by clockwork:poll-servers). Such a server is status=unknown,
+        // not red, so the health count above never sees it.
+        // KEEP IN SYNC with App\Http\Controllers\IssuesController::index().
+        $providerNotRunning = Server::query()
+            ->monitored()
+            ->whereIn('provider_state', ReportsInstanceStates::ALERT_STATES)
             ->count();
 
         $missingSsh = Server::query()
@@ -268,8 +278,18 @@ class IssueCounter
             Log::warning('issue_counter.closed_plugins_failed', ['error' => $e->getMessage()]);
         }
 
+        // Sites meant to run Gatekeeper with no login limiter at all.
+        // KEEP IN SYNC with App\Http\Controllers\IssuesController::index().
+        $loginProtectionLost = 0;
+        try {
+            $loginProtectionLost = Site::withLostLoginProtection()->count();
+        } catch (Throwable $e) {
+            Log::warning('issue_counter.login_protection_lost_failed', ['error' => $e->getMessage()]);
+        }
+
         $counts = [
             'health' => $unhealthy,
+            'provider_state' => $providerNotRunning,
             'no_ssh' => $missingSsh,
             'no_jail' => $missingJail,
             'no_db' => $missingDb,
@@ -292,6 +312,7 @@ class IssueCounter
             'scheduler_stale' => $schedulerStale,
             'wp_admins' => $flaggedAdmins,
             'plugins_closed' => $closedPlugins,
+            'login_protection_lost' => $loginProtectionLost,
         ];
 
         $categoryConfig = app(IssueCategoryConfig::class);

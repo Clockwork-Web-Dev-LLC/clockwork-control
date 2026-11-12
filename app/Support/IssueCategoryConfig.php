@@ -33,6 +33,7 @@ class IssueCategoryConfig
             'companion_malware' => self::LEVEL_EMERGENCY,
             'tampering' => self::LEVEL_EMERGENCY,
             'health' => self::LEVEL_EMERGENCY,
+            'provider_state' => self::LEVEL_EMERGENCY,
             'forms_failing' => self::LEVEL_EMERGENCY,
             'stuck_maintenance' => self::LEVEL_EMERGENCY,
             'ssl' => self::LEVEL_EMERGENCY,
@@ -46,6 +47,7 @@ class IssueCategoryConfig
             'no_db' => self::LEVEL_PRESSING,
             'no_companion' => self::LEVEL_PRESSING,
             'plugins_closed' => self::LEVEL_PRESSING,
+            'login_protection_lost' => self::LEVEL_PRESSING,
 
             // Routine upkeep & audits (default: not_pressing)
             'patches' => self::LEVEL_NOT_PRESSING,

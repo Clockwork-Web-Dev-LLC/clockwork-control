@@ -6,6 +6,7 @@ use App\Models\ActionLog;
 use App\Models\Site;
 use App\Services\ActionLog\ActionLogger;
 use App\Services\Companion\ClockworkCompanionClient;
+use App\Support\RecordLookup;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Log;
@@ -158,17 +159,11 @@ class BackfillCompanionActionLog extends Command
             ->hostMonitored();
 
         if ($needle = $this->option('site')) {
-            $q->where(function ($q) use ($needle) {
-                $q->where('id', $needle)->orWhere('domain', $needle);
-            });
+            RecordLookup::whereIdOr($q, $needle, 'domain');
         }
 
         if ($needle = $this->option('server')) {
-            $q->whereHas('server', function ($q) use ($needle) {
-                $q->where('id', $needle)
-                    ->orWhere('name', $needle)
-                    ->orWhere('hostname', $needle);
-            });
+            $q->whereHas('server', fn ($q) => RecordLookup::whereIdOr($q, $needle, 'name', 'hostname'));
         }
 
         return $q->orderBy('domain')->get();

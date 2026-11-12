@@ -54,6 +54,14 @@
                 'html_id' => 'section-health',
                 'description' => 'Servers with status red / offline',
             ],
+            'provider_state' => [
+                'label' => 'Instance Not Running',
+                'tier' => 'critical',
+                'class' => 'status-red',
+                'icon' => 'fa-power-off',
+                'html_id' => 'section-provider_state',
+                'description' => 'Cloud instances off, suspended or locked at the provider',
+            ],
             'forms_failing' => [
                 'label' => 'Form Tests Failing',
                 'tier' => 'critical',
@@ -77,6 +85,14 @@
                 'icon' => 'fa-magnifying-glass-chart',
                 'html_id' => 'section-seo-indexability',
                 'description' => 'Production sites blocking search engine indexing',
+            ],
+            'login_protection_lost' => [
+                'label' => 'Login Protection Lost',
+                'tier' => 'critical',
+                'class' => 'status-red',
+                'icon' => 'fa-unlock',
+                'html_id' => 'section-login_protection_lost',
+                'description' => 'Gatekeeper expected but not running, and no other login limiter',
             ],
             'ssl' => [
                 'label' => 'SSL Certificates',
@@ -196,7 +212,7 @@
             ],
         ];
 
-        $criticalKeys = ['down_sites', 'scheduler_stale', 'malware', 'companion_malware', 'tampering', 'health', 'forms_failing', 'stuck_maintenance', 'seo-indexability', 'ssl'];
+        $criticalKeys = ['down_sites', 'scheduler_stale', 'malware', 'companion_malware', 'tampering', 'health', 'provider_state', 'forms_failing', 'stuck_maintenance', 'seo-indexability', 'login_protection_lost', 'ssl'];
         $infraKeys = ['hot', 'domain-expiration', 'reboot', 'patches', 'cf', 'no_ssh', 'no_jail', 'no_db', 'no_companion', 'orphans'];
         $routineKeys = ['plugins_outdated', 'plugins_closed', 'wp_admins'];
 
@@ -983,6 +999,56 @@
         </section>
     @endif
 
+        {{-- CLOUD INSTANCE NOT RUNNING --}}
+    @if ($providerNotRunningServers->isNotEmpty())
+        <section id="section-provider_state" x-show="isCategoryVisible('provider_state') && matchesTier('critical')" class="card mb-6">
+            <div @click="toggleSection('provider_state')" class="px-5 py-4 border-b border-[var(--color-border-light)] flex items-center justify-between gap-x-3 gap-y-2 flex-wrap sm:flex-nowrap cursor-pointer select-none hover:bg-[var(--color-surface-alt)]/50 transition-colors" :class="isSectionCollapsed('provider_state') ? 'rounded-[var(--radius-card)] border-b-0' : 'rounded-t-[var(--radius-card)]'">
+                <div class="min-w-0 flex-1">
+                    <h2 class="font-display text-lg font-semibold text-[var(--color-ink-strong)]">
+                        <i class="fa-solid fa-power-off text-[var(--color-status-red)] mr-2"></i>
+                        Cloud instance not running
+                    </h2>
+                    <p class="text-xs text-[var(--color-ink-soft)] mt-0.5">The cloud provider reports these instances off, suspended or locked, so their sites are likely down. Suspensions are usually billing-related: check the provider account.</p>
+                </div>
+                <div class="ml-auto flex items-center justify-end gap-2 shrink-0">
+                    <span class="status-pill cw-nowrap justify-center min-w-[2.25rem] status-red">{{ $providerNotRunningServers->count() }}</span>
+                    <x-issue-priority-menu :category="'provider_state'"/>
+                    <button type="button" @click.stop="toggleSection('provider_state')" class="p-1 text-[var(--color-ink-soft)] hover:text-[var(--color-ink-strong)] transition-colors cursor-pointer" :title="isSectionCollapsed('provider_state') ? 'Expand section' : 'Collapse section'">
+                        <i class="fa-solid fa-chevron-up text-xs transition-transform duration-200" :class="isSectionCollapsed('provider_state') ? 'rotate-180' : ''"></i>
+                    </button>
+                </div>
+            </div>
+            <div x-show="!isSectionCollapsed('provider_state')" class="rounded-b-[var(--radius-card)] overflow-x-auto">
+            <table class="w-full text-sm min-w-[560px]" x-data="sortableTable({ defaultKey: 'server', defaultDir: 'asc' })">
+                <thead class="bg-[var(--color-surface-alt)] text-[var(--color-ink-muted)] text-xs uppercase tracking-wide">
+                    <tr>
+                        <x-sort-th key="server" class="px-5 py-2">Server</x-sort-th>
+                        <x-sort-th key="provider" class="px-5 py-2">Provider</x-sort-th>
+                        <x-sort-th key="state" class="px-5 py-2">State</x-sort-th>
+                        <x-sort-th key="polled" class="px-5 py-2">Last polled</x-sort-th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-[var(--color-border-light)]">
+                    @foreach ($providerNotRunningServers as $s)
+                        <tr
+                            data-sort-server="{{ $s->name }}"
+                            data-sort-provider="{{ $s->provider }}"
+                            data-sort-state="{{ $s->provider_state }}"
+                            data-sort-polled="{{ $s->last_polled_at?->getTimestamp() ?? '' }}">
+                            <td class="px-5 py-2 font-data">
+                                <a href="{{ route('servers.show', $s) }}" class="text-[var(--color-primary-600)] hover:underline">{{ $s->name }}</a>
+                            </td>
+                            <td class="px-5 py-2 text-xs text-[var(--color-ink-muted)]">{{ $s->provider }} {{ $s->provider_id }}</td>
+                            <td class="px-5 py-2"><span class="status-pill status-red">{{ $s->provider_state }}</span></td>
+                            <td class="px-5 py-2 text-xs text-[var(--color-ink-muted)]">{{ $s->last_polled_at?->diffForHumans() ?? '—' }}</td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+        </section>
+    @endif
+
         {{-- FORM TESTING FAILING --}}
     @if ($failedFormTests->isNotEmpty())
         <section id="section-forms_failing" x-show="isCategoryVisible('forms_failing') && matchesTier('critical')" class="card mb-6">
@@ -1441,6 +1507,60 @@
                     @endif
                 </div>
             </div>
+        </div>
+        </section>
+    @endif
+
+        {{-- LOGIN PROTECTION LOST --}}
+    @if ($loginProtectionLostSites->isNotEmpty())
+        <section id="section-login_protection_lost" x-show="isCategoryVisible('login_protection_lost') && matchesTier('critical')" class="card mb-6">
+            <div @click="toggleSection('login_protection_lost')" class="px-5 py-4 border-b border-[var(--color-border-light)] flex items-center justify-between gap-x-3 gap-y-2 flex-wrap sm:flex-nowrap cursor-pointer select-none hover:bg-[var(--color-surface-alt)]/50 transition-colors" :class="isSectionCollapsed('login_protection_lost') ? 'rounded-[var(--radius-card)] border-b-0' : 'rounded-t-[var(--radius-card)]'">
+                <div class="min-w-0 flex-1">
+                    <h2 class="font-display text-lg font-semibold text-[var(--color-ink-strong)]">
+                        <i class="fa-solid fa-unlock text-[var(--color-status-red)] mr-2"></i>
+                        Login protection lost
+                    </h2>
+                    <p class="text-xs text-[var(--color-ink-soft)] mt-0.5">Gatekeeper is enabled for these sites, but the installed Companion does not offer it (or Companion is gone) and no other login limiter is active. Nothing is stopping password guessing. Upgrade Companion to a release with Gatekeeper, or re-enable another login limiter.</p>
+                </div>
+                <div class="ml-auto flex items-center justify-end gap-2 shrink-0">
+                    <span class="status-pill cw-nowrap justify-center min-w-[2.25rem] status-red">{{ $loginProtectionLostSites->count() }}</span>
+                    <x-issue-priority-menu :category="'login_protection_lost'"/>
+                    <button type="button" @click.stop="toggleSection('login_protection_lost')" class="p-1 text-[var(--color-ink-soft)] hover:text-[var(--color-ink-strong)] transition-colors cursor-pointer" :title="isSectionCollapsed('login_protection_lost') ? 'Expand section' : 'Collapse section'">
+                        <i class="fa-solid fa-chevron-up text-xs transition-transform duration-200" :class="isSectionCollapsed('login_protection_lost') ? 'rotate-180' : ''"></i>
+                    </button>
+                </div>
+            </div>
+            <div x-show="!isSectionCollapsed('login_protection_lost')" class="rounded-b-[var(--radius-card)] overflow-x-auto">
+            <table class="w-full text-sm min-w-[560px]" x-data="sortableTable({ defaultKey: 'site', defaultDir: 'asc' })">
+                <thead class="bg-[var(--color-surface-alt)] text-[var(--color-ink-muted)] text-xs uppercase tracking-wide">
+                    <tr>
+                        <x-sort-th key="site" class="px-5 py-2">Site</x-sort-th>
+                        <x-sort-th key="server" class="px-5 py-2">Server</x-sort-th>
+                        <x-sort-th key="version" class="px-5 py-2">Companion</x-sort-th>
+                        <x-sort-th key="since" class="px-5 py-2">Unprotected since</x-sort-th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-[var(--color-border-light)]">
+                    @foreach ($loginProtectionLostSites as $s)
+                        <tr
+                            data-sort-site="{{ $s->domain }}"
+                            data-sort-server="{{ $s->server?->name ?? '' }}"
+                            data-sort-version="{{ $s->companion_installed ? $s->companion_version : '' }}"
+                            data-sort-since="{{ $s->login_protection_lost_at?->getTimestamp() ?? '' }}">
+                            <td class="px-5 py-2 font-data">
+                                <a href="{{ route('sites.show', ['site' => $s, 'tab' => 'settings']) }}" class="text-[var(--color-primary-600)] hover:underline">{{ $s->domain }}</a>
+                            </td>
+                            <td class="px-5 py-2 text-xs font-data">
+                                @if ($s->server)
+                                    <a href="{{ route('servers.show', $s->server) }}" class="text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]">{{ $s->server->name }}</a>
+                                @endif
+                            </td>
+                            <td class="px-5 py-2 text-xs font-data text-[var(--color-ink-soft)]">{{ $s->companion_installed ? ($s->companion_version ?: 'installed') : 'not installed' }}</td>
+                            <td class="px-5 py-2 text-xs text-[var(--color-ink-muted)]">{{ $s->login_protection_lost_at?->diffForHumans() ?? 'not yet alerted' }}</td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
         </div>
         </section>
     @endif

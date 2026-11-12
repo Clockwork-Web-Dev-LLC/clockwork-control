@@ -185,3 +185,41 @@ it('rejects and does not cache mShots placeholder image', function () {
     // Let's test the constant exists and is checked
     expect(SiteScreenshotService::MSHOTS_PLACEHOLDER_MD5)->toBe('e89e34619e53928489a0c703c761cd58');
 });
+
+describe('clockwork:migrate-site-screenshots', function () {
+    it('only lists public screenshots without --apply', function () {
+        Storage::disk('public')->put('screenshots/5.jpg', 'legacy');
+
+        $this->artisan('clockwork:migrate-site-screenshots')
+            ->expectsOutputToContain('would move screenshots/5.jpg')
+            ->assertSuccessful();
+
+        Storage::disk('public')->assertExists('screenshots/5.jpg');
+        Storage::disk('local')->assertMissing('screenshots/5.jpg');
+    });
+
+    it('moves every public screenshot to the private disk and deletes the public copy', function () {
+        Storage::disk('public')->put('screenshots/5.jpg', 'legacy-5');
+        Storage::disk('public')->put('screenshots/6.jpg', 'legacy-6');
+        // A newer private capture wins; the stale public copy is just removed.
+        Storage::disk('public')->put('screenshots/7.jpg', 'stale-7');
+        Storage::disk('local')->put('screenshots/7.jpg', 'fresh-7');
+        Storage::disk('public')->put('unrelated.txt', 'leave me');
+
+        $this->artisan('clockwork:migrate-site-screenshots --apply')
+            ->expectsOutputToContain('Moved 3, failed 0.')
+            ->assertSuccessful();
+
+        expect(Storage::disk('public')->allFiles('screenshots'))->toBe([])
+            ->and(Storage::disk('local')->get('screenshots/5.jpg'))->toBe('legacy-5')
+            ->and(Storage::disk('local')->get('screenshots/6.jpg'))->toBe('legacy-6')
+            ->and(Storage::disk('local')->get('screenshots/7.jpg'))->toBe('fresh-7');
+        Storage::disk('public')->assertExists('unrelated.txt');
+    });
+
+    it('says so when nothing is left to move', function () {
+        $this->artisan('clockwork:migrate-site-screenshots --apply')
+            ->expectsOutputToContain('No screenshots left on the public disk.')
+            ->assertSuccessful();
+    });
+});

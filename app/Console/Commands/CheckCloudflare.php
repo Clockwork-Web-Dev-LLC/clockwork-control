@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\Site;
 use App\Services\Cloudflare\CloudflareDetector;
+use App\Support\RecordLookup;
 use Illuminate\Console\Command;
 
 class CheckCloudflare extends Command
@@ -19,9 +20,7 @@ class CheckCloudflare extends Command
             ->whereHas('server', fn ($q) => $q->monitored());
 
         if ($filter = $this->option('site')) {
-            $query->where(function ($q) use ($filter) {
-                $q->where('id', $filter)->orWhere('domain', $filter);
-            });
+            RecordLookup::whereIdOr($query, $filter, 'domain');
         }
 
         $sites = $query->orderBy('domain')->get();

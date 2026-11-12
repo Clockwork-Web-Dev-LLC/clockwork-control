@@ -79,6 +79,16 @@ class ClientSlackNotifier implements ChatNotifier
         return false;
     }
 
+    public function loginProtectionLost(Site $site, string $reason): bool
+    {
+        return false;
+    }
+
+    public function loginProtectionRestored(Site $site, string $reason, ?int $lostForSeconds = null): bool
+    {
+        return false;
+    }
+
     public function backupRelayStale(int $daysSinceLastRun, ?Carbon $lastRunAt = null): bool
     {
         return false;

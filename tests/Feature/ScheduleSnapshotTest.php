@@ -39,6 +39,7 @@ class ScheduleSnapshotTest extends TestCase
         'clockwork:collect-field-metrics',
         'clockwork:composer-audit',
         'clockwork:detect-contact-forms',
+        'clockwork:detect-login-protection-loss',
         'clockwork:detect-stuck-companion-state',
         'clockwork:detect-wp-plugins',
         'clockwork:ensure-companion-trust-proxy',

@@ -21,6 +21,7 @@ use Illuminate\Support\Carbon;
 use Modules\BillCom\BillComCustomer;
 use Modules\ClientManagement\Models\Client;
 use Modules\Core\Contracts\HostingProvider;
+use Modules\Core\ModuleStateResolver;
 
 /**
  * @property int $id
@@ -82,6 +83,7 @@ use Modules\Core\Contracts\HostingProvider;
  * @property ?Carbon $companion_snapshot_at
  * @property ?Carbon $companion_stuck_since
  * @property ?string $companion_stuck_reason
+ * @property ?Carbon $login_protection_lost_at set while Gatekeeper is meant to run here but nothing limits logins; see withLostLoginProtection()
  * @property ?string $contact_form_plugin
  * @property bool $contact_form_test_enabled
  * @property ?Carbon $contact_form_test_subscribed_at
@@ -329,6 +331,7 @@ class Site extends Model
         'companion_snapshot_at',
         'companion_stuck_since',
         'companion_stuck_reason',
+        'login_protection_lost_at',
         'companion_finding_state',
         'contact_form_plugin',
         'detected_forms',
@@ -446,6 +449,7 @@ class Site extends Model
             'companion_snapshot' => 'array',
             'companion_snapshot_at' => 'datetime',
             'companion_stuck_since' => 'datetime',
+            'login_protection_lost_at' => 'datetime',
             'companion_finding_state' => 'array',
             'detected_forms' => 'array',
             'contact_forms_detected_at' => 'datetime',
@@ -668,6 +672,126 @@ class Site extends Model
             ->where('wordfence_enabled', false)
             ->where('llar_enabled', false)
             ->whereNotIn('id', self::query()->gatekeeperProtected()->select('id'));
+    }
+
+    /**
+     * Plugin directories of WordPress plugins that limit or lock out failed
+     * logins. Recognising one in the Companion snapshot means the site still
+     * has a login limiter even though Gatekeeper is not running.
+     *
+     * @var list<string>
+     */
+    public const LOGIN_LIMITER_PLUGIN_DIRS = [
+        'limit-login-attempts-reloaded',
+        'limit-login-attempts',
+        'wordfence',
+        'loginizer',
+        'wps-limit-login',
+        'login-lockdown',
+        'all-in-one-wp-security-and-firewall',
+        'better-wp-security',
+        'wp-cerber',
+    ];
+
+    /**
+     * Sites that Control means to protect with Gatekeeper but that have no
+     * login limiter at all: Gatekeeper is enabled for the site (per-site
+     * override, or the fleet default on a Companion site), the plugin does
+     * not advertise the `gatekeeper` capability (a Companion release without
+     * it, or Companion gone), and neither Limit Login Attempts Reloaded,
+     * Wordfence nor any other known login-limiter plugin is active.
+     *
+     * The nightly Gatekeeper push skips a site without the capability, so
+     * without this check a plugin release that drops Gatekeeper leaves every
+     * migrated site open to password guessing with nothing reporting it.
+     * Empty while the Gatekeeper module is switched off: Control then has no
+     * Gatekeeper intent for any site.
+     *
+     * @return Collection<int, Site>
+     */
+    public static function withLostLoginProtection(): Collection
+    {
+        try {
+            if (! app(ModuleStateResolver::class)->isEnabled('gatekeeper')) {
+                return new Collection;
+            }
+        } catch (\Throwable) {
+            // An unreadable module table must not hide the check.
+        }
+
+        return self::query()
+            ->loginProtectionLostCandidates()
+            ->with('server:id,name')
+            ->orderBy('domain')
+            ->get()
+            ->reject(fn (Site $site) => $site->hasActiveLoginLimiterPlugin())
+            ->values();
+    }
+
+    /**
+     * The SQL part of withLostLoginProtection(). The Companion-snapshot
+     * plugin check cannot be expressed portably in SQL, so use
+     * withLostLoginProtection() for the complete answer.
+     *
+     * @param  Builder<Site>  $query
+     * @return Builder<Site>
+     */
+    public function scopeLoginProtectionLostCandidates(Builder $query): Builder
+    {
+        $fleetEnabled = self::fleetGatekeeperEnabled();
+
+        return $query
+            ->where('is_wordpress', true)
+            ->where(function (Builder $q) use ($fleetEnabled) {
+                // An explicit per-site "on" counts with or without Companion:
+                // Companion going away is one of the ways Gatekeeper is lost.
+                $q->where('gatekeeper_settings->enabled', true);
+
+                if ($fleetEnabled) {
+                    // The fleet default only reaches Companion sites.
+                    $q->orWhere(function (Builder $inherit) {
+                        $inherit->where('companion_installed', true)
+                            ->where(function (Builder $o) {
+                                $o->whereNull('gatekeeper_settings')
+                                    ->orWhereNull('gatekeeper_settings->enabled');
+                            });
+                    });
+                }
+            })
+            ->where(function (Builder $q) {
+                $q->where('companion_installed', false)
+                    ->orWhereNull('companion_capabilities')
+                    ->orWhereJsonDoesntContain('companion_capabilities', 'gatekeeper');
+            })
+            ->where('llar_enabled', false)
+            ->where('wordfence_enabled', false)
+            ->hostMonitored();
+    }
+
+    /**
+     * Whether the latest Companion snapshot lists an active plugin from
+     * LOGIN_LIMITER_PLUGIN_DIRS. Snapshot slugs are plugin basenames
+     * ("dir/file.php").
+     */
+    public function hasActiveLoginLimiterPlugin(): bool
+    {
+        $snapshot = is_array($this->companion_snapshot) ? $this->companion_snapshot : [];
+        $plugins = $snapshot['plugins']['plugins'] ?? [];
+        if (! is_array($plugins)) {
+            return false;
+        }
+
+        foreach ($plugins as $plugin) {
+            if (! is_array($plugin) || (empty($plugin['active']) && empty($plugin['network_active']))) {
+                continue;
+            }
+            $dir = strtolower(explode('/', str_replace('\\', '/', (string) ($plugin['slug'] ?? '')))[0]);
+            if (in_array($dir, self::LOGIN_LIMITER_PLUGIN_DIRS, true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1057,6 +1181,9 @@ class Site extends Model
         return $this->hasMany(NginxLogCursor::class);
     }
 
+    /**
+     * @return HasMany<BlockedIp, $this>
+     */
     public function blockedIps(): HasMany
     {
         return $this->hasMany(BlockedIp::class);

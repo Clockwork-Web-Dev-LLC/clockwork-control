@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\Site;
 use App\Services\Seo\IndexabilityChecker;
+use App\Support\RecordLookup;
 use Illuminate\Console\Command;
 use Throwable;
 
@@ -23,7 +24,7 @@ class CheckRobotsTxt extends Command
             ->hostMonitored();
 
         if ($siteId = $this->option('site')) {
-            $query->where('id', (int) $siteId);
+            RecordLookup::whereIdOr($query, $siteId);
         }
 
         $sites = $query->get();

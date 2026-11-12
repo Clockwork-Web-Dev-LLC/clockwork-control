@@ -33,6 +33,8 @@ use Illuminate\Support\Carbon;
  * @property bool $is_ignored
  * @property ?string $ignore_reason
  * @property ?Carbon $last_polled_at
+ * @property ?string $gridpane_server_id GridPane's id for this server; set for a GridPane-managed server whatever cloud it runs on
+ * @property ?string $provider_state off|suspended|locked while the cloud provider reports the instance not running, else null
  * @property ?Carbon $provider_missing_since set the first time a poll finds this server's provider_id absent from the cloud provider's own inventory; cleared on the next successful poll
  * @property ?Carbon $last_alert_at
  * @property ?Carbon $last_ssh_ok_at
@@ -229,7 +231,7 @@ class Server extends Model
      */
     public function isGridPane(): bool
     {
-        if ($this->provider === self::PROVIDER_GRIDPANE) {
+        if ($this->provider === self::PROVIDER_GRIDPANE || $this->gridpane_server_id !== null) {
             return true;
         }
 

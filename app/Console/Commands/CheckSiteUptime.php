@@ -8,6 +8,7 @@ use App\Services\Uptime\ProberNetworkGuard;
 use App\Services\Uptime\UptimeProber;
 use App\Services\Uptime\UptimeProbeResult;
 use App\Services\Uptime\UptimeStateUpdater;
+use App\Support\RecordLookup;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -44,7 +45,7 @@ class CheckSiteUptime extends Command
             ->notDomainIgnored();
 
         if ($siteId = $this->option('site')) {
-            $query->where('id', (int) $siteId);
+            RecordLookup::whereIdOr($query, $siteId);
         }
 
         $sites = $query->get();

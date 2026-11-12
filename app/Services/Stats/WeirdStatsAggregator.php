@@ -2,6 +2,7 @@
 
 namespace App\Services\Stats;
 
+use App\Models\BlockedIp;
 use App\Models\Server;
 use App\Models\Site;
 use App\Services\Cloudflare\CloudflareDetector;
@@ -332,9 +333,9 @@ class WeirdStatsAggregator
                 now()->addMinutes(self::CACHE_TTL_MINUTES),
                 fn () => DB::table('threat_logs')->where('event_at', '>=', $since7d)->count(),
             ),
-            'active_bans' => (int) DB::table('blocked_ips')
+            'active_bans' => BlockedIp::query()
                 ->whereNotNull('banned_at')
-                ->whereNull('unbanned_at')
+                ->active()
                 ->count(),
             'unprotected_count' => (int) Site::query()
                 ->whereIn('server_id', $this->activeServerIds())

@@ -6,6 +6,7 @@ use App\Models\ActionLog;
 use App\Models\Site;
 use App\Services\ActionLog\ActionLogger;
 use App\Services\Companion\ClockworkCompanionClient;
+use App\Support\RecordLookup;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -59,9 +60,7 @@ class RotateCompanionSecret extends Command
             ->whereNotNull('companion_secret');
 
         if ($single) {
-            $query->where(function ($q) use ($single) {
-                $q->where('id', $single)->orWhere('domain', $single);
-            });
+            RecordLookup::whereIdOr($query, $single, 'domain');
         }
 
         $sites = $query->get();

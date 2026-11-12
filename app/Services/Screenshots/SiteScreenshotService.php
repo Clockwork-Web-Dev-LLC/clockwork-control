@@ -23,6 +23,9 @@ class SiteScreenshotService
      */
     public const DISK = 'local';
 
+    /** Directory, on both disks, that holds one screenshot per site. */
+    public const DIRECTORY = 'screenshots';
+
     /**
      * Capture or refresh the homepage screenshot for a given site.
      * Fetches from Automattic's mShots service and caches the resulting JPEG on the private disk.
@@ -70,7 +73,7 @@ class SiteScreenshotService
                 return false;
             }
 
-            $filename = "screenshots/{$site->id}.jpg";
+            $filename = self::DIRECTORY."/{$site->id}.jpg";
             Storage::disk(self::DISK)->put($filename, $body);
             Storage::disk('public')->delete($filename);
 
@@ -105,16 +108,30 @@ class SiteScreenshotService
             return $path;
         }
 
-        $public = Storage::disk('public');
-        if ($public->exists($path)) {
-            $bytes = $public->get($path);
-            if ($bytes !== null && $private->put($path, $bytes)) {
-                $public->delete($path);
+        return $this->moveToPrivate($path) ? $path : null;
+    }
 
-                return $path;
+    /**
+     * Move one file from the public disk to the same path on the private
+     * disk and delete the public copy. When the private disk already has the
+     * file (a newer capture), only the public copy is deleted. False when
+     * there is no public copy or the private write failed.
+     */
+    public function moveToPrivate(string $path): bool
+    {
+        $public = Storage::disk('public');
+        if (! $public->exists($path)) {
+            return false;
+        }
+
+        $private = Storage::disk(self::DISK);
+        if (! $private->exists($path)) {
+            $bytes = $public->get($path);
+            if ($bytes === null || ! $private->put($path, $bytes)) {
+                return false;
             }
         }
 
-        return null;
+        return $public->delete($path);
     }
 }

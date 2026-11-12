@@ -109,7 +109,7 @@ class OperationsUpdatesController extends Controller
         $validated = $request->validate([
             'server_ids' => ['required', 'array', 'min:1'],
             'server_ids.*' => ['integer'],
-            'reboot_at' => ['nullable', 'regex:/^\d{1,2}:\d{2}$/'],
+            'reboot_at' => ['nullable', ServerUpdateController::REBOOT_TIME_RULE],
             'reboot_immediate' => ['nullable', 'boolean'],
         ]);
 

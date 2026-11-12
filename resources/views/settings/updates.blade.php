@@ -431,6 +431,7 @@
 
                     <form method="POST" action="{{ route('settings.updates.apply') }}" @submit="isUpdating = true">
                         @csrf
+                        <input type="hidden" name="version" value="{{ $updateInfo['latest_version'] }}">
                         <button type="submit"
                                 :disabled="isUpdating"
                                 class="px-4 py-2 rounded-md bg-[var(--color-primary-600)] text-white text-sm font-medium hover:bg-[var(--color-primary-700)] inline-flex items-center gap-2 disabled:opacity-50">

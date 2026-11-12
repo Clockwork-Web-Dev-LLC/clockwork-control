@@ -20,7 +20,7 @@ use Illuminate\Support\Carbon;
 class ServerUpdateController extends Controller
 {
     /** 00:00–23:59. */
-    public const REBOOT_TIME_RULE = 'regex:/^([01]?\d|2[0-3]):[0-5]\d$/';
+    public const REBOOT_TIME_RULE = 'regex:'.ServerUpdater::REBOOT_TIME_PATTERN;
 
     /**
      * Mark a server as queued for update. The actual SSH work happens off the request

@@ -1088,9 +1088,11 @@
                                         </span>
                                     </div>
                                     <p class="text-[11px] text-[var(--color-ink-muted)] mt-1 leading-relaxed">
-                                        A 200 OK with near-empty visible text is normally treated as down. Disable this for sites that are
-                                        legitimately near-blank on a logged-out request — a static parked page, a JS-rendered SPA shell, or a
-                                        gated/private homepage.
+                                        A 200 OK with near-empty visible text, or one showing a PHP fatal error or WordPress's
+                                        "critical error" page, is normally treated as down. Skipping turns off both checks. Use it for sites
+                                        that are legitimately near-blank on a logged-out request (a static parked page, a JS-rendered SPA shell,
+                                        or a gated/private homepage) or that print error-like text on purpose. A required keyword, if set, is
+                                        still enforced.
                                     </p>
                                 </div>
                                 <div class="pt-1">

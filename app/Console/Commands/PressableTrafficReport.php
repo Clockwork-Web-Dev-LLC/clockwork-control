@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Site;
 use App\Models\SiteTrafficDaily;
 use App\Services\Companion\ClockworkCompanionClient;
+use App\Support\RecordLookup;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
@@ -487,9 +488,7 @@ class PressableTrafficReport extends Command
             ->whereNotNull('pressable_site_id');
 
         if ($needle = $this->option('site')) {
-            $q->where(function ($q) use ($needle) {
-                $q->where('id', $needle)->orWhere('domain', $needle);
-            });
+            RecordLookup::whereIdOr($q, $needle, 'domain');
         }
 
         return $q->orderBy('domain')->get();

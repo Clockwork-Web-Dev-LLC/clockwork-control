@@ -17,6 +17,12 @@ use App\Services\Ssh\SshClient;
  */
 class ServerUpdater
 {
+    /**
+     * A reboot time of day, 00:00 to 23:59. Anything looser (99:99) would
+     * reach shutdown(8) on the server and fail there, after the updates ran.
+     */
+    public const REBOOT_TIME_PATTERN = '/^([01]?\d|2[0-3]):[0-5]\d$/';
+
     public function __construct(protected SshClient $ssh) {}
 
     /**
@@ -45,7 +51,7 @@ class ServerUpdater
         }
 
         $rebootArg = '';
-        if ($rebootAtHHMM !== null && preg_match('/^\d{1,2}:\d{2}$/', $rebootAtHHMM)) {
+        if ($rebootAtHHMM !== null && preg_match(self::REBOOT_TIME_PATTERN, $rebootAtHHMM)) {
             $rebootArg = $rebootAtHHMM;
         }
 
@@ -346,7 +352,7 @@ class ServerUpdater
      */
     public function reboot(Server $server, ?string $atHHMM = null): array
     {
-        if ($atHHMM !== null && ! preg_match('/^\d{1,2}:\d{2}$/', $atHHMM)) {
+        if ($atHHMM !== null && ! preg_match(self::REBOOT_TIME_PATTERN, $atHHMM)) {
             return [
                 'ok' => false,
                 'output' => '',

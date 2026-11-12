@@ -319,42 +319,6 @@ parameters:
 			path: app/Services/Domains/DomainExpirationChecker.php
 
 		-
-			message: '#^Offset ''method'' on array\{0\: non\-falsy\-string, ip\: non\-empty\-string, 1\: non\-empty\-string, time\: non\-empty\-string, 2\: non\-empty\-string, method\: non\-empty\-string, 3\: non\-empty\-string, path\: string, \.\.\.\} on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Services/Logs/NginxLogParser.php
-
-		-
-			message: '#^Offset ''path'' on array\{0\: non\-falsy\-string, ip\: non\-empty\-string, 1\: non\-empty\-string, time\: non\-empty\-string, 2\: non\-empty\-string, method\: non\-empty\-string, 3\: non\-empty\-string, path\: string, \.\.\.\} on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Services/Logs/NginxLogParser.php
-
-		-
-			message: '#^Offset ''protocol'' on array\{0\: non\-falsy\-string, ip\: non\-empty\-string, 1\: non\-empty\-string, time\: non\-empty\-string, 2\: non\-empty\-string, method\: non\-empty\-string, 3\: non\-empty\-string, path\: string, \.\.\.\} on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Services/Logs/NginxLogParser.php
-
-		-
-			message: '#^Offset ''referer'' on array\{0\: non\-falsy\-string, ip\: non\-empty\-string, 1\: non\-empty\-string, time\: non\-empty\-string, 2\: non\-empty\-string, method\: non\-empty\-string, 3\: non\-empty\-string, path\: string, \.\.\.\} on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Services/Logs/NginxLogParser.php
-
-		-
-			message: '#^Offset ''size'' on array\{0\: non\-falsy\-string, ip\: non\-empty\-string, 1\: non\-empty\-string, time\: non\-empty\-string, 2\: non\-empty\-string, method\: non\-empty\-string, 3\: non\-empty\-string, path\: string, \.\.\.\} on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Services/Logs/NginxLogParser.php
-
-		-
-			message: '#^Offset ''ua'' on array\{0\: non\-falsy\-string, ip\: non\-empty\-string, 1\: non\-empty\-string, time\: non\-empty\-string, 2\: non\-empty\-string, method\: non\-empty\-string, 3\: non\-empty\-string, path\: string, \.\.\.\} on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Services/Logs/NginxLogParser.php
-
-		-
 			message: '#^Offset ''php_in_uploads…'' on array\{\} on left side of \?\? does not exist\.$#'
 			identifier: nullCoalesce.offset
 			count: 1

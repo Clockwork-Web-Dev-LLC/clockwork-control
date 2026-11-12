@@ -9,6 +9,7 @@ use App\Services\ActionLog\ActionLogger;
 use App\Services\Chat\ChatNotifier;
 use App\Services\Servers\AptUpdateProbe;
 use App\Services\Servers\ServerUpdater;
+use App\Support\RecordLookup;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
@@ -50,7 +51,7 @@ class ProcessServerUpdates extends Command
             ->eligibleForSystemUpdates();
 
         if ($serverId) {
-            $query->whereKey($serverId);
+            RecordLookup::whereIdOr($query, $serverId);
         } else {
             $query->orderBy('update_queued_at')->limit($limit);
         }

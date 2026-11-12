@@ -7,12 +7,12 @@ use App\Support\IssueCounter;
 use App\Support\Settings;
 
 describe('IssueCategoryConfig', function () {
-    it('provides defaults for all 23 fleet issue categories', function () {
+    it('provides defaults for all 25 fleet issue categories', function () {
         $config = app(IssueCategoryConfig::class);
         $defaults = $config->defaults();
 
         expect($defaults)->toBeArray()
-            ->toHaveCount(23)
+            ->toHaveCount(25)
             ->toHaveKeys([
                 'down_sites',
                 'scheduler_stale',
@@ -37,6 +37,8 @@ describe('IssueCategoryConfig', function () {
                 'plugins_outdated',
                 'plugins_closed',
                 'wp_admins',
+                'login_protection_lost',
+                'provider_state',
             ]);
 
         // Verify sensible emergency defaults vs pressing vs routine defaults

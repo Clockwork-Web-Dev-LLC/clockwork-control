@@ -174,7 +174,10 @@ class GatekeeperSettingsPusher
 
     /**
      * Push Gatekeeper settings to WordPress via Companion or Renegade.
-     * Skips silently if site does not have Companion or gatekeeper capability.
+     * Returns false without pushing when the site has no Companion or the
+     * plugin does not advertise the gatekeeper capability; the second case
+     * is logged, because a site that should run Gatekeeper but cannot has
+     * no login lockout at all.
      */
     public function maybePush(Site $site): bool
     {
@@ -188,6 +191,12 @@ class GatekeeperSettingsPusher
 
         $capabilities = is_array($site->companion_capabilities) ? $site->companion_capabilities : [];
         if (! in_array('gatekeeper', $capabilities, true)) {
+            Log::warning('gatekeeper.push_skipped_missing_capability', [
+                'site_id' => $site->id,
+                'domain' => $site->domain,
+                'companion_version' => $site->companion_version,
+            ]);
+
             return false;
         }
 

@@ -378,6 +378,16 @@ Schedule::command('clockwork:push-gatekeeper-settings')
     ->withoutOverlapping()
     ->onOneServer();
 
+// Login-protection loss: sites meant to run Gatekeeper that no longer
+// advertise it, with no other login limiter active. Runs after the 06:25
+// capability refresh and the 06:40 push (same zone as both), and after the
+// 04:45 detect-wp-plugins pass that refreshes llar/wordfence flags. Alerts
+// only on a change; see DetectLoginProtectionLoss.
+Schedule::command('clockwork:detect-login-protection-loss')
+    ->dailyAt('06:45')
+    ->withoutOverlapping(30)
+    ->onOneServer();
+
 // Weekly white-label self-heal: read each Companion/Renegade site's live branding
 // and re-push only where it drifted. Branding was otherwise pushed only on
 // settings save and at install, so a failed push or a Renegade enrolment left

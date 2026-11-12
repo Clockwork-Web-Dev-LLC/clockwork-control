@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Server;
 use App\Models\Site;
 use App\Services\Sites\WpConfigExtractor;
+use App\Support\RecordLookup;
 use Illuminate\Console\Command;
 use Illuminate\Support\Collection;
 
@@ -79,13 +80,11 @@ class ExtractWpConfigs extends Command
                 ->whereNotNull('last_ssh_ok_at'));
 
         if ($siteFilter = $this->option('site')) {
-            $query->where(function ($q) use ($siteFilter) {
-                $q->where('id', $siteFilter)->orWhere('domain', $siteFilter);
-            });
+            RecordLookup::whereIdOr($query, $siteFilter, 'domain');
         }
 
         if ($serverFilter = $this->option('server')) {
-            $serverId = is_numeric($serverFilter)
+            $serverId = ctype_digit((string) $serverFilter)
                 ? (int) $serverFilter
                 : Server::query()
                     ->where('name', $serverFilter)
