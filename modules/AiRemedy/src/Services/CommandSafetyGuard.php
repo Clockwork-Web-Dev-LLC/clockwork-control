@@ -40,7 +40,9 @@ class CommandSafetyGuard
             'label' => 'Deprioritize CPU Priority (renice)',
             'command_example' => 'sudo renice -n 19 -p <PID>',
             'description' => 'Lowers process CPU priority so heavy background tasks yield cycles to web & DB traffic.',
-            'pattern' => '/^sudo\s+renice\s+(-n\s+)?(\+?\d+)\s+(-p\s+)?\d+$/i',
+            // Niceness 1-19 only: renice can also raise a process's priority
+            // (0 or negative values), which is never a remediation.
+            'pattern' => '/^sudo\s+renice\s+(-n\s+)?\+?(1[0-9]|[1-9])\s+(-p\s+)?\d+$/i',
             'default_tier' => self::TIER_1_SAFE,
         ],
         'process_ionice' => [
@@ -48,7 +50,9 @@ class CommandSafetyGuard
             'label' => 'Deprioritize Disk I/O (ionice)',
             'command_example' => 'sudo ionice -c 3 -p <PID>',
             'description' => 'Sets disk I/O scheduling to Idle class 3, preventing disk bandwidth saturation.',
-            'pattern' => '/^sudo\s+ionice\s+(-c\s+[123])\s+(-p\s+)?\d+$/i',
+            // Best-effort (2) or idle (3) only. Class 1 is realtime, which lets
+            // a process starve every other disk user on the box.
+            'pattern' => '/^sudo\s+ionice\s+(-c\s+[23])\s+(-p\s+)?\d+$/i',
             'default_tier' => self::TIER_1_SAFE,
         ],
         'reload_web_services' => [
@@ -65,7 +69,9 @@ class CommandSafetyGuard
             'command_example' => 'sudo systemctl restart nginx / php8.x-fpm',
             'description' => 'Full restart of web server or PHP-FPM fastcgi pool manager.',
             'pattern' => '/^sudo\s+(systemctl\s+restart\s+(nginx|apache2|php[0-9\.]*-fpm)|service\s+(nginx|apache2|php[0-9\.]*-fpm)\s+restart)$/i',
-            'default_tier' => self::TIER_1_SAFE,
+            // A restart drops in-flight requests on every site on the server;
+            // a human approves it unless the install explicitly says otherwise.
+            'default_tier' => self::TIER_2_CAUTIOUS,
         ],
         'nginx_config_test' => [
             'id' => 'nginx_config_test',
@@ -88,7 +94,9 @@ class CommandSafetyGuard
             'label' => 'Flush WordPress Object Cache & Transients',
             'command_example' => 'wp cache flush / wp transient delete --all',
             'description' => 'Purges Redis, Memcached, and transient cache tables via WP-CLI.',
-            'pattern' => '/^(sudo\s+-u\s+[a-zA-Z0-9_\-\.]+\s+)?wp\s+(cache\s+flush|transient\s+delete(\s+--all)?)(\s+--path=[\'"]?\/[a-zA-Z0-9_\-\.\/]+[\'"]?)*$/i',
+            // At most one --path (wp-cli uses the last one, ServerSiteContext
+            // checks one), and never as root: site PHP runs as the site user.
+            'pattern' => '/^(sudo\s+-u\s+(?!root\s)[a-zA-Z0-9_\-\.]+\s+)?wp\s+(cache\s+flush|transient\s+delete(\s+--all)?)(\s+--path=[\'"]?\/[a-zA-Z0-9_\-\.\/]+[\'"]?)?$/i',
             'default_tier' => self::TIER_1_SAFE,
         ],
         'logrotate_flush' => [
@@ -105,7 +113,9 @@ class CommandSafetyGuard
             'command_example' => 'sudo kill -15 <PID>',
             'description' => 'Requests a runaway or looping worker process to shut down cleanly.',
             'pattern' => '/^sudo\s+kill\s+(-15|-TERM)\s+\d+(\s+\d+)*$/i',
-            'default_tier' => self::TIER_1_SAFE,
+            // The PID comes from the model; a human confirms it names the
+            // process the telemetry showed before anything is signalled.
+            'default_tier' => self::TIER_2_CAUTIOUS,
         ],
         'restart_database' => [
             'id' => 'restart_database',
@@ -128,7 +138,7 @@ class CommandSafetyGuard
             'label' => 'Deactivate Crashing WordPress Plugin',
             'command_example' => 'wp plugin deactivate <slug>',
             'description' => 'Deactivates an active plugin causing fatal PHP errors or memory exhaustion.',
-            'pattern' => '/^(sudo\s+-u\s+[a-zA-Z0-9_\-\.]+\s+)?wp\s+plugin\s+(activate|deactivate|status)(\s+[a-zA-Z0-9_\-]+)?(\s+--path=[\'"]?\/[a-zA-Z0-9_\-\.\/]+[\'"]?)*$/i',
+            'pattern' => '/^(sudo\s+-u\s+(?!root\s)[a-zA-Z0-9_\-\.]+\s+)?wp\s+plugin\s+(activate|deactivate|status)(\s+[a-zA-Z0-9_\-]+)?(\s+--path=[\'"]?\/[a-zA-Z0-9_\-\.\/]+[\'"]?)?$/i',
             'default_tier' => self::TIER_2_CAUTIOUS,
         ],
         'service_stop_start' => [
@@ -264,6 +274,18 @@ class CommandSafetyGuard
             }
         }
 
+        // PID 0 signals the whole process group and PID 1 is init; neither is
+        // ever a runaway worker, whatever tier the operator gave the action.
+        foreach (self::targetPids($trimmed) ?? [] as $pid) {
+            if ($pid <= 1) {
+                return [
+                    'allowed' => false,
+                    'tier' => self::TIER_3_PROHIBITED,
+                    'reason' => "Command targets PID {$pid}, which is never a valid remediation target.",
+                ];
+            }
+        }
+
         // Check against configurable actions catalog and resolve effective tier
         $customRules = $this->getTierRules();
 
@@ -297,6 +319,34 @@ class CommandSafetyGuard
             'tier' => self::TIER_3_PROHIBITED,
             'reason' => 'Command is not on the approved administrative allowlist.',
         ];
+    }
+
+    /**
+     * The process IDs a kill / renice / ionice command acts on, or null when
+     * the command doesn't target processes by PID.
+     *
+     * @return list<int>|null
+     */
+    public static function targetPids(string $command): ?array
+    {
+        $command = trim($command);
+
+        if (preg_match('/^sudo\s+kill\s+-\S+\s+(.+)$/i', $command, $m)) {
+            $tokens = preg_split('/\s+/', trim($m[1])) ?: [];
+        } elseif (preg_match('/^sudo\s+(renice|ionice)\s.*?(-?\d+)$/i', $command, $m)) {
+            $tokens = [$m[2]];
+        } else {
+            return null;
+        }
+
+        $pids = [];
+        foreach ($tokens as $token) {
+            if (preg_match('/^-?\d+$/', $token)) {
+                $pids[] = (int) $token;
+            }
+        }
+
+        return $pids;
     }
 
     /**

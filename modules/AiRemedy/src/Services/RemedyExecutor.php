@@ -76,8 +76,12 @@ class RemedyExecutor
             return ['ok' => false, 'output' => '', 'run' => $run, 'error' => $errMsg];
         }
 
-        // If autonomous (auto-heal), strictly forbid anything above Tier 1
-        if ($run->actor === 'autonomous' && $safety['highest_tier'] !== CommandSafetyGuard::TIER_1_SAFE) {
+        // Auto-Heal acting on its own may only run Tier 1. Once an admin has
+        // reviewed and approved the run, it is a human decision like any
+        // Copilot run, so these autonomous-only gates no longer apply.
+        $unattended = $run->actor === 'autonomous' && $approvedBy === null;
+
+        if ($unattended && $safety['highest_tier'] !== CommandSafetyGuard::TIER_1_SAFE) {
             $errMsg = 'Autonomous execution blocked: commands require manual review (not Tier 1 safe).';
             $run->update([
                 'status' => AiRemedyRun::STATUS_REJECTED,
@@ -91,7 +95,7 @@ class RemedyExecutor
         // a wp-cli/.maintenance command aimed at a guessed site path). Leave
         // the run reviewable rather than rejected so an operator can apply
         // the panel's suggested correction.
-        if ($run->actor === 'autonomous' && ($reason = $this->policy->autoExecuteBlockedReason($run)) !== null) {
+        if ($unattended && ($reason = $this->policy->autoExecuteBlockedReason($run, $commandsToRun)) !== null) {
             $run->update(['error_message' => 'Autonomous execution held for review: '.$reason]);
 
             return ['ok' => false, 'output' => '', 'run' => $run, 'error' => $reason];
@@ -103,6 +107,9 @@ class RemedyExecutor
         foreach ($commandsToRun as $cmd) {
             if (($siteProblem = $siteContext->problem($cmd, $server)) !== null) {
                 return ['ok' => false, 'output' => '', 'run' => $run, 'error' => $siteProblem];
+            }
+            if (($pidProblem = $this->policy->pidProblem($cmd, $run)) !== null) {
+                return ['ok' => false, 'output' => '', 'run' => $run, 'error' => $pidProblem];
             }
         }
 

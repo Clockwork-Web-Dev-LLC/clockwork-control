@@ -2,11 +2,13 @@
 
 namespace Modules\AiRemedy\Services;
 
+use App\Models\AppSetting;
 use App\Models\Server;
 use App\Models\Site;
 use App\Services\Chat\ChatNotifier;
 use App\Services\Uptime\UptimeProbeResult;
 use App\Support\Settings;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Modules\AiRemedy\Models\AiRemedyRun;
 use Throwable;
@@ -34,6 +36,106 @@ class AiRemedyTriager
     public function getMode(): string
     {
         return (string) $this->settings->get('clockwork.ai_remedy.mode', self::MODE_WATCH);
+    }
+
+    /**
+     * The mode as stored right now. Settings caches values for the life of
+     * the process, and a watchdog sweep can run for many minutes, so an
+     * operator switching Auto-Heal off mid-sweep must still stop the next
+     * execution: read the row directly before acting.
+     */
+    public function currentMode(): string
+    {
+        try {
+            $stored = AppSetting::query()->where('key', 'clockwork.ai_remedy.mode')->value('value');
+        } catch (Throwable) {
+            return self::MODE_WATCH;
+        }
+
+        return is_string($stored) && $stored !== '' ? $stored : self::MODE_WATCH;
+    }
+
+    /**
+     * Run $triage while holding a per-target claim, so two overlapping sweeps
+     * (or a sweep and a poll) cannot both pass the cooldown check and triage
+     * the same server or site twice. The cooldown is re-checked inside the
+     * claim; a second caller either fails to claim or sees the first run.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $triage
+     * @return T|null null when another triage holds the claim
+     */
+    protected function withTriageClaim(string $key, callable $triage): mixed
+    {
+        $lock = Cache::lock("ai-remedy:triage:{$key}", 900);
+        if (! $lock->get()) {
+            return null;
+        }
+
+        try {
+            return $triage();
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * Create the run row. The cooldown is keyed on these rows, so if the full
+     * row can't be saved (e.g. an oversized or unencodable value) a minimal
+     * failed row is written instead: without any row the next sweep would
+     * call the LLM again for the same incident every few minutes.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    protected function recordRun(array $attributes): AiRemedyRun
+    {
+        // trigger_reason is a 255-character column and can quote a long process command line.
+        $attributes['trigger_reason'] = mb_strimwidth(mb_scrub((string) ($attributes['trigger_reason'] ?? '')), 0, 255, '…');
+
+        try {
+            return AiRemedyRun::create($attributes);
+        } catch (Throwable $e) {
+            Log::warning('ai_remedy.run_record_failed', [
+                'server_id' => $attributes['server_id'] ?? null,
+                'site_id' => $attributes['site_id'] ?? null,
+                'error' => $e->getMessage(),
+            ]);
+
+            return AiRemedyRun::create([
+                'trigger_type' => $attributes['trigger_type'],
+                'status' => AiRemedyRun::STATUS_FAILED,
+                'server_id' => $attributes['server_id'] ?? null,
+                'site_id' => $attributes['site_id'] ?? null,
+                'actor' => $attributes['actor'],
+                'model_used' => $attributes['model_used'],
+                'prompt_tokens' => $attributes['prompt_tokens'] ?? 0,
+                'completion_tokens' => $attributes['completion_tokens'] ?? 0,
+                'total_cost_usd' => $attributes['total_cost_usd'] ?? 0,
+                'trigger_reason' => $attributes['trigger_reason'],
+                'safety_tier' => AiRemedyRun::TIER_UNFIXABLE,
+                'is_fixable' => false,
+                'error_message' => 'The diagnosis could not be saved: '.mb_strimwidth(mb_scrub($e->getMessage()), 0, 500, '…'),
+                'started_at' => $attributes['started_at'] ?? now(),
+            ]);
+        }
+    }
+
+    /**
+     * Replace invalid UTF-8 in every string of a nested array.
+     *
+     * @param  array<array-key, mixed>  $data
+     * @return array<array-key, mixed>
+     */
+    public static function scrubUtf8(array $data): array
+    {
+        array_walk_recursive($data, function (mixed &$value): void {
+            if (is_string($value)) {
+                $value = mb_scrub($value, 'UTF-8');
+            }
+        });
+
+        return $data;
     }
 
     /**
@@ -79,6 +181,14 @@ class AiRemedyTriager
             return null;
         }
 
+        return $this->withTriageClaim("site:{$site->id}", fn () => $this->runSiteDowntimeTriage($site, $probe, $sshDiagnosis));
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $sshDiagnosis
+     */
+    protected function runSiteDowntimeTriage(Site $site, UptimeProbeResult $probe, ?array $sshDiagnosis): ?AiRemedyRun
+    {
         if ($this->isSiteInCooldown($site)) {
             return null;
         }
@@ -102,6 +212,7 @@ class AiRemedyTriager
             ] : null,
             'ssh_diagnostics' => $sshDiagnosis,
         ];
+        $telemetry = self::scrubUtf8($telemetry);
 
         try {
             $analysis = $this->client->diagnoseSiteDowntime(
@@ -122,7 +233,7 @@ class AiRemedyTriager
             $safety = $this->guard->evaluateBatch($analysis['commands'] ?? []);
             $effectiveTier = $safety['highest_tier'];
 
-            $run = AiRemedyRun::create([
+            $run = $this->recordRun([
                 'trigger_type' => AiRemedyRun::TRIGGER_SITE_DOWNTIME,
                 'status' => $status,
                 'site_id' => $site->id,
@@ -148,7 +259,7 @@ class AiRemedyTriager
             // In Auto-Heal mode ONLY: if Tier 1 safe verified by backend guard and every
             // command passes the review panel's checks (real site paths), auto-execute;
             // otherwise it falls through to the triaged notification for a human.
-            if ($mode === self::MODE_AUTO_HEAL && $analysis['is_fixable'] && $effectiveTier === CommandSafetyGuard::TIER_1_SAFE && $safety['allowed'] && $this->policy->autoExecuteBlockedReason($run) === null) {
+            if ($mode === self::MODE_AUTO_HEAL && $analysis['is_fixable'] && $effectiveTier === CommandSafetyGuard::TIER_1_SAFE && $safety['allowed'] && $this->policy->autoExecuteBlockedReason($run) === null && $this->currentMode() === self::MODE_AUTO_HEAL) {
                 $this->executor->execute($run);
             } else {
                 try {
@@ -256,6 +367,25 @@ class AiRemedyTriager
      */
     public function triageServerSpike(Server $server, string $reason, string $actor = 'watch_mode', bool $isSimulation = false): array
     {
+        if ($isSimulation) {
+            return $this->runServerSpikeTriage($server, $reason, $actor, true);
+        }
+
+        return $this->withTriageClaim("server:{$server->id}", fn () => $this->runServerSpikeTriage($server, $reason, $actor, false))
+            ?? [
+                'ok' => false,
+                'run' => null,
+                'analysis' => [],
+                'telemetry' => [],
+                'error' => "Server {$server->name} is already being triaged.",
+            ];
+    }
+
+    /**
+     * @return array{ok: bool, run: ?AiRemedyRun, analysis: array<string, mixed>, telemetry: array<string, mixed>, error?: string}
+     */
+    protected function runServerSpikeTriage(Server $server, string $reason, string $actor, bool $isSimulation): array
+    {
         if (! $isSimulation && $this->isServerInCooldown($server)) {
             return [
                 'ok' => false,
@@ -291,6 +421,10 @@ class AiRemedyTriager
             ];
         }
 
+        // Log excerpts and process arguments can hold invalid UTF-8, which
+        // json_encode (the prompt and the JSON columns) cannot represent.
+        $telemetry = self::scrubUtf8($telemetry);
+
         // Step 2: OpenRouter AI Analysis
         $triggerReason = $isSimulation ? "[SIMULATION / WATCH MODE] {$reason}" : $reason;
         $telemetry['wordpress_sites'] = app(ServerSiteContext::class)->sites($server);
@@ -324,7 +458,7 @@ class AiRemedyTriager
         $safety = $this->guard->evaluateBatch($analysis['commands'] ?? []);
         $effectiveTier = $safety['highest_tier'];
 
-        $run = AiRemedyRun::create([
+        $run = $this->recordRun([
             'trigger_type' => AiRemedyRun::TRIGGER_SERVER_SPIKE,
             'status' => $status,
             'server_id' => $server->id,
@@ -347,7 +481,7 @@ class AiRemedyTriager
         ]);
 
         // Auto-heal only if explicitly set, not simulation, and verified Tier 1 Safe by backend guard
-        if (! $isSimulation && $mode === self::MODE_AUTO_HEAL && $actor === 'autonomous' && $analysis['is_fixable'] && $effectiveTier === CommandSafetyGuard::TIER_1_SAFE && $safety['allowed'] && $this->policy->autoExecuteBlockedReason($run) === null) {
+        if (! $isSimulation && $mode === self::MODE_AUTO_HEAL && $actor === 'autonomous' && $analysis['is_fixable'] && $effectiveTier === CommandSafetyGuard::TIER_1_SAFE && $safety['allowed'] && $this->policy->autoExecuteBlockedReason($run) === null && $this->currentMode() === self::MODE_AUTO_HEAL) {
             $this->executor->execute($run);
         } else {
             $autoMuteMaintenance = (bool) $this->settings->get('clockwork.ai_remedy.auto_mute_maintenance_alerts', true);

@@ -73,7 +73,7 @@ test('command safety guard correctly classifies safe and prohibited commands', f
 
     $res2 = $guard->evaluate('sudo systemctl restart nginx');
     expect($res2['allowed'])->toBeTrue();
-    expect($res2['tier'])->toBe(CommandSafetyGuard::TIER_1_SAFE);
+    expect($res2['tier'])->toBe(CommandSafetyGuard::TIER_2_CAUTIOUS);
 
     // Tier 2 Cautious
     $res3 = $guard->evaluate('sudo kill -9 12345');
@@ -637,20 +637,20 @@ test('watch server spikes command skips triage when top process is recognized ba
         ->assertSuccessful();
 });
 
-test('graceful_kill command is classified as tier 1 safe and accepts single or multiple PIDs', function () {
+test('graceful_kill command needs approval by default and accepts single or multiple PIDs', function () {
     $guard = app(CommandSafetyGuard::class);
 
     $single = $guard->evaluate('sudo kill -15 12345');
     expect($single['allowed'])->toBeTrue()
-        ->and($single['tier'])->toBe(CommandSafetyGuard::TIER_1_SAFE);
+        ->and($single['tier'])->toBe(CommandSafetyGuard::TIER_2_CAUTIOUS);
 
     $multiple = $guard->evaluate('sudo kill -15 12345 67890 23456');
     expect($multiple['allowed'])->toBeTrue()
-        ->and($multiple['tier'])->toBe(CommandSafetyGuard::TIER_1_SAFE);
+        ->and($multiple['tier'])->toBe(CommandSafetyGuard::TIER_2_CAUTIOUS);
 
     $term = $guard->evaluate('sudo kill -TERM 9999');
     expect($term['allowed'])->toBeTrue()
-        ->and($term['tier'])->toBe(CommandSafetyGuard::TIER_1_SAFE);
+        ->and($term['tier'])->toBe(CommandSafetyGuard::TIER_2_CAUTIOUS);
 });
 
 test('non-admin operators cannot access mutating or settings routes in ai-remedy', function () {
@@ -900,19 +900,19 @@ test('custom safety tier overrides change action evaluation dynamically', functi
     $settings = app(Settings::class);
     $guard = app(CommandSafetyGuard::class);
 
-    // Default: restart_web_services is tier_1_safe
+    // Default: restart_web_services is tier_2_cautious
     $resDefault = $guard->evaluate('sudo systemctl restart nginx');
-    expect($resDefault['tier'])->toBe(CommandSafetyGuard::TIER_1_SAFE);
+    expect($resDefault['tier'])->toBe(CommandSafetyGuard::TIER_2_CAUTIOUS);
 
-    // Operator overrides restart_web_services to tier_2_cautious and graceful_kill to tier_3_prohibited
+    // An explicit stored rule is still honoured: restarts promoted to tier_1_safe, graceful_kill to tier_3_prohibited
     $settings->put('clockwork.ai_remedy.safety_tier_rules', [
-        'restart_web_services' => CommandSafetyGuard::TIER_2_CAUTIOUS,
+        'restart_web_services' => CommandSafetyGuard::TIER_1_SAFE,
         'graceful_kill' => CommandSafetyGuard::TIER_3_PROHIBITED,
     ]);
 
     $resOverridden = $guard->evaluate('sudo systemctl restart nginx');
     expect($resOverridden['allowed'])->toBeTrue();
-    expect($resOverridden['tier'])->toBe(CommandSafetyGuard::TIER_2_CAUTIOUS);
+    expect($resOverridden['tier'])->toBe(CommandSafetyGuard::TIER_1_SAFE);
 
     $resKilled = $guard->evaluate('sudo kill -15 9999');
     expect($resKilled['allowed'])->toBeFalse();
@@ -1163,6 +1163,7 @@ test('remedy executor treats terminated PID exit code 1 as non-fatal and continu
             'sudo kill -15 9999',
             'sudo systemctl reload php8.3-fpm',
         ],
+        'telemetry_snapshot' => ['top_cpu' => [['user' => 'example', 'pid' => '9999', 'cpu_pct' => '97.0', 'mem_pct' => '2.0', 'command' => 'php /sites/example.test/files/wp-cron.php']]],
         'started_at' => now(),
     ]);
 

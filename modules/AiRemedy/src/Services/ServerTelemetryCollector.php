@@ -123,6 +123,10 @@ BASH;
      */
     protected function parseOutput(Server $server, string $raw): array
     {
+        // Logs and process arguments can carry invalid UTF-8, which would make
+        // the JSON-cast run columns and the LLM prompt fail to encode.
+        $raw = mb_scrub($raw, 'UTF-8');
+
         $sections = [];
         $current = null;
 
@@ -214,7 +218,9 @@ BASH;
             'top_mem' => $topMem,
             'services' => $services,
             'recent_errors' => $recentErrors !== '' ? mb_strimwidth($recentErrors, 0, 1500, '…') : null,
-            'raw_output' => $this->sanitizeOutput(mb_strimwidth($raw, 0, 4000, '…')),
+            // Redact first: truncating first can split a secret so the
+            // redaction patterns no longer recognise what is left of it.
+            'raw_output' => mb_strimwidth($this->sanitizeOutput($raw), 0, 4000, '…'),
         ];
     }
 
@@ -231,6 +237,24 @@ BASH;
 
         // Redact query string / env key patterns (password=..., secret=..., api_key=...)
         $text = (string) preg_replace('/((?:password|passwd|secret|token|api_key|app_key|auth)=)[^\s&]+/i', '$1[REDACTED]', $text);
+
+        // Redact long CLI flags carrying a secret, with = or a space:
+        // --password S3cret, --dbpass=..., --user_pass=..., --api-key ...
+        $text = (string) preg_replace('/(?<=^|\s)(--?[\w-]*(?:pass|pwd|secret|token|api[_-]?key)[\w-]*)(=|\s+)(?!\[REDACTED)[^\s&]+/im', '$1$2[REDACTED]', $text);
+
+        // Redact environment assignments such as MYSQL_PWD=..., CW_SUDO_PW=..., DB_PASSWORD=...
+        $text = (string) preg_replace('/\b([A-Za-z0-9_]*(?:PASS|PWD|PW|SECRET|TOKEN|API_KEY|APP_KEY)[A-Za-z0-9_]*=)(?!\[REDACTED)[^\s&]+/i', '$1[REDACTED]', $text);
+
+        // mysql/mariadb/sshpass also take the password as a separate -p argument.
+        $text = (string) preg_replace_callback('/^.*\b(?:mysql\w*|mariadb\w*|sshpass)\b.*$/im', fn (array $m) => (string) preg_replace('/(?<=^|\s)-p\s+\S+/', '-p [REDACTED_PASSWORD]', $m[0]), $text);
+
+        // HTTP basic credentials: curl -u user:pass, Authorization headers, user:pass@host URLs
+        $text = (string) preg_replace('/(?<=^|\s)(-u|--user)(\s+|=)([^\s:]+):\S+/m', '$1$2$3:[REDACTED]', $text);
+        $text = (string) preg_replace('/(authorization:\s*(?:basic|digest|token)\s+)\S+/i', '$1[REDACTED]', $text);
+        $text = (string) preg_replace('/([a-z][a-z0-9+.-]*:\/\/[^\/\s:@]+:)[^@\s\/]+@/i', '$1[REDACTED]@', $text);
+
+        // WordPress password-reset and similar one-time keys in URLs (?action=rp&key=...)
+        $text = (string) preg_replace('/([?&](?:key|rp_key|reset_key|nonce)=)[^\s&"\']+/i', '$1[REDACTED]', $text);
 
         // Redact OpenRouter / OpenAI / Anthropic API keys (sk-or-..., sk-...)
         $text = (string) preg_replace('/sk-(?:or-)?[a-zA-Z0-9_\-]{16,}/i', '[REDACTED_API_KEY]', $text);

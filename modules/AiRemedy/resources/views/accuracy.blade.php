@@ -14,11 +14,13 @@
                 <i class="fa-solid fa-arrow-left text-xs"></i>
                 <span>Incident Log</span>
             </a>
-            <a href="{{ route('ai-remedy.settings') }}"
-               class="btn-pill-nav text-xs md:text-sm py-1.5 px-3 flex items-center gap-2 cursor-pointer font-medium border border-[var(--color-border)] hover:bg-[var(--color-surface-alt)]">
-                <i class="fa-solid fa-gear text-xs"></i>
-                <span>Settings</span>
-            </a>
+            @if (auth()->user()?->isAdmin())
+                <a href="{{ route('ai-remedy.settings') }}"
+                   class="btn-pill-nav text-xs md:text-sm py-1.5 px-3 flex items-center gap-2 cursor-pointer font-medium border border-[var(--color-border)] hover:bg-[var(--color-surface-alt)]">
+                    <i class="fa-solid fa-gear text-xs"></i>
+                    <span>Settings</span>
+                </a>
+            @endif
         </x-slot:actions>
     </x-page-header>
 
