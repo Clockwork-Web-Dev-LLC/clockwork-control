@@ -2,7 +2,7 @@
 title: Developer Onboarding & Architecture Playbook
 section: Internal
 order: 10
-updated: 2026-09-27
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [developer, onboarding, architecture, standards, frontend, backend]
 ---
@@ -21,14 +21,14 @@ Clockwork Control is a 3-tier fleet control plane built for WordPress agencies:
 graph TD
     User["Agency Operator (Browser)"] --> ControlApp["Clockwork Control (Laravel 13 + Alpine.js)"]
     ControlApp -->|SSH & fail2ban| Servers["Hosting Fleet (DO, Hetzner, Vultr, Linode)"]
-    ControlApp -->|REST API & HMAC| Companion["WordPress Companion & Renegade (mu-plugins)"]
+    ControlApp -->|REST API & HMAC| Companion["WordPress Companion & Renegade (plugins)"]
     ControlApp -->|API Integrations| Cloud["Cloudways, Pressable, SpinupWP, Kinsta, WP Engine"]
     ControlApp -->|Backups & Relays| Storage["S3 / Glacier Backup Relays"]
 ```
 
 1. **Control Web Application**: High-performance Laravel 13 running on PHP 8.4, with Tailwind CSS v4, Vite, and modular Alpine.js components.
 2. **Fleet Bridge**: Direct SSH orchestration for server health, package updates, Nginx log tailing, and automatic fail2ban IP jail drops.
-3. **Agent Ecosystem**: Proprietary WordPress `mu-plugins` (Companion & Renegade) that report site health, execute remote lockouts, and sync configuration securely via cryptographic HMAC tokens.
+3. **Agent Ecosystem**: WordPress plugins (Companion, the agency's own build, and Renegade, the public GPL one — both regular plugins with a top-level **Clockwork** menu) that report site health, execute remote lockouts, and sync configuration securely via cryptographic HMAC tokens.
 
 ---
 
@@ -41,7 +41,7 @@ clockwork-control/
 │   ├── Http/Controllers/      # Thin HTTP request handlers
 │   ├── Models/                # Eloquent models with strict docblocks & scopes
 │   └── Services/              # Domain logic (SSH, security, uptime, cloud APIs)
-├── modules/                   # 32 modular packages (Core + 31 provider & feature packages)
+├── modules/                   # 36 modular packages (Core + 35 provider, auth, notification & feature packages)
 │   ├── Core/                  # Shared base classes, contracts, and manifests
 │   ├── Gatekeeper/            # Native brute-force defense & fail2ban bridge
 │   ├── BackupRelay/           # Off-site backup relay to S3/Glacier
@@ -73,7 +73,7 @@ We use a single-step quality gate to guarantee zero regressions:
 |---|---|
 | `composer check` | Runs Pint (PHP style), PHPStan, Biome check, and TypeScript typecheck in ~3 seconds. |
 | `composer format` | Automatically formats all PHP (Pint) and JS/TS/JSON (Biome). |
-| `composer test` | Runs the full Pest test suite (2,300+ tests). |
+| `composer test` | Runs the full Pest test suite (3,500+ tests). |
 | `composer gate` | Runs `composer check` + `composer test` before push or PR. |
 | `npm run dev` | Runs Vite development server with hot module replacement. |
 | `npm run build` | Builds optimized production assets. |

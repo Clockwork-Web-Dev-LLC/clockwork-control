@@ -2,7 +2,7 @@
 title: Contributing & Module Testing
 section: Getting Started
 order: 15
-updated: 2026-09-28
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [contributing, modules, open-source, vibe-coding, claude]
 tracks: [CONTRIBUTING.md]
@@ -139,6 +139,20 @@ Everything above describes the external fork-and-PR workflow. If you're working 
 - **Run the quality trifecta before opening a PR** — CI (`.github/workflows/tests.yml`) enforces it regardless, but catching it locally first saves a round-trip.
 - **Merge via squash**, then delete the branch (`gh pr merge --squash --delete-branch`), so `main`'s history stays one commit per logical feature/fix, matching how this project has always looked.
 - **Multiple agents can share the same checkout.** Before creating a branch or committing, run `git status` and `git fetch && git log --oneline main..origin/main` first. Don't branch off a dirty working tree that has someone else's in-progress, uncommitted work mixed into it — stash it or ask before touching it rather than assuming it's abandoned.
+
+---
+
+## Security rules for new code
+
+[Architecture → Security model](/docs/architecture/security-model) is the long version; these are the rules the test suite or review will hold you to:
+
+- **Every state-changing route is a deliberate admin-or-operator choice.** Admin-only work (configuration, credentials, recipients, integrations, security posture, deletes, root-level server actions) goes behind the `admin` middleware; routine site work may stay operator-level. `tests/Feature/Security/RouteRoleBoundaryTest.php` fails for any state-changing route that is neither `admin` nor on its operator allow-list. Hide admin-only controls in views with `auth()->user()?->isAdmin()`. When unsure, use `admin`.
+- **Module routes** wrap themselves in `Route::middleware(['web', 'auth', 'active'])` (`ModuleSecurityMiddlewareTest` checks `web`).
+- **No secret on a command line**, local or remote. Use `SshClient::execPrivileged()` / `execWithStdin()` (stdin) and the `SiteMySqlClient` defaults-file pattern; never interpolate a password into a shell string.
+- **Outbound requests to a URL you don't control** (a client site, a referral) go through `App\Support\SsrfGuard::pinnedOptions()`.
+- **Never flash or render a secret.** Name secret form fields so `ScrubSecretsFromOldInput` catches them, and leave stored-secret fields blank in forms.
+- **Build `confirm()` and other inline-JS strings with `@js()`**, never a Blade echo.
+- **Zero client data** in code, tests, docs, commit messages and PR descriptions — RFC 2606 placeholders only (`example.com`, `*.test`, `Jane Doe`, `Acme Corp`). The `.githooks/pre-commit` and `commit-msg` hooks check a denylist and run gitleaks; don't bypass them.
 
 ---
 

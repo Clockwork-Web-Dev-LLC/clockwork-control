@@ -6,9 +6,9 @@ Thanks for taking a look! Clockwork is an open-source fleet monitoring brain bui
 
 ## The Most Helpful Way to Contribute: Agency Testing & "Vibe Coding"
 
-We have written complete integration modules for almost every major WordPress host and cloud provider: **WP Engine**, **Kinsta**, **Cloudways**, **Azure**, **Linode**, **Vultr**, **Twilio**, and **Pressable**.
+We have written complete integration modules for almost every major WordPress host and cloud provider, including **WP Engine**, **Kinsta**, **Cloudways**, **GridPane**, **Azure**, **Linode**, **Vultr** and **Twilio**.
 
-Because we can only run our own live production workloads on the services our agency actively uses (SpinupWP, DigitalOcean, Hetzner, Cloudflare, Slack, Mattermost), **we need agencies using other platforms to test the code against real accounts!**
+Because we can only run our own live production workloads on the services our agency actively uses (SpinupWP, Pressable, DigitalOcean, Hetzner, Cloudflare, Slack, Mattermost), **we need agencies using other platforms to test the code against real accounts!**
 
 ### The 4-Step Agency Workflow:
 1. **Download / enable the module** for your agency's hosting or cloud stack.
@@ -68,6 +68,18 @@ composer gate           # full gate: runs composer check + full Pest test suite
 CI (`.github/workflows/tests.yml`) enforces Pint, PHPStan, Biome, and Pest; a PR with a failing check won't merge. Pre-commit hooks (`.githooks/pre-commit`) are configured automatically when you run `composer setup`.
 
 Tests are written in [Pest](https://pestphp.com) — `describe()`/`it()` blocks and `expect()` assertions, not raw PHPUnit assertion methods, even though the underlying runner is PHPUnit and a handful of pre-Pest test classes still exist. See `tests/Feature/ArchitectureTest.php` for the structural rules the suite enforces (no debug statements, `env()` only in `config/`, every module implements its contract, etc.) and `database/factories/` for every model's factory — `SiteFactory` in particular has `spinupwp()`/`pressable()`/`wpEngine()`/`kinsta()`/`cloudways()` states since `Site` has multiple, mutually-exclusive shapes depending on `hosting_provider`.
+
+## Security rules for new code
+
+The [security model](resources/docs/architecture/security-model.md) is the long version; these are the rules the test suite or review will hold you to:
+
+- **Every state-changing route is a deliberate admin-or-operator choice.** Admin-only work (configuration, credentials, recipients, integrations, security posture, deletes, root-level server actions) goes behind the `admin` middleware; routine site work may stay operator-level. `tests/Feature/Security/RouteRoleBoundaryTest.php` fails for any state-changing route that is neither `admin` nor on its operator allow-list. Hide admin-only controls in views with `auth()->user()?->isAdmin()`. When unsure, use `admin`.
+- **Module routes** wrap themselves in `Route::middleware(['web', 'auth', 'active'])` (`ModuleSecurityMiddlewareTest` checks `web`).
+- **No secret on a command line**, local or remote. Use `SshClient::execPrivileged()` / `execWithStdin()` (stdin) and the `SiteMySqlClient` defaults-file pattern; never interpolate a password into a shell string.
+- **Outbound requests to a URL you don't control** (a client site, a referral) go through `App\Support\SsrfGuard::pinnedOptions()`.
+- **Never flash or render a secret.** Name secret form fields so `ScrubSecretsFromOldInput` catches them, and leave stored-secret fields blank in forms.
+- **Build `confirm()` and other inline-JS strings with `@js()`**, never a Blade echo.
+- **Zero client data** in code, tests, docs, commit messages and PR descriptions — RFC 2606 placeholders only (`example.com`, `*.test`, `Jane Doe`, `Acme Corp`). The `.githooks/pre-commit` and `commit-msg` hooks check a denylist and run gitleaks; don't bypass them.
 
 ## Adding a new cloud or hosting provider
 

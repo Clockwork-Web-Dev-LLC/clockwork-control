@@ -2,10 +2,10 @@
 title: Installation & Setup
 section: Getting Started
 order: 15
-updated: 2026-09-14
+updated: 2026-11-12
 author: Aaron Reimann
 tags: [getting-started, install, setup, wizard, self-hosted, linux]
-tracks: [app/Installer/InstallerEnvWriter.php, app/Http/Controllers/InstallerController.php, routes/install.php, app/Http/Middleware/EnforceInstallerGate.php]
+tracks: [app/Installer/InstallerEnvWriter.php, app/Http/Controllers/InstallerController.php, routes/install.php, app/Http/Middleware/EnforceInstallerGate.php, app/Console/Commands/ReopenInstaller.php, resources/views/install/**, .env.example]
 ---
 
 Clockwork Control provides a web-based installation wizard (`/install`) that streamlines provisioning a self-hosted instance.
@@ -42,10 +42,12 @@ Install via [Laravel Herd](https://herd.laravel.com) (PHP 8.4 + Composer) or Hom
 git clone git@github.com:Clockwork-Web-Dev-LLC/clockwork-control.git
 cd clockwork-control
 composer install
+cp .env.example .env
+php artisan key:generate
 npm install && npm run build
 ```
 
-`.env.example` ships with a valid fallback `APP_KEY` and temporary file/sync session drivers. This allows the Laravel runtime to boot HTTP and CSRF sessions immediately without manual edits.
+`.env.example` ships with an **empty** `APP_KEY` (there is no shared fallback key — a key in a public file would let anyone forge sessions), plus file sessions/cache and a sync queue so the app can boot before a database exists. `php artisan key:generate` gives you a key; the installer keeps a valid existing key and only generates one if it's missing.
 
 ### 3. Start the Application
 
@@ -56,7 +58,7 @@ php artisan serve
 
 ### 4. Open the Web Installer
 
-Navigate to `http://localhost:8000` (or your configured server domain / LAN IP). Because `storage/installed` does not exist yet, you will be automatically redirected to the installer wizard at `/install`.
+Navigate to `http://localhost:8000/install` (or your server's address). Do this before you expose the app anywhere: until it's sealed, the installer is unauthenticated by design.
 
 ---
 
@@ -102,41 +104,56 @@ server {
 }
 ```
 
----
+### 3. Publishing it to your team
 
-## The 8-Step Installation Wizard
-
-1. **Welcome & Requirements Check**: Confirms PHP >= 8.2, required extensions (`pdo_mysql`, `openssl`, `mbstring`, `fileinfo`, `curl`), and write permissions on `storage/` and `bootstrap/cache/`.
-2. **Database Connection**: Configure MySQL / MariaDB host, port, database, and credentials. Includes a live connection test button.
-3. **Application Identity**: Set your panel's title, public URL, and timezone.
-4. **Outbound Mail (Optional)**: Configure SMTP for alerts and notifications, or skip to default to the log driver.
-5. **Single Sign-On / Google OAuth (Optional)**: Enter your Google Client ID, Client Secret, and optional Google Workspace hosted domain, or skip for now to use local password authentication (SSO can also be configured or changed anytime in Settings).
-6. **Administrator Account & Local Password**: Provision your first administrator email and name. If Google OAuth was skipped, set a secure local password (minimum 8 characters) to sign in immediately. If Google OAuth was configured, setting a local password is an optional emergency fallback.
-7. **Hosting Provider Quick-Connect & Care Plan Policy (Optional)**: Select your primary infrastructure (SpinupWP, Forge, RunCloud, Pressable, WP Engine, Kinsta, or Custom VPS) and set the global Care Plan policy (`care_plans.enabled`).
-8. **Review & Confirm**: Review all settings with masked secrets. Clicking **Install & Complete Setup** will:
-   - Generate a fresh cryptographically secure `APP_KEY`
-   - Atomically write all settings to `.env` with `0600` permissions
-   - Run database migrations (`php artisan migrate --force`)
-   - Provision your admin operator on the allowlist
-   - Seal the installer by creating `storage/installed`
-   - Redirect to the celebration screen
+Keep the web server on loopback or your private network and publish it through a **Cloudflare Tunnel** (`cloudflared` connecting to `127.0.0.1`) rather than opening a port. The app trusts `X-Forwarded-*` headers from loopback only, so it sees the real `https://` hostname through the tunnel. Putting Cloudflare Access in front of the hostname is a cheap extra layer. Don't run the installer through a public hostname before it's sealed. See [Architecture → Security model](/docs/architecture/security-model).
 
 ---
 
-## Disaster Recovery & Reopening the Installer
+## The installation wizard
 
-Once installed, the `EnforceInstallerGate` middleware returns a hard **404** for any URL under `/install/*`.
+Every step is throttled (`throttle:30,1`). The wizard keeps your answers in the session and writes nothing until the last step.
 
-If you ever need to deliberately reopen the installer (for example, in disaster recovery or migration):
+1. **Welcome & requirements** — PHP **8.4** or newer (matches composer.json), the `pdo`, `pdo_mysql`, `openssl`, `mbstring`, `fileinfo` and `curl` extensions, and writable `storage/` and `bootstrap/cache/`.
+2. **Database** — MySQL / MariaDB host, port, database and credentials, with a live connection test. The password is never echoed back into the form; leave it blank to keep the one you already entered (or the current `DB_PASSWORD` on a reopened install).
+3. **Application identity** — panel name, public URL (use your tunnel's `https://` hostname if you'll publish it that way) and timezone.
+4. **Outbound mail (optional)** — SMTP settings with a test send, or skip to use the `log` mailer.
+5. **Google sign-in (optional)** — client ID, secret and optional Workspace domain (`GOOGLE_HD`), or skip. The stored secret is never rendered back. GitHub and Microsoft sign-in are configured later, under Settings.
+6. **First administrator** — email, name and a local password (min 8 characters; optional if you configured Google).
+7. **Hosting providers (optional)** — tick the control panels and hosts you use: SpinupWP, Cloudways, GridPane, TurnkeyWP, Pressable, WP Engine, Kinsta. This only records your intent; you enter the API credentials afterwards in **Settings → API credentials**.
+8. **Cloud infrastructure (optional)** — same for DigitalOcean, Hetzner, Vultr, Linode and Azure.
+9. **Review & install** — secrets masked. You must accept the disclaimer; you can opt in or out of anonymous telemetry and set the global care-plan policy. **Install** then:
+   - keeps a valid `APP_KEY` or generates one,
+   - writes `.env` atomically (`APP_ENV=production`, `APP_DEBUG=false`, database sessions/cache/queue, secure cookies when the URL is `https://`),
+   - runs `php artisan migrate --force` — and stops right there, without creating the admin or sealing the installer, if a migration fails,
+   - adds your admin to the allowlist,
+   - seals the installer by writing `storage/installed`.
+
+Errors on installer routes are logged server-side and shown as a generic message — the visitor never sees exception text, SQL or paths.
+
+After install, sessions are encrypted at rest (`SESSION_ENCRYPT` defaults to `true`).
+
+---
+
+## The installer gate, and reopening it
+
+`EnforceInstallerGate` decides who gets `/install`:
+
+- **Installed** (`storage/installed` exists): every installer route returns **404**.
+- **Sentinel missing, database has active users**: the gate re-writes the sentinel and keeps the installer shut. (This is also what the "unlock existing installation" button does, after checking server-side that there really is one.)
+- **Sentinel missing, database unreachable**: if the environment looks installed (database sessions or cache, or a DB password set), the app answers **503** with a "cannot reach its database" page instead of opening the installer. It fails closed so nobody can point a half-broken install at their own database and admin account. A genuinely fresh checkout (still on `.env.example` defaults) gets the installer as normal.
+
+To reinstall deliberately (disaster recovery, migration):
 
 ```bash
-php artisan clockwork:installer:reopen
+php artisan clockwork:installer:reopen          # asks for confirmation
+php artisan clockwork:installer:reopen --force  # scripts
 ```
 
-In automated scripts, pass `--force`:
+This removes `storage/installed` and prints a one-time URL:
 
-```bash
-php artisan clockwork:installer:reopen --force
+```
+Navigate to /install?reopen_token=<48 hex characters> in your browser to run the wizard.
 ```
 
-This removes `storage/installed` and re-exposes the wizard until completed again.
+The token is stored in `storage/installer_reopened` (mode 0600). Without it, `/install` stays closed to everyone else even while it's reopened. Finishing the wizard deletes the token file. The reopen is recorded in the action log.
