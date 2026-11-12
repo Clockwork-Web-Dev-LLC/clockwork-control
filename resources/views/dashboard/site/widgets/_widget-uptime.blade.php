@@ -145,6 +145,7 @@
     </div>
 
     <div class="mt-4 pt-3 border-t border-[var(--color-border-light)] flex items-center justify-between">
+        @if (auth()->user()?->isAdmin())
         <form method="POST" action="{{ route('sites.uptime-monitoring.toggle', $site) }}">
             @csrf
             <input type="hidden" name="enabled" value="{{ $monitoringEnabled ? '0' : '1' }}">
@@ -153,6 +154,7 @@
                 {{ $monitoringEnabled ? 'Monitoring Active' : 'Enable Monitoring' }}
             </button>
         </form>
+        @endif
 
         <button type="button"
                 class="btn-pill-nav text-xs py-1 px-2.5 cursor-pointer"

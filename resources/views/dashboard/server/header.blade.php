@@ -69,12 +69,15 @@
                 @empty
                     <span class="text-xs text-[var(--color-ink-soft)] italic">No tags</span>
                 @endforelse
+                @if (auth()->user()?->isAdmin())
                 <a href="{{ route('servers.credentials.edit', $server) }}#tags"
                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] text-[var(--color-ink-muted)] hover:text-[var(--color-ink-strong)] hover:bg-[var(--color-surface-alt)]"
                    title="Add or remove tags">
                     <i class="fa-solid fa-pen-to-square text-[10px]"></i>
                     {{ $server->tags->isEmpty() ? 'Add tag' : 'Edit' }}
                 </a>
+                @endif
+                @if (auth()->user()?->isAdmin())
                 <form method="POST" action="{{ route('servers.destroy', $server) }}" class="inline-flex"
                       data-confirm="Permanently remove {{ $server->display_name }} from Clockwork?"
                       data-confirm-details="This cascade-deletes {{ $server->sites()->count() }} site(s) and all related server metrics and ban records. This cannot be undone."
@@ -91,6 +94,7 @@
                         Delete
                     </button>
                 </form>
+                @endif
                 @if ($server->isStaging())
                     <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border border-[var(--color-border-light)] bg-[var(--color-surface-alt)] text-[var(--color-ink-soft)] italic"
                           title="Tagged staging — sites on this server are excluded from uptime probes, security scans, plugin checks, and alerts.">
@@ -232,6 +236,7 @@
                     <div>Missing from {{ $server->provider_label }}'s own inventory since {{ $server->provider_missing_since->diffForHumans() }} — it was likely decommissioned there. If that's expected, remove it from Clockwork below; it'll keep failing every poll until then.</div>
                 </div>
             </div>
+            @if (auth()->user()?->isAdmin())
             <form method="POST" action="{{ route('servers.destroy', $server) }}"
                   class="w-full sm:w-auto sm:shrink-0"
                   data-confirm="Permanently remove {{ $server->display_name }} from Clockwork?"
@@ -246,6 +251,7 @@
                     <i class="fa-solid fa-trash"></i> Remove from Clockwork
                 </button>
             </form>
+            @endif
         </div>
     @endif
 
@@ -259,12 +265,15 @@
                 </div>
             </div>
             <div class="flex flex-col sm:flex-row gap-2 w-full sm:w-auto sm:shrink-0">
+                @if (auth()->user()?->isAdmin())
                 <form method="POST" action="{{ route('servers.toggleIgnore', $server) }}" class="w-full sm:w-auto">
                     @csrf
                     <button type="submit" class="btn-pill-nav w-full sm:w-auto justify-center">
                         <i class="fa-solid fa-eye"></i> Stop ignoring
                     </button>
                 </form>
+                @endif
+                @if (auth()->user()?->isAdmin())
                 <form method="POST" action="{{ route('servers.destroy', $server) }}"
                       class="w-full sm:w-auto"
                       data-confirm="Permanently remove {{ $server->display_name }} from Clockwork?"
@@ -279,6 +288,7 @@
                         <i class="fa-solid fa-trash"></i> Remove from Clockwork
                     </button>
                 </form>
+                @endif
             </div>
         </div>
     @endif

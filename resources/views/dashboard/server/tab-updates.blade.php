@@ -131,10 +131,12 @@
                     <span class="font-medium">Update queued.</span>
                     <span class="text-[var(--color-ink-muted)]">The processor runs every minute — typically picks up within ~60 seconds.</span>
                 </div>
+                @if (auth()->user()?->isAdmin())
                 <form method="POST" action="{{ route('servers.update.cancel', $server) }}">
                     @csrf
                     <button type="submit" class="btn-pill-nav text-xs">Cancel</button>
                 </form>
+                @endif
             </div>
         @elseif ($server->update_status === \App\Models\Server::UPDATE_STATUS_RUNNING)
             <div class="rounded-md bg-[var(--color-surface-alt)] p-3 mb-4 flex items-center gap-3 text-sm">
@@ -169,6 +171,7 @@
         @endif
 
         @unless ($jobActive)
+            @if (auth()->user()?->isAdmin())
             <form method="POST" action="{{ route('servers.update.queue', $server) }}"
                   data-confirm="Run apt-get update + upgrade + autoremove on {{ $server->name }}?"
                   data-confirm-details="Takes 1–3 minutes. If updates require a reboot (e.g. kernel), the server will restart automatically or at the scheduled time."
@@ -196,6 +199,7 @@
                     If a package (like a Linux kernel) requires a system restart, it will reboot automatically—or at your scheduled deferred time above.
                 </p>
             </form>
+            @endif
         @endunless
 
         @if ($server->last_update_log)
@@ -247,6 +251,7 @@
                         <span class="font-medium">Reboot scheduled.</span>
                         <span class="text-[var(--color-ink-muted)]">Server-local {{ $server->scheduled_reboot_at->format('M j, H:i T') }} ({{ $server->scheduled_reboot_at->diffForHumans() }}).</span>
                     </div>
+                    @if (auth()->user()?->isAdmin())
                     <form method="POST" action="{{ route('servers.reboot.cancel', $server) }}"
                           data-confirm="Cancel the scheduled reboot on {{ $server->name }}?"
                           data-confirm-btn="Cancel Reboot"
@@ -254,11 +259,13 @@
                         @csrf
                         <button type="submit" class="btn-pill-nav text-xs">Cancel</button>
                     </form>
+                    @endif
                 </div>
             @endif
 
             @if ($needsReboot)
                 <div class="flex items-end gap-3 flex-wrap">
+                    @if (auth()->user()?->isAdmin())
                     <form method="POST" action="{{ route('servers.reboot', $server) }}" class="flex items-end gap-2"
                           data-confirm="Reboot {{ $server->name }} in ~1 minute?"
                           data-confirm-details="Active SSH sessions will drop."
@@ -270,7 +277,9 @@
                             Reboot now
                         </button>
                     </form>
+                    @endif
 
+                    @if (auth()->user()?->isAdmin())
                     <form method="POST" action="{{ route('servers.reboot', $server) }}" class="flex items-end gap-2"
                           onsubmit="event.preventDefault(); (async () => {
                               if (!this.reboot_at.value) {
@@ -299,6 +308,7 @@
                             Schedule
                         </button>
                     </form>
+                    @endif
                 </div>
                 <p class="text-xs text-[var(--color-ink-soft)] mt-3">
                     <i class="fa-solid fa-circle-info"></i>

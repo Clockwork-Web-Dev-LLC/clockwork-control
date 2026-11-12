@@ -219,9 +219,12 @@
         categories: {{ \Illuminate\Support\Js::from($categoryDefinitions) }},
         initialLevels: {{ \Illuminate\Support\Js::from($categoryLevels) }},
         defaultLevels: {{ \Illuminate\Support\Js::from(app(\App\Support\IssueCategoryConfig::class)->defaults()) }},
+        {{-- Fleet-wide category priorities are admin-only settings. --}}
+        @if (auth()->user()?->isAdmin())
         updateLevelUrl: '{{ route('issues.category-level.update') }}',
         updateAllLevelsUrl: '{{ route('issues.category-levels.update') }}',
         resetLevelsUrl: '{{ route('issues.category-levels.reset') }}',
+        @endif
         csrfToken: '{{ csrf_token() }}'
     })">
         <x-page-header :title="'Issues'">
@@ -371,12 +374,14 @@
                                 class="px-2 py-1 rounded bg-[var(--color-surface)] border border-[var(--color-border-light)] hover:bg-[var(--color-surface-alt)] text-[var(--color-ink-muted)] transition-all cursor-pointer">
                             Reset
                         </button>
+                        @if (auth()->user()?->isAdmin())
                         <span class="text-[var(--color-border-light)]">|</span>
                         <button type="button"
                                 @click="prioritiesModalOpen = true"
                                 class="text-[var(--color-brand)] hover:underline font-semibold cursor-pointer inline-flex items-center gap-1">
                             <i class="fa-solid fa-sliders text-[11px]"></i> Fleet Priorities
                         </button>
+                        @endif
                     </div>
 
                     <button type="button"
@@ -1349,6 +1354,7 @@
                                     </td>
                                     <td class="px-5 py-2 text-right">
                                         <div class="flex items-center justify-end gap-2.5">
+                                            @if (auth()->user()?->isAdmin())
                                             <form method="POST" action="{{ route('issues.unignore', $item) }}" class="inline">
                                                 @csrf
                                                 <button type="submit"
@@ -1358,6 +1364,7 @@
                                                     <span>Resume monitoring</span>
                                                 </button>
                                             </form>
+                                            @endif
                                             @if ($site)
                                                 <button type="button"
                                                         class="preflight-btn text-xs text-[var(--color-ink-soft)] hover:text-[var(--color-ink)] disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer"
@@ -1401,6 +1408,7 @@
                         Suppressing this alert hides the site from <code class="text-[11px] px-1 py-0.5 rounded bg-[var(--color-surface-subtle)]">/issues</code> and decrements the navigation badge. You can review all ignored sites and resume monitoring anytime.
                     </p>
 
+                    @if (auth()->user()?->isAdmin())
                     <form method="POST" action="{{ route('issues.ignore') }}">
                         @csrf
                         <input type="hidden" name="issue_type" value="seo_indexability">
@@ -1430,6 +1438,7 @@
                             </button>
                         </div>
                     </form>
+                    @endif
                 </div>
             </div>
         </div>
@@ -1688,6 +1697,7 @@
                     <input type="time" id="patches-reboot-at" class="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-xs font-data bg-[var(--color-surface)]"
                            title="Optional. Server-local HH:MM. Blank = reboot right after the upgrade if one is required.">
                 </label>
+                @if (auth()->user()?->isAdmin())
                 <button type="button" id="patches-install-all"
                         class="btn-primary !py-1.5 !px-3 !text-xs disabled:opacity-50 disabled:cursor-not-allowed"
                         data-url="{{ route('operations.server-updates.queueBulk') }}"
@@ -1695,6 +1705,7 @@
                         @disabled($patchQueueable->isEmpty())>
                     <i class="fa-solid fa-download"></i> Install updates on all {{ $patchQueueable->count() }}
                 </button>
+                @endif
             </div>
             <table class="w-full text-sm min-w-[560px]" x-data="sortableTable({ defaultKey: 'server', defaultDir: 'asc' })" id="patches-list">
                 <thead class="bg-[var(--color-surface-alt)] text-[var(--color-ink-muted)] text-xs uppercase tracking-wide">
@@ -1722,12 +1733,14 @@
                             <td class="px-5 py-2 text-xs patch-reboot-cell">
                                 @if ($s->reboot_required)
                                     <span class="text-[var(--color-status-yellow)] mr-2 patch-reboot-pending"><i class="fa-solid fa-triangle-exclamation"></i> reboot pending</span>
+                                    @if (auth()->user()?->isAdmin())
                                     <button type="button"
                                             class="reboot-now text-xs text-[var(--color-status-yellow)] hover:opacity-80 disabled:opacity-50 font-medium"
                                             data-url="{{ route('servers.reboot', $s) }}"
                                             data-server-name="{{ $s->name }}">
                                         <i class="fa-solid fa-power-off"></i> Reboot now
                                     </button>
+                                    @endif
                                 @else
                                     <span class="text-[var(--color-ink-soft)]">—</span>
                                 @endif
@@ -1740,6 +1753,7 @@
                                 @elseif (! $hasSsh)
                                     <span class="text-[var(--color-ink-soft)]" title="No SSH credentials on file for this server">no SSH</span>
                                 @else
+                                    @if (auth()->user()?->isAdmin())
                                     <button type="button"
                                             class="patch-now text-xs text-[var(--color-primary-600)] hover:opacity-80 disabled:opacity-50 font-medium"
                                             data-url="{{ route('operations.server-updates.queueBulk') }}"
@@ -1747,6 +1761,7 @@
                                             data-server-name="{{ $s->name }}">
                                         <i class="fa-solid fa-download"></i> Install updates
                                     </button>
+                                    @endif
                                 @endif
                             </td>
                         </tr>
@@ -1805,12 +1820,14 @@
                                             data-server-name="{{ $s->name }}">
                                         <i class="fa-solid fa-rotate"></i> Recheck
                                     </button>
+                                    @if (auth()->user()?->isAdmin())
                                     <button type="button"
                                             class="reboot-now text-xs text-[var(--color-status-yellow)] hover:opacity-80 disabled:opacity-50 font-medium"
                                             data-url="{{ route('servers.reboot', $s) }}"
                                             data-server-name="{{ $s->name }}">
                                         <i class="fa-solid fa-power-off"></i> Reboot now
                                     </button>
+                                    @endif
                                 </div>
                             </td>
                         </tr>
@@ -1868,7 +1885,9 @@
                                 <span x-show="result !== null && !result.ok" x-cloak class="text-red-500" x-text="result?.message"></span>
                             </td>
                             <td class="px-5 py-2 text-right">
-                                @if ($s->ssh_password)
+                                @if (! auth()->user()?->isAdmin())
+                                    <span class="text-xs text-[var(--color-ink-soft)]">—</span>
+                                @elseif ($s->ssh_password)
                                     <button
                                         @click="
                                             testing = true;
@@ -1887,9 +1906,11 @@
                                         <span x-show="testing" x-cloak><i class="fa-solid fa-spinner fa-spin mr-1"></i>Testing…</span>
                                     </button>
                                 @else
+                                    @if (auth()->user()?->isAdmin())
                                     <a href="{{ route('servers.credentials.edit', $s) }}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium bg-[var(--color-surface-alt)] text-[var(--color-ink-muted)] hover:bg-gray-200 transition-colors">
                                         <i class="fa-solid fa-key mr-1"></i>Add password
                                     </a>
+                                    @endif
                                 @endif
                             </td>
                         </tr>
@@ -2063,6 +2084,7 @@
                                 @endif
                             </td>
                             <td class="px-5 py-2 text-right">
+                                @if (auth()->user()?->isAdmin())
                                 <form method="POST" action="{{ route('issues.orphans.destroy', $s->id) }}"
                                       data-confirm="Remove {{ $s->domain }} from monitoring?"
                                       data-confirm-details="This archives the site row and removes it from all listings."
@@ -2074,6 +2096,7 @@
                                         <i class="fa-solid fa-trash"></i> Remove
                                     </button>
                                 </form>
+                                @endif
                             </td>
                         </tr>
                     @endforeach
@@ -2096,12 +2119,14 @@
                 </div>
                 <div class="flex items-center gap-3">
                     <span class="status-pill status-yellow">{{ $missingDbCreds->count() }}</span>
+                    @if (auth()->user()?->isAdmin())
                     <form method="POST" action="{{ route('issues.fetch-all-db-creds') }}">
                         @csrf
                         <button type="submit" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium bg-[var(--color-surface-alt)] text-[var(--color-ink-muted)] hover:bg-gray-200 transition-colors">
                             <i class="fa-solid fa-rotate"></i> Fetch all
                         </button>
                     </form>
+                    @endif
                 </div>
                 <div class="ml-auto flex items-center justify-end gap-2 shrink-0">
                     <x-issue-priority-menu :category="'no_db'"/>
@@ -2134,12 +2159,14 @@
                                     @endif
                                 </td>
                                 <td class="px-5 py-2 text-right">
+                                    @if (auth()->user()?->isAdmin())
                                     <form method="POST" action="{{ route('sites.fetch-db-creds', $s) }}">
                                         @csrf
                                         <button type="submit" class="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium bg-[var(--color-surface-alt)] text-[var(--color-ink-muted)] hover:bg-gray-200 transition-colors">
                                             <i class="fa-solid fa-rotate"></i> Fetch
                                         </button>
                                     </form>
+                                    @endif
                                 </td>
                             </tr>
                         @endforeach
@@ -2648,6 +2675,7 @@
                                             @endif
                                         </td>
                                         <td class="px-5 py-3 text-right">
+                                            @if (auth()->user()?->isAdmin())
                                             <form method="POST" action="{{ route('issues.ignore') }}" class="inline">
                                                 @csrf
                                                 <input type="hidden" name="issue_type" value="plugin_closed">
@@ -2656,6 +2684,7 @@
                                                     Ignore site
                                                 </button>
                                             </form>
+                                            @endif
                                         </td>
                                     </tr>
                                 @endforeach
@@ -2668,6 +2697,7 @@
                 <div class="px-5 py-3 border-t border-[var(--color-border-light)] text-xs text-[var(--color-ink-muted)] bg-[var(--color-surface-alt)] flex items-center flex-wrap gap-2">
                     <span class="font-medium">{{ $ignoredClosedPluginIssues->count() }} site(s) ignored:</span>
                     @foreach ($ignoredClosedPluginIssues as $ignored)
+                        @if (auth()->user()?->isAdmin())
                         <form method="POST" action="{{ route('issues.unignore', $ignored) }}" class="inline">
                             @csrf
                             <button type="submit" class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--color-surface)] border border-[var(--color-border-light)] hover:border-[var(--color-border-strong)] text-[var(--color-ink-soft)] hover:text-[var(--color-ink-strong)] transition-colors">
@@ -2675,6 +2705,7 @@
                                 <i class="fa-solid fa-rotate-left text-[10px]"></i>
                             </button>
                         </form>
+                        @endif
                     @endforeach
                 </div>
             @endif
@@ -2720,12 +2751,14 @@
                                 </td>
                                 <td class="px-5 py-2 text-[var(--color-ink-muted)]">{{ $site->server?->name ?? '—' }}</td>
                                 <td class="px-5 py-2 text-right">
+                                    @if (auth()->user()?->isAdmin())
                                     <form method="POST" action="{{ route('issues.ignore') }}" class="inline">
                                         @csrf
                                         <input type="hidden" name="issue_type" value="wp_admin_flagged">
                                         <input type="hidden" name="site_id" value="{{ $site->id }}">
                                         <button type="submit" class="text-xs text-[var(--color-ink-muted)] hover:underline">Ignore site</button>
                                     </form>
+                                    @endif
                                 </td>
                             </tr>
                         @endforeach
@@ -2736,10 +2769,12 @@
                 <div class="px-5 py-3 border-t border-[var(--color-border-light)] text-xs text-[var(--color-ink-muted)]">
                     {{ $ignoredAdminIssues->count() }} site(s) acknowledged.
                     @foreach ($ignoredAdminIssues as $ignored)
+                        @if (auth()->user()?->isAdmin())
                         <form method="POST" action="{{ route('issues.unignore', $ignored) }}" class="inline ml-2">
                             @csrf
                             <button type="submit" class="hover:underline">Restore {{ $ignored->site?->domain }}</button>
                         </form>
+                        @endif
                     @endforeach
                 </div>
             @endif
@@ -2757,9 +2792,11 @@
                         Turned Off Categories (<span x-text="disabledCategoriesCount"></span> muted fleet-wide)
                     </span>
                 </div>
+                @if (auth()->user()?->isAdmin())
                 <button type="button" @click="prioritiesModalOpen = true" class="text-xs text-[var(--color-brand)] hover:underline cursor-pointer flex items-center gap-1 font-medium">
                     <i class="fa-solid fa-sliders text-[10px]"></i> Manage all priorities →
                 </button>
+                @endif
             </div>
             <div class="mt-3 flex flex-wrap gap-2">
                 <template x-for="catKey in disabledCategories" :key="catKey">
@@ -2767,12 +2804,14 @@
                         <i class="fa-solid" :class="categoryMeta[catKey]?.icon || 'fa-bell-slash'" class="opacity-60 text-xs text-[var(--color-ink-muted)]"></i>
                         <span class="font-medium text-[var(--color-ink-strong)]" x-text="categoryMeta[catKey]?.label || catKey"></span>
                         <span class="px-1.5 py-0.2 rounded-full bg-[var(--color-surface-alt)] text-[10px] font-mono text-[var(--color-ink-soft)]" x-text="(totals[catKey] ?? 0) + ' items'"></span>
+                        @if (auth()->user()?->isAdmin())
                         <button type="button"
                                 @click="setCategoryLevel(catKey, 'not_pressing')"
                                 class="text-[var(--color-brand)] hover:underline ml-1 font-medium cursor-pointer"
                                 title="Turn back on (as Not Pressing)">
                             Turn On
                         </button>
+                        @endif
                     </div>
                 </template>
             </div>
@@ -2793,7 +2832,9 @@
         </div>
 
         {{-- Manage priorities modal --}}
-        @include('dashboard.partials.issue-priorities-modal')
+        @if (auth()->user()?->isAdmin())
+            @include('dashboard.partials.issue-priorities-modal')
+        @endif
 
     </div> {{-- End x-data="issuesDashboard" --}}
 @endsection

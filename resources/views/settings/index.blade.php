@@ -359,6 +359,7 @@
                 </div>
 
                 <div class="divide-y divide-[var(--color-border-light)]">
+                    @if (auth()->user()?->isAdmin())
                     <a href="{{ route('settings.integrations.index') }}"
                        x-show="matches('api credentials keys cloudflare digitalocean aws hetzner vultr kinsta gridpane')"
                        class="group py-2.5 px-2 -mx-2 rounded-lg flex items-center justify-between hover:bg-[var(--color-surface-alt)] transition-colors">
@@ -371,6 +372,7 @@
                         </div>
                         <i class="fa-solid fa-chevron-right text-[10px] text-[var(--color-ink-muted)] group-hover:translate-x-0.5 transition-transform ml-3"></i>
                     </a>
+                    @endif
 
                     <a href="{{ route('settings.modules.index') }}"
                        x-show="matches('modules directory ecosystem marketplace catalog feedback')"
@@ -571,6 +573,7 @@
                         <i class="fa-solid fa-chevron-right text-[10px] text-[var(--color-ink-muted)] group-hover:translate-x-0.5 transition-transform ml-3"></i>
                     </a>
 
+                    @if (auth()->user()?->isAdmin())
                     <a href="{{ route('servers.credentials.bulk') }}"
                        x-show="matches('ssh credentials bulk test keys passwords server access')"
                        class="group py-2.5 px-2 -mx-2 rounded-lg flex items-center justify-between hover:bg-[var(--color-surface-alt)] transition-colors">
@@ -583,6 +586,7 @@
                         </div>
                         <i class="fa-solid fa-chevron-right text-[10px] text-[var(--color-ink-muted)] group-hover:translate-x-0.5 transition-transform ml-3"></i>
                     </a>
+                    @endif
 
                     @if (app(\Modules\Core\ModuleStateResolver::class)->isEnabled('ai-remedy'))
                         <a href="{{ route('ai-remedy.index') }}"
@@ -668,6 +672,7 @@
                 </div>
 
                 <div class="divide-y divide-[var(--color-border-light)]">
+                    @if (auth()->user()?->isAdmin())
                     <a href="{{ route('settings.users.index') }}"
                        x-show="matches('team users accounts operators access roles security')"
                        class="group py-2.5 px-2 -mx-2 rounded-lg flex items-center justify-between hover:bg-[var(--color-surface-alt)] transition-colors">
@@ -685,6 +690,7 @@
                             <i class="fa-solid fa-chevron-right text-[10px] text-[var(--color-ink-muted)] group-hover:translate-x-0.5 transition-transform"></i>
                         </div>
                     </a>
+                    @endif
 
                     <a href="{{ route('settings.updates.index') }}"
                        x-show="matches('system updates core releases clockwork control upgrade version')"
@@ -725,6 +731,7 @@
                         <i class="fa-solid fa-chevron-right text-[10px] text-[var(--color-ink-muted)] group-hover:translate-x-0.5 transition-transform ml-3"></i>
                     </a>
 
+                    @if (auth()->user()?->isAdmin())
                     <a href="{{ route('setup.index') }}"
                        x-show="matches('setup wizard onboarding checklist credentials initial')"
                        class="group py-2.5 px-2 -mx-2 rounded-lg flex items-center justify-between hover:bg-[var(--color-surface-alt)] transition-colors">
@@ -737,6 +744,7 @@
                         </div>
                         <i class="fa-solid fa-chevron-right text-[10px] text-[var(--color-ink-muted)] group-hover:translate-x-0.5 transition-transform ml-3"></i>
                     </a>
+                    @endif
 
                     <a href="{{ route('docs.index') }}"
                        x-show="matches('documentation docs help guides knowledge base runbooks')"

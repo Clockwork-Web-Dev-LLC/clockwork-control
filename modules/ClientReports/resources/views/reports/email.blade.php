@@ -117,7 +117,9 @@
                             <div class="flex flex-wrap items-center justify-between gap-1">
                                 <span class="cr-chip"><i class="fa-solid {{ $categoryClass::icon($category) }}"></i>{{ $categoryClass::label($category) }}</span>
                                 @if ($category === $categoryClass::FIRST_REPORT && $report->schedule)
+                                    @if (auth()->user()?->isAdmin())
                                     <a href="{{ route('client-reports.schedules.edit', $report->schedule) }}" class="text-[11px] font-semibold text-[var(--color-brand)] hover:underline">Schedule →</a>
+                                    @endif
                                 @elseif ($tab !== null && $report->site)
                                     <a href="{{ route('sites.show', ['site' => $report->site, 'tab' => $tab]) }}" class="text-[11px] font-semibold text-[var(--color-brand)] hover:underline">{{ ucfirst($tabLabels[$tab] ?? $tab) }} →</a>
                                 @endif

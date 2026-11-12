@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Models\Server;
 use App\Models\Site;
+use App\Models\User;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -27,6 +28,16 @@ class RedirectToSetupIfFreshInstall
     public function handle(Request $request, Closure $next): Response
     {
         if (Server::count() === 0 && Site::count() === 0) {
+            $user = $request->user();
+
+            // Setup is admin-only. An operator who signs in to an empty
+            // install gets the (empty) dashboard and a note, not a 403.
+            if (! $user instanceof User || ! $user->isAdmin()) {
+                $request->session()->now('status', 'Clockwork has no servers or sites yet. An administrator needs to finish setup before there is anything to show here.');
+
+                return $next($request);
+            }
+
             return redirect()->route('setup.index');
         }
 

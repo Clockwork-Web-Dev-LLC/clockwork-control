@@ -19,6 +19,7 @@
             Leave empty to only flag the default <code>admin</code> login. Once domains or emails are set, any other administrator email is flagged.
         </p>
         <form method="POST" action="{{ route('security.admins.allowlist') }}" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <fieldset @disabled(! auth()->user()?->isAdmin()) data-admin-readonly class="contents">
             @csrf
             @method('PATCH')
             <label class="block text-xs">
@@ -39,6 +40,7 @@
                     <span class="ml-2 text-[11px] text-[var(--color-ink-muted)]">Allowlist empty — client owners are not flagged.</span>
                 @endunless
             </div>
+            </fieldset>
         </form>
     </div>
 
@@ -107,17 +109,21 @@
                         </td>
                         <td class="px-4 py-2 text-right whitespace-nowrap">
                             @if ($row['ignored'])
+                                @if (auth()->user()?->isAdmin())
                                 <form method="POST" action="{{ route('security.admins.unignore', [$row['site_id'], $row['ignored_id']]) }}">
                                     @csrf
                                     @method('DELETE')
                                     <button type="submit" class="text-xs text-[var(--color-ink-muted)] hover:underline">Restore</button>
                                 </form>
+                                @endif
                             @elseif ($row['flagged'])
+                                @if (auth()->user()?->isAdmin())
                                 <form method="POST" action="{{ route('security.admins.ignore', $row['site_id']) }}">
                                     @csrf
                                     <input type="hidden" name="subject" value="{{ $row['subject'] }}">
                                     <button type="submit" class="text-xs text-[var(--color-primary-600)] hover:underline">Acknowledge</button>
                                 </form>
+                                @endif
                             @endif
                         </td>
                     </tr>

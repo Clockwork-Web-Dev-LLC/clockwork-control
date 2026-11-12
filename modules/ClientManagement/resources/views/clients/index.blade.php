@@ -215,6 +215,7 @@
                                             <i class="fa-solid fa-pen-to-square text-[10px]"></i>
                                             <span>Edit</span>
                                         </button>
+                                        @if (auth()->user()?->isAdmin())
                                         <form method="POST" action="{{ route('clients.destroy', $client) }}" class="inline" onsubmit="return confirm('Delete client \'{{ $client->name }}\'? Assigned sites will be unlinked safely.');">
                                             @csrf
                                             @method('DELETE')
@@ -222,6 +223,7 @@
                                                 <i class="fa-solid fa-trash text-[10px]"></i>
                                             </button>
                                         </form>
+                                        @endif
                                     </div>
                                 </td>
                             </tr>

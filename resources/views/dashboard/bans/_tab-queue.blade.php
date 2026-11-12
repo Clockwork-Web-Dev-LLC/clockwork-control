@@ -101,6 +101,7 @@
                     </label>
                     <span class="text-xs text-[var(--color-ink-soft)]" id="selection-count">0 selected</span>
                     <div class="ml-auto flex items-center gap-2">
+                        @if (auth()->user()?->isAdmin())
                         <button type="submit"
                                 formaction="{{ route('review-queue.bulkApprove') }}"
                                 class="btn-primary text-xs px-3 py-1"
@@ -108,6 +109,8 @@
                                 data-queue-confirm="Ban the selected IPs across every server where they are pending?">
                             <i class="fa-solid fa-ban"></i> Ban selected
                         </button>
+                        @endif
+                        @if (auth()->user()?->isAdmin())
                         <button type="submit"
                                 formaction="{{ route('review-queue.bulkDismiss') }}"
                                 class="btn-pill-nav text-xs px-3 py-1"
@@ -115,6 +118,7 @@
                                 data-queue-confirm="Dismiss the selected IPs?">
                             <i class="fa-solid fa-xmark"></i> Dismiss selected
                         </button>
+                        @endif
                     </div>
                 </div>
                 <div class="overflow-x-auto">
@@ -192,18 +196,22 @@
                     </label>
                     <span class="text-xs text-[var(--color-ink-soft)]" data-selection-count>0 selected</span>
                     <div class="ml-auto flex items-center gap-2">
+                        @if (auth()->user()?->isAdmin())
                         <button type="submit"
                                 formaction="{{ route('review-queue.bulkApprove') }}"
                                 class="btn-primary text-xs px-3 py-1"
                                 data-queue-confirm="Ban the selected IPs?">
                             <i class="fa-solid fa-ban"></i> Ban selected
                         </button>
+                        @endif
+                        @if (auth()->user()?->isAdmin())
                         <button type="submit"
                                 formaction="{{ route('review-queue.bulkDismiss') }}"
                                 class="btn-pill-nav text-xs px-3 py-1"
                                 data-queue-confirm="Dismiss the selected IPs?">
                             <i class="fa-solid fa-xmark"></i> Dismiss selected
                         </button>
+                        @endif
                     </div>
                 </div>
                 <div class="overflow-x-auto">

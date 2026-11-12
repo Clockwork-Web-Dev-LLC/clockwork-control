@@ -10,6 +10,7 @@
             </p>
         </div>
         @if ($bannedIps->isNotEmpty())
+            @if (auth()->user()?->isAdmin())
             <form method="POST" action="{{ route('sites.bans.unban-all', $site) }}"
                   data-confirm="Unban {{ $bannedIps->total() }} IP{{ $bannedIps->total() === 1 ? '' : 's' }} for {{ $site->domain }}?"
                   data-confirm-details="This removes them from fail2ban on the server."
@@ -21,6 +22,7 @@
                     Unban all ({{ $bannedIps->total() }})
                 </button>
             </form>
+            @endif
         @endif
     </div>
 
@@ -52,12 +54,14 @@
                         <td class="px-4 py-2 text-xs text-[var(--color-ink-muted)] truncate max-w-md">{{ $ban->reason }}</td>
                         <td class="px-4 py-2 text-xs text-[var(--color-ink-muted)]">{{ $ban->banned_at?->diffForHumans() }}</td>
                         <td class="px-4 py-2 text-right">
+                            @if (auth()->user()?->isAdmin())
                             <form method="POST" action="{{ route('sites.bans.unban', [$site, $ban]) }}" class="inline">
                                 @csrf
                                 <button type="submit" class="text-xs text-[var(--color-ink-soft)] hover:text-[var(--color-status-green)]">
                                     <i class="fa-solid fa-rotate-left"></i> Unban
                                 </button>
                             </form>
+                            @endif
                         </td>
                     </tr>
                 @endforeach

@@ -45,6 +45,7 @@
               }
           }"
           class="space-y-6 max-w-3xl">
+        <fieldset @disabled(! auth()->user()?->isAdmin()) data-admin-readonly class="contents">
         @csrf
         @method('PATCH')
 
@@ -240,6 +241,7 @@
                 Save capacity settings
             </button>
         </div>
+        </fieldset>
     </form>
 
     {{-- Context Card --}}

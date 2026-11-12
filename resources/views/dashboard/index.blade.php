@@ -102,9 +102,11 @@
             <a href="{{ route('settings.tags.index') }}" class="btn-pill-nav text-xs ml-1 sm:ml-2" title="Manage server environment tags">
                 <i class="fa-solid fa-tags"></i> <span>Tags</span>
             </a>
+            @if (auth()->user()?->isAdmin())
             <a href="{{ route('servers.create') }}" class="btn-primary text-xs ml-1 sm:ml-2">
                 <i class="fa-solid fa-plus"></i> <span>Add Server</span>
             </a>
+            @endif
         </x-slot:actions>
     </x-page-header>
 
@@ -245,9 +247,11 @@
                     <span class="text-[var(--color-ink-muted)]"> missing SSH credentials. Telemetry and IP banning are offline for these.</span>
                 </div>
             </div>
+            @if (auth()->user()?->isAdmin())
             <a href="{{ route('servers.credentials.bulk') }}" class="btn-pill-nav text-xs font-semibold whitespace-nowrap shrink-0">
                 Set Credentials
             </a>
+            @endif
         </div>
     @endif
 

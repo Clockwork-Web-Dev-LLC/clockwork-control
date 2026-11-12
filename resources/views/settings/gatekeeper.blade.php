@@ -6,6 +6,7 @@
     <x-page-header title="Login Lockouts (Gatekeeper)"
         subtitle="Native login brute-force throttling and white-labeled lockout screens. Replaces Limit Login Attempts Reloaded (LLAR) with silent IP lockouts, zero client-facing attack counters, and full ingest visibility for Pressable and VPS sites.">
         <x-slot:actions>
+            @if (auth()->user()?->isAdmin())
             <form method="POST" action="{{ route('settings.gatekeeper.syncNow') }}">
                 @csrf
                 <button type="submit" class="btn-pill-nav text-sm" title="Push current settings to all Companion and Renegade sites">
@@ -13,6 +14,7 @@
                     <span>Push to Fleet</span>
                 </button>
             </form>
+            @endif
         </x-slot:actions>
     </x-page-header>
 
@@ -68,6 +70,7 @@
     </div>
 
     <form method="POST" action="{{ route('settings.gatekeeper.update') }}" class="card p-6 max-w-5xl mb-6">
+        <fieldset @disabled(! auth()->user()?->isAdmin()) data-admin-readonly class="contents">
         @csrf
         @method('PATCH')
 
@@ -280,5 +283,6 @@
                 Changes will be automatically pushed during the nightly catch-up at 06:40 or on-demand.
             </span>
         </div>
+        </fieldset>
     </form>
 @endsection

@@ -11,10 +11,12 @@
                     <i class="fa-solid fa-download text-[11px] text-[var(--color-ink-muted)]"></i>
                     <span>Download Plugins</span>
                 </a>
+                @if (auth()->user()?->isAdmin())
                 <button type="button" @click="showAddModal = true" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold bg-[var(--color-brand)] text-white hover:bg-[var(--color-brand-hover)] shadow-xs transition-colors cursor-pointer">
                     <i class="fa-solid fa-plus text-xs"></i>
                     <span>Add Site</span>
                 </button>
+                @endif
             </x-slot:actions>
         </x-page-header>
         {{-- Search bar --}}
@@ -373,6 +375,7 @@
             {{ $sites->links() }}
         </div>
 
+        @if (auth()->user()?->isAdmin())
         {{-- Add Site Modal --}}
         <div x-show="showAddModal"
              x-cloak
@@ -516,6 +519,7 @@
                 </div>
             </div>
         </div>
+        @endif
     </div>
 
 

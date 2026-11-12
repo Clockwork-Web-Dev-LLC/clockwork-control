@@ -117,6 +117,7 @@
 
                     <div class="pt-3 border-t border-[var(--color-border-light)] flex items-center justify-between text-[11px] text-[var(--color-ink-soft)]">
                         <span>Created {{ $client->created_at->format('M j, Y') }}</span>
+                        @if (auth()->user()?->isAdmin())
                         <form method="POST" action="{{ route('clients.destroy', $client) }}" onsubmit="return confirm('Permanently delete {{ $client->name }}?');">
                             @csrf
                             @method('DELETE')
@@ -124,6 +125,7 @@
                                 Delete Client
                             </button>
                         </form>
+                        @endif
                     </div>
                 </div>
             </div>

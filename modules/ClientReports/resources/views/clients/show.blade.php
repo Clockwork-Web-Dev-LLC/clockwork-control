@@ -135,7 +135,9 @@
                     <span class="font-semibold text-[var(--color-ink-strong)] flex items-center gap-1.5"><i class="fa-solid fa-clock text-[var(--color-ink-soft)]"></i>Report schedule</span>
                     @if ($schedule)
                         <div class="flex flex-wrap gap-1.5">
+                            @if (auth()->user()?->isAdmin())
                             <a href="{{ route('client-reports.schedules.edit', $schedule) }}" class="cr-btn"><i class="fa-solid fa-pen"></i>Edit</a>
+                            @endif
                             <form method="POST" action="{{ route('client-reports.schedules.toggle', $schedule) }}" class="inline"
                                   data-confirm="{{ $schedule->is_enabled ? 'Disable' : 'Enable' }} the report schedule for {{ $site->domain }}?" data-confirm-variant="{{ $schedule->is_enabled ? 'warning' : 'primary' }}">
                                 @csrf

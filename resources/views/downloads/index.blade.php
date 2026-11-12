@@ -6,10 +6,12 @@
     <x-page-header title="WordPress Plugins & Downloads"
         subtitle="Download the latest release packages for Clockwork Companion (Private Edition) and Clockwork Renegade (WordPress.org Directory Edition).">
         <x-slot:actions>
+            @if (auth()->user()?->isAdmin())
             <a href="{{ route('sites.create') }}" class="btn-primary flex items-center gap-1.5 text-xs">
                 <i class="fa-solid fa-plus"></i>
                 <span>Add Site</span>
             </a>
+            @endif
             <a href="{{ route('sites.index') }}" class="btn-pill-nav text-xs">
                 <i class="fa-solid fa-globe text-[var(--color-ink-muted)]"></i>
                 <span>All Sites</span>
@@ -294,7 +296,12 @@
                 <div>
                     <h4 class="text-xs font-semibold text-[var(--color-ink-strong)]">Connect in Clockwork</h4>
                     <p class="text-xs text-[var(--color-ink-muted)] mt-1 leading-relaxed">
-                        Go to <a href="{{ route('sites.create') }}" class="text-[var(--color-brand)] font-semibold hover:underline">Add Site</a>, paste the key, and submit. Clockwork automatically verifies mutual HMAC possession and enrolls the site.
+                        @if (auth()->user()?->isAdmin())
+                        Go to <a href="{{ route('sites.create') }}" class="text-[var(--color-brand)] font-semibold hover:underline">Add Site</a>, paste the key
+                        @else
+                        Ask an administrator to open Add Site, paste the key
+                        @endif
+                        , and submit. Clockwork automatically verifies mutual HMAC possession and enrolls the site.
                     </p>
                 </div>
             </div>

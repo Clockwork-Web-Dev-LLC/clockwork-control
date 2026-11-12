@@ -79,9 +79,12 @@
                                         <i class="fa-solid fa-play"></i>Run
                                     </button>
                                 </form>
+                                @if (auth()->user()?->isAdmin())
                                 <a href="{{ route('client-reports.schedules.edit', $s) }}" class="cr-btn" title="Edit schedule">
                                     <i class="fa-solid fa-pen-to-square"></i>Edit
                                 </a>
+                                @endif
+                                @if (auth()->user()?->isAdmin())
                                 <form method="POST" action="{{ route('client-reports.schedules.destroy', $s) }}" class="inline"
                                       data-confirm="Delete the report schedule for {{ $s->site->domain }}?" data-confirm-details="Its past reports are kept. No more reports are compiled for this site." data-confirm-variant="danger">
                                     @csrf
@@ -90,6 +93,7 @@
                                         <i class="fa-solid fa-trash"></i>
                                     </button>
                                 </form>
+                                @endif
                             </div>
                         </td>
                     </tr>

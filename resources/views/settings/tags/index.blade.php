@@ -31,6 +31,7 @@
             <div class="divide-y divide-[var(--color-border-light)] mb-6">
                 @foreach ($tags as $tag)
                     <div class="py-3 flex items-center gap-3 flex-wrap">
+                        @if (auth()->user()?->isAdmin())
                         <form method="POST" action="{{ route('settings.tags.update', $tag) }}" id="tag-edit-{{ $tag->id }}" class="contents">
                             @csrf
                             @method('PATCH')
@@ -50,6 +51,8 @@
                                 <i class="fa-solid fa-floppy-disk"></i>
                             </button>
                         </form>
+                        @endif
+                        @if (auth()->user()?->isAdmin())
                         <form method="POST" action="{{ route('settings.tags.destroy', $tag) }}"
                               data-confirm="Delete tag &quot;{{ $tag->name }}&quot;?"
                               data-confirm-details="Servers tagged with it will lose this tag."
@@ -61,6 +64,7 @@
                                 <i class="fa-solid fa-trash"></i>
                             </button>
                         </form>
+                        @endif
                     </div>
                 @endforeach
             </div>

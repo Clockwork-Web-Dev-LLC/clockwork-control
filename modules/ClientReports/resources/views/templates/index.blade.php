@@ -109,6 +109,7 @@
                                     <i class="fa-solid fa-pen-to-square mr-1"></i> Edit
                                 </a>
                                 @if (! $t->is_default)
+                                    @if (auth()->user()?->isAdmin())
                                     <form method="POST" action="{{ route('client-reports.templates.destroy', $t) }}" class="inline" onsubmit="return confirm('Delete template \'{{ addslashes($t->name) }}\'? Existing reports will retain their data.');">
                                         @csrf
                                         @method('DELETE')
@@ -116,6 +117,7 @@
                                             <i class="fa-solid fa-trash"></i>
                                         </button>
                                     </form>
+                                    @endif
                                 @endif
                             </div>
                         </td>

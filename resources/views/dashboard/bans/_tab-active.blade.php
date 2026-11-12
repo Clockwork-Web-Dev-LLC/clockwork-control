@@ -69,12 +69,14 @@
                         <td class="px-5 py-3 text-xs text-[var(--color-ink-muted)] truncate max-w-md">{{ $ban->reason }}</td>
                         <td class="px-5 py-3 text-xs text-[var(--color-ink-muted)]">{{ $ban->banned_at?->diffForHumans() }}</td>
                         <td class="px-5 py-3 text-right">
+                            @if (auth()->user()?->isAdmin())
                             <form method="POST" action="{{ route('blocked-ips.unban', $ban) }}" class="inline">
                                 @csrf
                                 <button type="submit" class="text-xs text-[var(--color-ink-soft)] hover:text-[var(--color-status-green)]">
                                     <i class="fa-solid fa-rotate-left"></i> Unban
                                 </button>
                             </form>
+                            @endif
                         </td>
                     </tr>
                 @endforeach

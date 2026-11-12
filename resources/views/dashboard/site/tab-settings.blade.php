@@ -372,6 +372,7 @@
                             <div class="flex items-center gap-2">
                                 <span class="text-[var(--color-ink-soft)] text-[11px]">Disabled</span>
                                 @if ($site->companion_installed)
+                                    @if (auth()->user()?->isAdmin())
                                     <form method="POST" action="{{ route('sites.gatekeeper.update', $site) }}" class="inline">
                                         @csrf
                                         @method('PATCH')
@@ -382,6 +383,7 @@
                                             <i class="fa-solid fa-shield-halved text-[9px]"></i> Enable Gatekeeper
                                         </button>
                                     </form>
+                                    @endif
                                 @else
                                     <a href="#companion-card"
                                        class="btn-pill-nav text-[10px] py-0.5 px-2 text-violet-600 hover:text-violet-700 flex items-center gap-1 font-medium"
@@ -696,6 +698,7 @@
 
                 <div class="space-y-2">
                     <div class="flex items-center gap-2">
+                        @if (auth()->user()?->isAdmin())
                         <form method="POST" action="{{ route('sites.care-plan', $site) }}" class="flex-1">
                             @csrf
                             <input type="hidden" name="enabled" value="{{ $site->care_plan_enabled ? '0' : '1' }}">
@@ -707,14 +710,17 @@
                                 @endif
                             </button>
                         </form>
+                        @endif
 
                         @if ($site->care_plan_override !== null)
+                            @if (auth()->user()?->isAdmin())
                             <form method="POST" action="{{ route('sites.care-plan.clear-override', $site) }}">
                                 @csrf
                                 <button type="submit" class="btn-pill-nav text-xs" title="Clear manual override and restore automated sync">
                                     <i class="fa-solid fa-rotate"></i>
                                 </button>
                             </form>
+                            @endif
                         @endif
                     </div>
 
@@ -935,6 +941,7 @@
             </div>
 
             <div class="space-y-2">
+                @if (auth()->user()?->isAdmin())
                 <form method="POST" action="{{ route('sites.uptime-monitoring.toggle', $site) }}">
                     @csrf
                     <input type="hidden" name="enabled" value="{{ $site->uptime_monitoring_enabled ? '0' : '1' }}">
@@ -946,6 +953,7 @@
                         @endif
                     </button>
                 </form>
+                @endif
             </div>
         </div>
 
@@ -1038,6 +1046,7 @@
                                             Periodic automated HTTP GET requests to verify site responsiveness.
                                         </div>
                                     </div>
+                                    @if (auth()->user()?->isAdmin())
                                     <form method="POST" action="{{ route('sites.uptime-monitoring.toggle', $site) }}">
                                         @csrf
                                         <input type="hidden" name="enabled" value="{{ $site->uptime_monitoring_enabled ? '0' : '1' }}">
@@ -1049,6 +1058,7 @@
                                             @endif
                                         </button>
                                     </form>
+                                    @endif
                                 </div>
                             </div>
 
@@ -1097,6 +1107,7 @@
 
                         {{-- Tab 2: Outage Classification & Silencing --}}
                         <div x-show="uptimeActiveTab === 'outage'" class="space-y-4" style="display: none;">
+                            @if (auth()->user()?->isAdmin())
                             <form method="POST" action="{{ route('sites.uptime-ignore.toggle', $site) }}" class="space-y-3">
                                 @csrf
                                 @if ($site->isUptimeIgnored())
@@ -1164,6 +1175,7 @@
                                     </div>
                                 @endif
                             </form>
+                            @endif
                         </div>
 
                         {{-- Tab 3: Alert Subscribers --}}
@@ -1210,6 +1222,7 @@
                                                     @endif
                                                 </div>
                                             </div>
+                                            @if (auth()->user()?->isAdmin())
                                             <form method="POST" action="{{ route('sites.notifications.sync', $site) }}" class="shrink-0"
                                                   data-confirm="Unsubscribe {{ $sub->name }} from {{ $site->domain }}?"
                                                   data-confirm-btn="Unsubscribe"
@@ -1224,6 +1237,7 @@
                                                     <i class="fa-solid fa-xmark"></i>
                                                 </button>
                                             </form>
+                                            @endif
                                         </li>
                                     @endforeach
                                 </ul>
@@ -1234,6 +1248,7 @@
                                 $unattached = $availableClientRecipients->whereNotIn('id', $siteSubscribers->pluck('id'));
                             @endphp
                             @if ($unattached->isNotEmpty())
+                                @if (auth()->user()?->isAdmin())
                                 <form method="POST" action="{{ route('sites.notifications.sync', $site) }}" class="flex items-center gap-2 pt-2 border-t border-[var(--color-border-light)]">
                                     @csrf
                                     @foreach ($siteSubscribers as $existing)
@@ -1251,6 +1266,7 @@
                                         <i class="fa-solid fa-plus text-[10px]"></i> Attach Contact
                                     </button>
                                 </form>
+                                @endif
                             @endif
 
                             {{-- Quick Add New Client Contact --}}
@@ -1258,6 +1274,7 @@
                                 <summary class="text-xs text-[var(--color-primary-600)] hover:underline cursor-pointer flex items-center gap-1 font-medium">
                                     <i class="fa-solid fa-user-plus text-[10px]"></i> Quick add new contact
                                 </summary>
+                                @if (auth()->user()?->isAdmin())
                                 <form method="POST" action="{{ route('sites.notifications.store', $site) }}" class="mt-2.5 p-3 rounded-xl border border-[var(--color-border-light)] bg-[var(--color-surface-alt)]/50 space-y-2.5">
                                     @csrf
                                     <div>
@@ -1290,6 +1307,7 @@
                                         Save &amp; Subscribe to {{ $site->domain }}
                                     </button>
                                 </form>
+                                @endif
                             </details>
                         </div>
 
@@ -1376,6 +1394,7 @@
                 </div>
             @endif
 
+            @if (auth()->user()?->isAdmin())
             <form method="POST" action="{{ route('sites.inactive.toggle', $site) }}" class="space-y-2">
                 @csrf
                 @if ($site->is_inactive)
@@ -1394,6 +1413,7 @@
                     </div>
                 @endif
             </form>
+            @endif
         </div>
 
         <div class="mt-4 pt-3 border-t border-[var(--color-border-light)] flex items-center justify-between text-[11px]">
@@ -1513,6 +1533,7 @@
                                 <span class="text-emerald-600 font-medium text-[11px] flex items-center gap-1">
                                     <i class="fa-solid fa-circle-check text-[10px]"></i> On
                                 </span>
+                                @if (auth()->user()?->isAdmin())
                                 <form method="POST" action="{{ route('sites.gatekeeper.update', $site) }}" class="inline">
                                     @csrf
                                     @method('PATCH')
@@ -1521,8 +1542,10 @@
                                         Disable
                                     </button>
                                 </form>
+                                @endif
                             @else
                                 <span class="text-[var(--color-ink-soft)] text-[11px]">Off</span>
+                                @if (auth()->user()?->isAdmin())
                                 <form method="POST" action="{{ route('sites.gatekeeper.update', $site) }}" class="inline">
                                     @csrf
                                     @method('PATCH')
@@ -1531,6 +1554,7 @@
                                         <i class="fa-solid fa-power-off text-[9px]"></i> Enable
                                     </button>
                                 </form>
+                                @endif
                             @endif
                             <a href="#gatekeeper-card" class="text-[10px] text-blue-600 hover:underline" title="Configure Gatekeeper">
                                 Settings &rarr;
@@ -1570,6 +1594,7 @@
                 @endif
 
                 @if ($site->host()->supports(\Modules\Core\Contracts\HostingProvider::CAP_COMPANION))
+                    @if (auth()->user()?->isAdmin())
                     <button type="button"
                             id="companion-install-btn"
                             class="btn-pill-nav text-xs w-full justify-center flex items-center gap-1.5"
@@ -1578,6 +1603,7 @@
                         <i class="fa-solid fa-download"></i>
                         {{ $site->companion_installed ? 'Reinstall Companion' : 'Install Companion' }}
                     </button>
+                    @endif
                 @else
                     <div class="text-[10px] text-[var(--color-ink-soft)] text-center">
                         <i class="fa-solid fa-circle-info"></i> Install unavailable ({{ $site->host()->label() }} View-Only)
@@ -1774,6 +1800,7 @@
                     <span class="text-[11px] text-[var(--color-ink-muted)]">Quick toggle:</span>
                     <div class="flex items-center gap-1.5">
                         @if ($effectiveEnabled)
+                            @if (auth()->user()?->isAdmin())
                             <form method="POST" action="{{ route('sites.gatekeeper.update', $site) }}" class="inline">
                                 @csrf
                                 @method('PATCH')
@@ -1782,7 +1809,9 @@
                                     <i class="fa-solid fa-power-off text-[9px]"></i> Force Disable
                                 </button>
                             </form>
+                            @endif
                         @else
+                            @if (auth()->user()?->isAdmin())
                             <form method="POST" action="{{ route('sites.gatekeeper.update', $site) }}" class="inline">
                                 @csrf
                                 @method('PATCH')
@@ -1791,8 +1820,10 @@
                                     <i class="fa-solid fa-shield-halved text-[9px]"></i> Force Enable
                                 </button>
                             </form>
+                            @endif
                         @endif
                         @if ($isOverriddenEnabled)
+                            @if (auth()->user()?->isAdmin())
                             <form method="POST" action="{{ route('sites.gatekeeper.update', $site) }}" class="inline">
                                 @csrf
                                 @method('PATCH')
@@ -1801,11 +1832,13 @@
                                     Inherit Fleet
                                 </button>
                             </form>
+                            @endif
                         @endif
                     </div>
                 </div>
             </div>
 
+            @if (auth()->user()?->isAdmin())
             <form id="gatekeeper-form" method="POST" action="{{ route('sites.gatekeeper.update', $site) }}" class="hidden space-y-2.5 text-xs">
                 @csrf
                 @method('PATCH')
@@ -1875,10 +1908,12 @@
                     <button type="button" id="gatekeeper-cancel-toggle" class="btn-pill-nav text-xs">Cancel</button>
                 </div>
             </form>
+            @endif
         </div>
 
         <div class="mt-4 pt-3 border-t border-[var(--color-border-light)] flex items-center justify-between">
             <div class="flex items-center gap-3">
+                @if (auth()->user()?->isAdmin())
                 <form method="POST" action="{{ route('sites.gatekeeper.push', $site) }}" class="inline">
                     @csrf
                     <button type="submit" class="text-xs text-[var(--color-ink-soft)] hover:text-[var(--color-ink)] flex items-center gap-1"
@@ -1886,18 +1921,23 @@
                         <i class="fa-solid fa-arrows-rotate text-[10px]"></i> Push to site
                     </button>
                 </form>
+                @endif
                 <a href="{{ route('settings.gatekeeper.index') }}" class="text-[11px] text-[var(--color-ink-soft)] hover:text-blue-600 flex items-center gap-1" title="Fleet-wide Gatekeeper policy settings">
                     <i class="fa-solid fa-globe text-[10px]"></i> Fleet Policy
                 </a>
             </div>
+            @if (auth()->user()?->isAdmin())
             <button type="button" id="gatekeeper-edit-toggle" class="btn-pill-nav text-xs flex items-center gap-1">
                 <i class="fa-solid fa-pen-to-square text-[10px]"></i> Edit Overrides
             </button>
+            @endif
         </div>
     </div>
 </div>
 </div>
 
+{{-- Archiving a site is admin-only. --}}
+@if (auth()->user()?->isAdmin())
 {{-- Danger Zone: Remove from Monitoring --}}
 <div class="card p-5 border border-[var(--color-status-red)]/30 bg-rose-50/10 mb-8">
     <div class="flex items-start justify-between gap-4 flex-wrap">
@@ -1940,6 +1980,7 @@
         </div>
     </form>
 </div>
+@endif
 
 {{-- Scripts --}}
 <script>

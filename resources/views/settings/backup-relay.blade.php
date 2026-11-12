@@ -56,14 +56,17 @@
         </div>
 
         <div class="flex items-center gap-3">
+            @if (auth()->user()?->isAdmin())
             <button type="button"
                     @click="openPolicyModal()"
                     class="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[var(--color-surface-alt)] border border-[var(--color-border)] text-xs sm:text-sm font-medium text-[var(--color-ink-strong)] hover:bg-[var(--color-surface)] transition-colors cursor-pointer shadow-2xs">
                 <i class="fa-solid fa-sliders text-[var(--color-brand)]"></i>
                 <span>Policy &amp; Schedule Settings</span>
             </button>
+            @endif
 
             @if ($mode === 'in_repo')
+                @if (auth()->user()?->isAdmin())
                 <form action="{{ route('settings.backup-relay.runNow') }}" method="POST" @submit="running = true">
                     @csrf
                     <button type="submit"
@@ -73,6 +76,7 @@
                         <span x-text="running ? 'Archiving...' : 'Run Relay Now'">Run Relay Now</span>
                     </button>
                 </form>
+                @endif
             @else
                 <div class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--color-surface-alt)] border border-[var(--color-border)] text-xs text-[var(--color-ink-muted)]"
                      title="External agent mode processes runs via the standalone backup relay droplet.">
@@ -90,9 +94,11 @@
             <div>
                 <div class="flex items-center justify-between mb-2">
                     <span class="text-xs font-semibold uppercase tracking-wider text-[var(--color-ink-soft)]">Cadence &amp; Policy</span>
+                    @if (auth()->user()?->isAdmin())
                     <button type="button" @click="openPolicyModal()" class="text-xs text-[var(--color-brand)] hover:underline flex items-center gap-1 cursor-pointer font-medium">
                         <i class="fa-solid fa-gear text-[10px]"></i> Edit
                     </button>
+                    @endif
                 </div>
                 <div class="text-lg font-bold font-display text-[var(--color-ink-strong)]" x-text="frequencyLabel">
                     {{ $frequency === 'weekly' ? '1 a week (Weekly)' : ($frequency === 'twice_weekly' ? '2 a week' : 'Daily') }}
@@ -217,6 +223,7 @@
         </div>
 
         <form action="{{ route('settings.backup-relay.update') }}" method="POST" id="bulk-relay-form">
+            <fieldset @disabled(! auth()->user()?->isAdmin()) data-admin-readonly class="contents">
             @csrf
             @method('PATCH')
 
@@ -243,7 +250,7 @@
                                            name="sites[]"
                                            value="{{ $site['id'] }}"
                                            x-model="enabledSites"
-                                           :disabled="! {{ $site['supports_relay'] ? 'true' : 'false' }}"
+                                           :disabled="!canAdmin || ! {{ $site['supports_relay'] ? 'true' : 'false' }}"
                                            class="rounded border-[var(--color-border)] text-[var(--color-brand)] focus:ring-[var(--color-brand)] cursor-pointer disabled:opacity-40">
                                 </td>
                                 <td class="px-6 py-3.5 font-medium">
@@ -306,7 +313,7 @@
                                         </button>
                                         <button type="button"
                                                 @click="toggleSite({{ $site['id'] }})"
-                                                :disabled="! {{ $site['supports_relay'] ? 'true' : 'false' }}"
+                                                :disabled="!canAdmin || ! {{ $site['supports_relay'] ? 'true' : 'false' }}"
                                                 class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                                                 :class="isSiteEnabled({{ $site['id'] }}) ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20' : 'bg-[var(--color-surface-alt)] text-[var(--color-ink-soft)] border border-[var(--color-border)]'">
                                             <i class="fa-solid" :class="isSiteEnabled({{ $site['id'] }}) ? 'fa-toggle-on text-emerald-500' : 'fa-toggle-off text-[var(--color-ink-soft)]'"></i>
@@ -482,6 +489,7 @@
                     Save Changes
                 </button>
             </div>
+            </fieldset>
         </form>
     </div>
 
@@ -927,6 +935,9 @@ function backupRelaySettings() {
             return this.frequency;
         },
 
+        // Backup Relay policy and per-site enrolment are admin-only.
+        canAdmin: {{ auth()->user()?->isAdmin() ? 'true' : 'false' }},
+
         openPolicyModal() {
             this.formFrequency = this.frequency;
             this.formRetentionDays = this.retentionDays;
@@ -943,8 +954,9 @@ function backupRelaySettings() {
         },
 
         savePolicy() {
+            if (!this.canAdmin) return;
             this.savingPolicy = true;
-            fetch('{{ route('settings.backup-relay.update') }}', {
+            fetch(@js(auth()->user()?->isAdmin() ? route('settings.backup-relay.update') : ''), {
                 method: 'PATCH',
                 headers: {
                     'Content-Type': 'application/json',
@@ -982,6 +994,7 @@ function backupRelaySettings() {
         },
 
         toggleSite(id) {
+            if (!this.canAdmin) return;
             const idx = this.enabledSites.indexOf(id);
             const willEnable = idx === -1;
 
@@ -992,7 +1005,7 @@ function backupRelaySettings() {
             }
 
             // AJAX toggle for instant response
-            fetch('{{ route('settings.backup-relay.update') }}', {
+            fetch(@js(auth()->user()?->isAdmin() ? route('settings.backup-relay.update') : ''), {
                 method: 'PATCH',
                 headers: {
                     'Content-Type': 'application/json',

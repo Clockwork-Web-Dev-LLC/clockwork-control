@@ -56,6 +56,7 @@
     </div>
 
     <form method="POST" action="{{ route('settings.care-plans.update') }}" class="card p-6 max-w-4xl mb-6">
+        <fieldset @disabled(! auth()->user()?->isAdmin()) data-admin-readonly class="contents">
         @csrf
         @method('PATCH')
 
@@ -130,5 +131,6 @@
                 <i class="fa-solid fa-check mr-1.5"></i> Save Care Plans Policy
             </button>
         </div>
+        </fieldset>
     </form>
 @endsection

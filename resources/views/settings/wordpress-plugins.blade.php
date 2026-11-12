@@ -88,6 +88,7 @@
             Control will refuse to deactivate or delete these slugs from the fleet. Companion and Renegade stay protected even if you omit them.
         </p>
         <form method="POST" action="{{ route('settings.wordpress-plugins.protected.update') }}" class="space-y-3">
+            <fieldset @disabled(! auth()->user()?->isAdmin()) data-admin-readonly class="contents">
             @csrf
             @method('PATCH')
             <textarea name="protected_plugins" rows="8" class="w-full font-data text-sm bg-[var(--color-surface-alt)] border border-[var(--color-border-light)] rounded-md px-3 py-2 text-[var(--color-ink-strong)]">{{ old('protected_plugins', $protectedPlugins) }}</textarea>
@@ -95,6 +96,7 @@
                 <p class="text-[11px] text-[var(--color-ink-muted)]">One <code>directory/file.php</code> slug per line.</p>
                 <button type="submit" class="btn-pill-nav text-sm">Save protected list</button>
             </div>
+            </fieldset>
         </form>
     </div>
 
@@ -326,6 +328,7 @@
 
                                         {{-- Install Companion button --}}
                                         @if (! $site->companion_installed)
+                                            @if (auth()->user()?->isAdmin())
                                             <button type="button"
                                                     class="companion-install-btn btn-pill-nav text-xs font-semibold text-[var(--color-primary-600)] border-[var(--color-primary-200)] hover:bg-[var(--color-primary-500)]/10"
                                                     data-url="{{ route('sites.companion.install', $site) }}"
@@ -334,6 +337,7 @@
                                                     title="Install Clockwork Companion mu-plugin. Provides the Backups admin page, security headers, and REST monitoring.">
                                                 <i class="fa-solid fa-download"></i> Install Companion
                                             </button>
+                                            @endif
                                         @endif
                                     </div>
                                 </td>

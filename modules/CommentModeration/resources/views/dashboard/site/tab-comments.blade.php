@@ -40,6 +40,7 @@
                 @endif
             </div>
             <div>
+                @if (auth()->user()?->isAdmin())
                 <form method="POST" action="{{ route('sites.maintenance-mode.update', $site) }}" class="inline-flex items-center gap-2">
                     @csrf
                     @if (!empty($maintenanceStatus['enabled']))
@@ -55,6 +56,7 @@
                         </button>
                     @endif
                 </form>
+                @endif
             </div>
         </div>
     </div>
@@ -86,6 +88,7 @@
 
         <div class="flex items-center gap-2 flex-wrap">
             {{-- Purge Spam & Trash Button --}}
+            @if (auth()->user()?->isAdmin())
             <form method="POST" action="{{ route('sites.comments.cleanup', $site) }}"
                   onsubmit="return confirm('Purge all spam and trash comments older than 30 days on {{ $site->domain }}? This action cannot be undone.');">
                 @csrf
@@ -94,6 +97,7 @@
                     <i class="fa-solid fa-broom mr-1"></i> Purge Spam/Trash (> 30d)
                 </button>
             </form>
+            @endif
 
             <a href="{{ route('sites.show', ['site' => $site, 'tab' => 'comments', 'status' => $currentStatus]) }}" class="btn-pill-nav text-xs" title="Refresh comments">
                 <i class="fa-solid fa-rotate-right"></i> Refresh
@@ -181,7 +185,8 @@
                 <button type="submit" name="action" value="trash" class="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white font-medium">
                     <i class="fa-solid fa-trash-can mr-1"></i> Trash
                 </button>
-                @if ($currentStatus === 'trash')
+                {{-- Permanent deletion is admin-only. --}}
+                @if ($currentStatus === 'trash' && auth()->user()?->isAdmin())
                     <button type="submit" name="action" value="delete" class="px-2.5 py-1 rounded bg-red-800 hover:bg-red-900 text-white font-medium"
                             onclick="return confirm('Permanently delete selected comments?');">
                         <i class="fa-solid fa-skull mr-1"></i> Delete Permanently
@@ -321,7 +326,7 @@
                                                 <i class="fa-solid fa-trash-can"></i>
                                             </button>
                                         </form>
-                                    @else
+                                    @elseif (auth()->user()?->isAdmin())
                                         <form method="POST" action="{{ route('sites.comments.moderate', $site) }}" class="inline"
                                               onsubmit="return confirm('Permanently delete this comment?');">
                                             @csrf

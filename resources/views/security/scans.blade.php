@@ -173,6 +173,7 @@
                                          fetch (no page reload, so the row doesn't reorder). The handler
                                          at the bottom of the page intercepts via the data-care-plan-toggle
                                          attribute and swaps the button class/icon/title on success. --}}
+                                    @if (auth()->user()?->isAdmin())
                                     <button type="button"
                                             data-care-plan-toggle
                                             data-url="{{ route('sites.care-plan', $site) }}"
@@ -186,6 +187,7 @@
                                                 : 'Click to mark as on a care plan (manual override).' }}">
                                         <i class="fa-{{ $site->care_plan_enabled ? 'solid fa-shield-heart' : 'regular fa-circle' }} text-[9px] mr-0.5"></i><span class="care-plan-label">{{ $site->care_plan_enabled ? 'on' : 'off' }}</span>
                                     </button>
+                                    @endif
                                 </td>
                             @endif
                             <td class="px-3 py-2 whitespace-nowrap"><span class="text-[10px] px-2 py-0.5 rounded-full font-medium {{ $scPill['class'] }}">{{ $scPill['label'] }}</span></td>

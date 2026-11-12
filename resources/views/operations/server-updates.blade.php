@@ -93,6 +93,7 @@
         <div class="card p-10 text-center text-[var(--color-ink-soft)]">No servers in the fleet.</div>
     @else
         <form method="POST" action="{{ route('operations.server-updates.queueBulk') }}" id="updates-bulk-form">
+            <fieldset @disabled(! auth()->user()?->isAdmin()) data-admin-readonly class="contents">
             @csrf
             <div class="card overflow-hidden">
                 <div class="overflow-x-auto cw-sticky-actions">
@@ -266,6 +267,7 @@
                     </div>
                 </div>
             </div>
+            </fieldset>
         </form>
 
         {{-- Hidden single-server forms for row "Update & reboot" button --}}
@@ -277,9 +279,11 @@
             @endphp
             @if (! in_array($s->update_status, [Server::UPDATE_STATUS_QUEUED, Server::UPDATE_STATUS_RUNNING], true) && ! $s->is_ignored && ($s->clockwork_jail_provisioned_at !== null || ! empty($s->ssh_password)) && ! $sUpToDate)
                 <form id="single-update-{{ $s->id }}" method="POST" action="{{ route('operations.server-updates.queueBulk') }}" class="hidden">
+                    <fieldset @disabled(! auth()->user()?->isAdmin()) data-admin-readonly class="contents">
                     @csrf
                     <input type="hidden" name="server_ids[]" value="{{ $s->id }}">
                     <input type="hidden" name="reboot_immediate" value="1">
+                    </fieldset>
                 </form>
             @endif
         @endforeach

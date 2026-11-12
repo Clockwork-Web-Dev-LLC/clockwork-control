@@ -53,6 +53,7 @@
     </div>
 
     <form method="POST" action="{{ route('settings.security-scans.update') }}" class="card p-6 max-w-3xl mb-6">
+        <fieldset @disabled(! auth()->user()?->isAdmin()) data-admin-readonly class="contents">
         @csrf
         @method('PATCH')
 
@@ -91,6 +92,7 @@
                 Save settings
             </button>
         </div>
+        </fieldset>
     </form>
 
     <div class="card p-6 max-w-3xl">

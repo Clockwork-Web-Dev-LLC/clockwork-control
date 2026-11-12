@@ -41,6 +41,7 @@
     @endif
 
     <form method="POST" action="{{ route('settings.ingest.update') }}" class="card p-6 max-w-2xl">
+        <fieldset @disabled(! auth()->user()?->isAdmin()) data-admin-readonly class="contents">
         @csrf
         @method('PATCH')
 
@@ -132,6 +133,7 @@
             </button>
             <a href="{{ route('dashboard') }}" class="btn-pill-nav">Cancel</a>
         </div>
+        </fieldset>
     </form>
 
     <div class="card p-6 max-w-2xl mt-6"
@@ -187,18 +189,21 @@
                                 CLI: php artisan clockwork:rebuild-threat-logs-partitions
                             </p>
                         </div>
+                        @if (auth()->user()?->isAdmin())
                         <form method="POST" action="{{ route('settings.ingest.rebuildPartitions') }}">
                             @csrf
                             <button type="submit" class="btn-pill-nav shrink-0 whitespace-nowrap">
                                 <i class="fa-solid fa-arrows-rotate"></i> Rebuild partitions
                             </button>
                         </form>
+                        @endif
                     </div>
                 </div>
             @endif
         @endif
 
         <form method="POST" action="{{ route('settings.ingest.retention') }}" class="mb-5">
+            <fieldset @disabled(! auth()->user()?->isAdmin()) data-admin-readonly class="contents">
             @csrf
             @method('PATCH')
             <div class="grid grid-cols-1 md:grid-cols-2 gap-5 mb-4">
@@ -233,8 +238,10 @@
             <button type="submit" class="btn-primary">
                 <i class="fa-solid fa-floppy-disk"></i> Save retention
             </button>
+            </fieldset>
         </form>
 
+        @if (auth()->user()?->isAdmin())
         <form method="POST" action="{{ route('settings.ingest.pruneNow') }}" class="pt-4 border-t border-[var(--color-border-light)]">
             @csrf
             <div class="flex items-center justify-between gap-3">
@@ -246,6 +253,7 @@
                 </button>
             </div>
         </form>
+        @endif
 
         @if (! empty($partitionStatus['supported']) && ! empty($partitionStatus['binlog_expire_seconds']))
             <div class="mt-4 pt-3 border-t border-[var(--color-border-light)] flex items-start gap-2 text-[11px] text-[var(--color-ink-soft)]">
