@@ -126,6 +126,12 @@ return [
         // max_execution_time (see SshClient::connect()).
         'preflight_timeout' => env('CLOCKWORK_SSH_PREFLIGHT_TIMEOUT', 2),
 
+        // Server OS updates (ServerUpdater) run detached on the server and
+        // are polled for their result: how long to keep polling before
+        // reporting the job as still running, and how often to poll.
+        'update_max_minutes' => (int) env('CLOCKWORK_SERVER_UPDATE_MAX_MINUTES', 45),
+        'update_poll_seconds' => (int) env('CLOCKWORK_SERVER_UPDATE_POLL_SECONDS', 15),
+
         // Path to the local private key used to log into servers. SpinupWP-managed servers
         // typically have password auth disabled, so a key is the canonical way in.
         // If the key is passphrase-protected, set CLOCKWORK_SSH_KEY_PASSPHRASE.

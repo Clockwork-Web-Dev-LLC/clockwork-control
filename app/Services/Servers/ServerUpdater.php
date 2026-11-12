@@ -44,24 +44,48 @@ class ServerUpdater
             ];
         }
 
-        // apt-get upgrade can take a few minutes on a busy mirror day. Bump the timeout
-        // way up so we don't kill it mid-install (which would leave dpkg in a bad state).
-        $session->setTimeout(600);
-
         $rebootArg = '';
         if ($rebootAtHHMM !== null && preg_match('/^\d{1,2}:\d{2}$/', $rebootAtHHMM)) {
             $rebootArg = $rebootAtHHMM;
         }
 
-        $script = sprintf(
-            "CW_REBOOT_AT=%s\nCW_ALWAYS_REBOOT=%s\n%s",
-            escapeshellarg($rebootArg),
-            $alwaysReboot ? '1' : '0',
-            $this->buildScript(),
-        );
+        // apt runs detached on the server (see buildStartScript): an upgrade
+        // can legitimately take 5-30 minutes, and dpkg must never be killed
+        // because an SSH channel timed out or dropped. This call only starts
+        // it; the log is collected by polling below.
+        $job = bin2hex(random_bytes(8));
+        try {
+            $start = SshClient::runPrivileged($session, $server->ssh_password, $this->buildStartScript($job, $rebootArg, $alwaysReboot), 60);
+        } catch (\Throwable $e) {
+            $start = 'start failed: '.$e->getMessage();
+        } finally {
+            $session->disconnect();
+        }
 
-        $output = SshClient::runPrivileged($session, $server->ssh_password, $script, 600);
-        $session->disconnect();
+        if (! str_contains($start, 'UPDATE_STARTED')) {
+            return [
+                'ok' => false,
+                'output' => $start,
+                'reboot_required_after' => false,
+                'reboot_scheduled' => false,
+                'nginx_state_after' => 'unknown',
+                'message' => 'Update could not be started. See log for details.',
+            ];
+        }
+
+        $output = $this->waitForJob($server, $job);
+        if ($output === null) {
+            $minutes = $this->maxMinutes();
+
+            return [
+                'ok' => false,
+                'output' => $start."\n[clockwork-update] still running after {$minutes} minutes; job {$job} was left to finish on the server (log in /var/tmp/clockwork-update-{$job}/log).",
+                'reboot_required_after' => false,
+                'reboot_scheduled' => false,
+                'nginx_state_after' => 'unknown',
+                'message' => "Update did not finish within {$minutes} minutes; it is still running on the server. Check the server before queueing another.",
+            ];
+        }
 
         $aptOk = str_contains($output, 'STATUS: update-complete');
         $rebootRequiredAfter = str_contains($output, 'REBOOT_REQUIRED: yes');
@@ -100,59 +124,165 @@ class ServerUpdater
         ];
     }
 
-    protected function buildScript(): string
+    /**
+     * Poll the detached job until its status file appears, for at most
+     * clockwork.ssh.update_max_minutes. Returns the job's log, or null when
+     * it is still running at the deadline. A failed poll (network blip) is
+     * retried on the next tick; the job itself is unaffected.
+     */
+    protected function waitForJob(Server $server, string $job): ?string
     {
-        // $CW_SUDO_PW arrives on stdin (SshClient::runPrivileged); CW_REBOOT_AT
-        // and CW_ALWAYS_REBOOT are set by update() above the script. Sentinel strings (STATUS:, REBOOT_REQUIRED:,
-        // REBOOT_SCHEDULED:) tell the PHP side what happened — easier than exit-code parsing
-        // when there are multiple post-conditions to convey.
-        return <<<'BASH'
-        #!/usr/bin/env bash
+        $deadline = microtime(true) + $this->maxMinutes() * 60;
+        $poll = max(0, (int) config('clockwork.ssh.update_poll_seconds', 15));
+
+        do {
+            if ($poll > 0) {
+                sleep($poll);
+            }
+
+            try {
+                $out = $this->ssh->execPrivileged($server, $this->buildPollScript($job), 60);
+            } catch (\Throwable) {
+                continue;
+            }
+
+            $marker = "UPDATE_DONE\n";
+            $at = strpos($out, $marker);
+            if ($at !== false) {
+                return substr($out, $at + strlen($marker));
+            }
+            if (str_contains($out, 'UPDATE_MISSING')) {
+                return "[clockwork-update] job {$job} disappeared from the server before it reported a result (rebooted?).";
+            }
+        } while (microtime(true) < $deadline);
+
+        return null;
+    }
+
+    protected function maxMinutes(): int
+    {
+        return max(1, (int) config('clockwork.ssh.update_max_minutes', 45));
+    }
+
+    /**
+     * Runs as the SSH user: stages the root-owned runner in a private
+     * directory and launches it detached (a transient systemd unit where
+     * available, otherwise setsid + nohup), so closing the SSH channel can't
+     * kill dpkg. The sudo password is only needed here, to launch it.
+     */
+    protected function buildStartScript(string $job, string $rebootAt, bool $alwaysReboot): string
+    {
+        $runner = base64_encode($this->buildRunnerScript());
+
+        return sprintf(<<<'BASH'
         set -e
-
-        echo "[clockwork-update] Starting on $(hostname) as $(whoami)"
-
+        JOB=%s
+        DIR=/var/tmp/clockwork-update-$JOB
         if sudo -n true 2>/dev/null; then
-            SUDO_PREFIX="sudo"
-            echo "[clockwork-update] sudo is NOPASSWD"
+            do_sudo() { sudo "$@"; }
         else
-            if [ -z "${CW_SUDO_PW:-}" ]; then
-                echo "[clockwork-update] sudo requires a password but CW_SUDO_PW is empty — aborting"
-                exit 1
-            fi
-            SUDO_PREFIX='sudo -S'
-            echo "[clockwork-update] sudo will be invoked with stored password"
+            do_sudo() { printf '%%s\n' "$CW_SUDO_PW" | sudo -S -p '' "$@"; }
         fi
+        if ! do_sudo true; then
+            echo "[clockwork-update] sudo authentication failed"
+            exit 1
+        fi
+        STAGE=$(mktemp)
+        trap 'rm -f "$STAGE"' EXIT
+        printf %%s %s | base64 -d > "$STAGE"
+        do_sudo mkdir -m 700 "$DIR"
+        do_sudo install -m 700 -o root -g root "$STAGE" "$DIR/run.sh"
+        if command -v systemd-run >/dev/null 2>&1; then
+            do_sudo systemd-run --quiet --collect --unit="clockwork-update-$JOB" /bin/bash "$DIR/run.sh" "$DIR" %s %s
+        else
+            # Detach completely: nothing may keep this SSH channel's stdio open.
+            { do_sudo setsid nohup /bin/bash "$DIR/run.sh" "$DIR" %s %s; } >/dev/null 2>&1 </dev/null &
+        fi
+        echo "[clockwork-update] Started job $JOB on $(hostname)"
+        echo "UPDATE_STARTED"
+        BASH,
+            $job,
+            escapeshellarg($runner),
+            escapeshellarg($rebootAt === '' ? '-' : $rebootAt),
+            $alwaysReboot ? '1' : '0',
+            escapeshellarg($rebootAt === '' ? '-' : $rebootAt),
+            $alwaysReboot ? '1' : '0',
+        );
+    }
 
-        # Wrapper so we never embed the password literal into the script body.
-        do_sudo() {
-            if [ "$SUDO_PREFIX" = "sudo" ]; then
-                sudo -E "$@"
-            else
-                printf '%s\n' "$CW_SUDO_PW" | sudo -SE "$@"
-            fi
-        }
+    protected function buildPollScript(string $job): string
+    {
+        return sprintf(<<<'BASH'
+        DIR=/var/tmp/clockwork-update-%s
+        if sudo -n true 2>/dev/null; then
+            do_sudo() { sudo "$@"; }
+        else
+            do_sudo() { printf '%%s\n' "$CW_SUDO_PW" | sudo -S -p '' "$@"; }
+        fi
+        if do_sudo test -f "$DIR/status"; then
+            echo "UPDATE_DONE"
+            do_sudo cat "$DIR/log"
+            do_sudo rm -rf "$DIR"
+        elif do_sudo test -d "$DIR"; then
+            echo "UPDATE_RUNNING"
+        else
+            echo "UPDATE_MISSING"
+        fi
+        BASH, $job);
+    }
 
+    /**
+     * The update itself, run as root by the detached job. Arguments: the
+     * job directory, the reboot time (HH:MM or "-") and 1/0 for "always
+     * reboot". Sentinel strings (STATUS:, REBOOT_REQUIRED:,
+     * REBOOT_SCHEDULED:, NGINX_POST_UPGRADE:) tell the PHP side what
+     * happened.
+     *
+     * No `set -e`: a failed apt step must not skip the nginx check below
+     * it (a half-finished upgrade is exactly when nginx is most likely to
+     * be down). apt's exit status is captured instead, and the status file
+     * is always written, even if the script dies early.
+     */
+    protected function buildRunnerScript(): string
+    {
+        return <<<'BASH'
+        #!/bin/bash
+        DIR=$1
+        CW_REBOOT_AT=$2
+        CW_ALWAYS_REBOOT=$3
+        [ "$CW_REBOOT_AT" = "-" ] && CW_REBOOT_AT=
+        exec >"$DIR/log" 2>&1 </dev/null
+        APT_RC=99
+        trap 'echo "$APT_RC" > "$DIR/status.tmp" && mv -f "$DIR/status.tmp" "$DIR/status"' EXIT
+
+        echo "[clockwork-update] Starting on $(hostname)"
         export DEBIAN_FRONTEND=noninteractive
 
         echo "[clockwork-update] apt-get update"
-        do_sudo apt-get update -qq
-
-        echo "[clockwork-update] apt-get upgrade"
-        do_sudo apt-get -y -o Dpkg::Options::="--force-confold" -o Dpkg::Options::="--force-confdef" upgrade
+        apt-get update -qq
+        APT_RC=$?
+        if [ "$APT_RC" -eq 0 ]; then
+            echo "[clockwork-update] apt-get upgrade"
+            apt-get -y -o Dpkg::Options::="--force-confold" -o Dpkg::Options::="--force-confdef" upgrade
+            APT_RC=$?
+        fi
+        if [ "$APT_RC" -ne 0 ]; then
+            echo "[clockwork-update] apt exited with status $APT_RC"
+        fi
 
         # nginx postinst can return success even when the new daemon failed to
         # start — major version jumps (e.g. 1.28 → 1.30) bit the whole fleet on
         # 2026-05-16. Self-heal by attempting a single restart, then surface
         # the truth to the PHP caller via the NGINX_POST_UPGRADE sentinel.
+        # Runs whether or not apt succeeded.
         if systemctl list-unit-files nginx.service >/dev/null 2>&1; then
             NGINX_STATE="$(systemctl is-active nginx 2>&1 || true)"
             if [ "$NGINX_STATE" = "active" ]; then
                 echo "NGINX_POST_UPGRADE: active"
             else
                 echo "[clockwork-update] nginx is '$NGINX_STATE' after upgrade — attempting reset-failed + start"
-                do_sudo systemctl reset-failed nginx >/dev/null 2>&1 || true
-                if do_sudo systemctl start nginx; then
+                systemctl reset-failed nginx >/dev/null 2>&1 || true
+                if systemctl start nginx; then
                     NGINX_STATE="$(systemctl is-active nginx 2>&1 || true)"
                     if [ "$NGINX_STATE" = "active" ]; then
                         echo "NGINX_POST_UPGRADE: recovered"
@@ -167,6 +297,12 @@ class ServerUpdater
             echo "NGINX_POST_UPGRADE: absent"
         fi
 
+        if [ "$APT_RC" -ne 0 ]; then
+            echo "REBOOT_SCHEDULED: no"
+            echo "STATUS: update-failed (apt exit $APT_RC)"
+            exit 0
+        fi
+
         if [ "${CW_ALWAYS_REBOOT:-0}" = "1" ] || [ -f /var/run/reboot-required ]; then
             if [ -f /var/run/reboot-required ]; then
                 echo "REBOOT_REQUIRED: yes"
@@ -178,17 +314,13 @@ class ServerUpdater
                 echo "[clockwork-update] scheduling reboot for ${CW_REBOOT_AT} server-local time"
                 # 'shutdown -r HH:MM' interprets a time in the past as "tomorrow" — that's
                 # the OS behavior; we surface the chosen time to the user upstream.
-                do_sudo shutdown -r "${CW_REBOOT_AT}" "Clockwork-scheduled reboot for kernel/security update" || true
+                shutdown -r "${CW_REBOOT_AT}" "Clockwork-scheduled reboot for kernel/security update" || true
                 echo "REBOOT_SCHEDULED: yes"
             else
-                # No explicit time set — default to "reboot immediately."
-                # +1 (one-minute delay) instead of "now" so the SSH session has time
-                # to flush output and disconnect cleanly before the box drops; without
-                # the grace window the upstream PHP runner can lose the tail of the
-                # apt log mid-read. Empty CW_REBOOT_AT means "bounce it" — set CW_REBOOT_AT explicitly
-                # if you want a scheduled window instead.
+                # No explicit time set — reboot in one minute, which leaves
+                # time for the result to be collected first.
                 echo "[clockwork-update] rebooting in +1 minute"
-                do_sudo shutdown -r +1 "Clockwork auto-reboot after updates" || true
+                shutdown -r +1 "Clockwork auto-reboot after updates" || true
                 echo "REBOOT_SCHEDULED: yes"
             fi
         else
