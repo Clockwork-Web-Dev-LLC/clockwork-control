@@ -51,19 +51,17 @@ class UsersSettingsController extends Controller
         $user = User::where('email', $email)->first();
 
         if ($user) {
-            if ($user->isActive() && $user->isAdmin() && $role === User::ROLE_OPERATOR) {
-                if (Auth::id() === $user->id) {
-                    return redirect()->route('settings.users.index')
-                        ->with('error', "You can't demote your own account.");
-                }
-
-                if (User::query()->active()->where('role', User::ROLE_ADMIN)->count() <= 1) {
-                    return redirect()->route('settings.users.index')
-                        ->with('error', "You can't demote the last administrator.");
-                }
+            // Add User never changes an active account. Re-submitting the
+            // form for someone already on the allowlist used to overwrite
+            // their name, reset their password and set the role (default
+            // operator — silently demoting an admin) without logging any of
+            // it. Role and password changes have their own audited actions.
+            if ($user->isActive()) {
+                return redirect()->route('settings.users.index')
+                    ->with('status', "{$email} is already on the allowlist. Nothing was changed.");
             }
 
-            $wasRevoked = $user->revoked_at !== null;
+            // A revoked account is restored with the details given here.
             $updates = ['name' => $name, 'revoked_at' => null, 'role' => $role];
             if (! empty($data['password'])) {
                 $updates['password'] = $data['password'];
@@ -74,20 +72,15 @@ class UsersSettingsController extends Controller
                 $user->invalidateSessions();
             }
 
-            if ($wasRevoked) {
-                $logger->record(
-                    actionType: ActionLog::TYPE_USER_RESTORED,
-                    summary: "Restored allowlist access for {$email}.",
-                    ok: true,
-                    actor: (string) (Auth::user()->email ?? 'manual'),
-                );
-
-                return redirect()->route('settings.users.index')
-                    ->with('status', "Restored access for {$email}.");
-            }
+            $logger->record(
+                actionType: ActionLog::TYPE_USER_RESTORED,
+                summary: "Restored allowlist access for {$email}.",
+                ok: true,
+                actor: (string) (Auth::user()->email ?? 'manual'),
+            );
 
             return redirect()->route('settings.users.index')
-                ->with('status', "{$email} is already on the allowlist.");
+                ->with('status', "Restored access for {$email}.");
         }
 
         $user = new User;
