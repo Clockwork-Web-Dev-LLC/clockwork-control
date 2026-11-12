@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Site;
 use App\Models\SiteTrafficDaily;
 use App\Services\Companion\ClockworkCompanionClient;
+use App\Support\RecordLookup;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
@@ -227,17 +228,11 @@ class PushCompanionTraffic extends Command
             ->whereHas('server', fn ($qq) => $qq->monitored());
 
         if ($needle = $this->option('site')) {
-            $q->where(function ($q) use ($needle) {
-                $q->where('id', $needle)->orWhere('domain', $needle);
-            });
+            RecordLookup::whereIdOr($q, $needle, 'domain');
         }
 
         if ($needle = $this->option('server')) {
-            $q->whereHas('server', function ($q) use ($needle) {
-                $q->where('id', $needle)
-                    ->orWhere('name', $needle)
-                    ->orWhere('hostname', $needle);
-            });
+            $q->whereHas('server', fn ($q) => RecordLookup::whereIdOr($q, $needle, 'name', 'hostname'));
         }
 
         return $q->orderBy('domain')->get();

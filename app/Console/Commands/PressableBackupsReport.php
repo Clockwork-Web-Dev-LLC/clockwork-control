@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\Site;
 use App\Services\Companion\ClockworkCompanionClient;
+use App\Support\RecordLookup;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Log;
@@ -322,9 +323,7 @@ class PressableBackupsReport extends Command
             ->whereNotNull('pressable_site_id');
 
         if ($needle = $this->option('site')) {
-            $q->where(function ($q) use ($needle) {
-                $q->where('id', $needle)->orWhere('domain', $needle);
-            });
+            RecordLookup::whereIdOr($q, $needle, 'domain');
         }
 
         return $q->orderBy('domain')->get();

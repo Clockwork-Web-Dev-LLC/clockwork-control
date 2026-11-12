@@ -12,6 +12,7 @@ use App\Services\Fail2ban\IgnoreIpMatcher;
 use App\Services\Fail2ban\SiteReportedIpFilter;
 use App\Services\Ingest\IngestScheduleGate;
 use App\Services\Wordfence\WordfenceBlocksPuller;
+use App\Support\RecordLookup;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
@@ -92,11 +93,7 @@ class PullWordfenceBlocks extends Command
                 ->whereNotNull('db_password'));
 
         if ($needle = $this->option('server')) {
-            $q->where(function ($q) use ($needle) {
-                $q->where('id', $needle)
-                    ->orWhere('name', $needle)
-                    ->orWhere('hostname', $needle);
-            });
+            RecordLookup::whereIdOr($q, $needle, 'name', 'hostname');
         }
 
         return $q->orderBy('name')->get();

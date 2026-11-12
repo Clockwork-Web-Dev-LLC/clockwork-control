@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\ActionLog;
 use App\Models\Site;
 use App\Services\ActionLog\ActionLogger;
+use App\Support\RecordLookup;
 use Illuminate\Console\Command;
 
 /**
@@ -37,9 +38,7 @@ class BackfillUptimeSeed extends Command
             ->where('uptime_state', 'up');
 
         if ($single = $this->option('site')) {
-            $query->where(function ($q) use ($single) {
-                $q->where('id', $single)->orWhere('domain', $single);
-            });
+            RecordLookup::whereIdOr($query, $single, 'domain');
         }
 
         $sites = $query->get();

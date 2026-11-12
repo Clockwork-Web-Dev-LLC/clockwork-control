@@ -6,6 +6,7 @@ use App\Models\Site;
 use App\Models\ThreatLog;
 use App\Services\Logs\NginxLogParser;
 use App\Services\Ssh\SshClient;
+use App\Support\RecordLookup;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Throwable;
@@ -44,7 +45,7 @@ class IngestRotatedLogs extends Command
             ->with('server')
             ->whereHas('server', fn ($q) => $q->monitored()->whereNotNull('last_ssh_ok_at'))
             ->when($this->option('site'), function ($q, $v) {
-                $q->where(fn ($q) => $q->where('id', $v)->orWhere('domain', $v));
+                RecordLookup::whereIdOr($q, $v, 'domain');
             })
             ->when($this->option('server'), function ($q, $v) {
                 $q->whereHas('server', fn ($q) => $q->where('name', $v)->orWhere('hostname', $v));

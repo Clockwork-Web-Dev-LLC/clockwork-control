@@ -3,6 +3,7 @@
 namespace Modules\ContactForms\Commands;
 
 use App\Models\ContactFormTest;
+use App\Support\RecordLookup;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -84,7 +85,7 @@ class TestContactForms extends Command
 
         if ($formOpt) {
             // --form targets a specific row; bypasses both filters.
-            $q->where('id', (int) $formOpt);
+            RecordLookup::whereIdOr($q, $formOpt);
         } elseif ($siteOpt) {
             // --site bypasses the care-plan filter so the operator can
             // smoke-test a specific site regardless of plan status.

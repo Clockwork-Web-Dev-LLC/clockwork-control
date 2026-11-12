@@ -6,6 +6,7 @@ use App\Console\Commands\BackupRestoreCommand;
 use App\Models\BackupRelayRun;
 use App\Models\Site;
 use App\Services\Chat\ChatNotifier;
+use App\Support\RecordLookup;
 use App\Support\Settings;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
@@ -34,9 +35,7 @@ class RunBackupRelayNow extends Command
         $query = Site::query()->backupRelayEnabled();
 
         if ($needle = $this->option('site')) {
-            $query->where(function ($q) use ($needle) {
-                $q->where('id', $needle)->orWhere('domain', $needle);
-            });
+            RecordLookup::whereIdOr($query, $needle, 'domain');
         }
 
         $allSites = $query->orderBy('domain')->get();
