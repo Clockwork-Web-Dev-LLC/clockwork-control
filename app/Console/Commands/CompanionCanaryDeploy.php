@@ -111,27 +111,22 @@ class CompanionCanaryDeploy extends Command
                 }
             }
 
-            $caps = is_array($site->companion_capabilities ?? null) ? $site->companion_capabilities : [];
-            $hasCap = in_array($expectCapability, $caps, true);
-
-            if (! $hasCap) {
-                // Try a live /detect to refresh capabilities — the install path
-                // pulls them as part of the post-install hook, but skip-install
-                // mode (or a stale capabilities cache) needs an explicit nudge.
-                try {
-                    $client = new ClockworkCompanionClient($site);
-                    $detect = $client->detect();
-                    $caps = is_array($detect['capabilities'] ?? null) ? $detect['capabilities'] : [];
-                    $hasCap = in_array($expectCapability, $caps, true);
-                    if ($hasCap) {
-                        $site->update(['companion_capabilities' => $caps]);
-                    }
-                } catch (\Throwable $e) {
-                    $this->line(sprintf('  ✗ %-40s /detect failed: %s', $site->domain, mb_substr($e->getMessage(), 0, 80)));
-                    $failCount++;
-
-                    continue;
+            // Always ask the site. The stored capability list can be left over
+            // from an older install: a site whose new install failed still
+            // "had" a capability an earlier version reported, and passed.
+            try {
+                $client = new ClockworkCompanionClient($site);
+                $detect = $client->detect();
+                $caps = is_array($detect['capabilities'] ?? null) ? $detect['capabilities'] : [];
+                $hasCap = in_array($expectCapability, $caps, true);
+                if ($hasCap) {
+                    $site->update(['companion_capabilities' => $caps]);
                 }
+            } catch (\Throwable $e) {
+                $this->line(sprintf('  ✗ %-40s /detect failed: %s', $site->domain, mb_substr($e->getMessage(), 0, 80)));
+                $failCount++;
+
+                continue;
             }
 
             if (! $hasCap) {
