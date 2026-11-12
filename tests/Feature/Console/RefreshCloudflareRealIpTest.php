@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Console;
 
+use App\Console\Commands\RefreshCloudflareRealIp;
 use App\Models\Server;
 use App\Services\Cloudflare\CloudflareDetector;
 use App\Services\Ssh\SshClient;
@@ -113,5 +114,51 @@ describe('RefreshCloudflareRealIp', function () {
         $this->artisan('clockwork:refresh-cloudflare-real-ip')
             ->expectsOutputToContain('SSH connect failed: TCP connect failed')
             ->assertFailed();
+    });
+});
+
+describe('RefreshCloudflareRealIp script', function () {
+    it('reverts a failed nginx -t to the previous snippet, not the first one ever written', function () {
+        $root = sys_get_temp_dir().'/cw-cfrip-'.bin2hex(random_bytes(4));
+        mkdir($root.'/nginx/conf.d', 0755, true);
+        mkdir($root.'/nginx/sites-enabled', 0755, true);
+        mkdir($root.'/bin');
+        file_put_contents($root.'/nginx/conf.d/clockwork-cloudflare-real-ip.conf', "first\n");
+        file_put_contents($root.'/nginx-t-exit', '0');
+        foreach ([
+            'sudo' => 'while [ "${1#-}" != "$1" ]; do [ "$1" = "-p" ] && shift; shift; done; exec "$@"',
+            'nginx' => '[ "$1" = "-T" ] && exit 0; exit $(cat '.escapeshellarg($root.'/nginx-t-exit').')',
+            'systemctl' => 'exit 0',
+            'chown' => 'exit 0',
+        ] as $name => $body) {
+            file_put_contents("{$root}/bin/{$name}", "#!/bin/sh\n{$body}\n");
+            chmod("{$root}/bin/{$name}", 0755);
+        }
+
+        $server = Server::factory()->create(['ssh_password' => 'secret']);
+        $this->mock(SshClient::class, function ($mock) use ($root) {
+            $mock->shouldReceive('execPrivileged')->andReturnUsing(function ($server, string $script) use ($root) {
+                $script = str_replace('/etc/nginx', $root.'/nginx', $script);
+                $proc = proc_open(['/bin/bash', '-c', $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['PATH' => $root.'/bin:/usr/bin:/bin']);
+                $out = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+                proc_close($proc);
+
+                return $out;
+            });
+        });
+
+        $cmd = app(RefreshCloudflareRealIp::class);
+        $push = new \ReflectionMethod($cmd, 'pushTo');
+
+        try {
+            expect($push->invoke($cmd, $server, 'second', app(SshClient::class))['ok'])->toBeTrue();
+
+            file_put_contents($root.'/nginx-t-exit', '1');
+            expect($push->invoke($cmd, $server, 'third', app(SshClient::class))['ok'])->toBeFalse();
+
+            expect(file_get_contents($root.'/nginx/conf.d/clockwork-cloudflare-real-ip.conf'))->toBe("second\n");
+        } finally {
+            exec('rm -rf '.escapeshellarg($root));
+        }
     });
 });
