@@ -305,6 +305,7 @@ class PullWordfenceBlocks extends Command
                 'wf_type' => $block['type'],
                 'wf_reason' => $block['reason'],
                 'occurrences' => 1,
+                'event_keys' => [ReviewQueueEntry::lockoutEventKey($site->id, $block['expires_at'], (string) $block['type'])],
                 'sites_seen' => [$site->domain],
                 'first_seen_at' => Carbon::now()->toIso8601String(),
                 'last_seen_at' => Carbon::now()->toIso8601String(),
@@ -318,8 +319,12 @@ class PullWordfenceBlocks extends Command
      */
     private function bumpExistingEntry(ReviewQueueEntry $entry, Site $site, array $block): void
     {
-        $evidence = $entry->evidence ?? [];
-        $evidence['occurrences'] = (int) ($evidence['occurrences'] ?? 1) + 1;
+        // Only a block with a new expiry (or on another site) is a new event;
+        // the same still-active block comes back on every pull.
+        $evidence = ReviewQueueEntry::withLockoutEvent(
+            $entry->evidence ?? [],
+            ReviewQueueEntry::lockoutEventKey($site->id, $block['expires_at'], (string) $block['type']),
+        );
 
         $sites = $evidence['sites_seen'] ?? [];
         if (! in_array($site->domain, $sites, true)) {

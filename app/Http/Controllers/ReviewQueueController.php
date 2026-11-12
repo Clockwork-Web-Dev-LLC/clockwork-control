@@ -152,8 +152,7 @@ class ReviewQueueController extends Controller
 
                 foreach ($group as $entry) {
                     $evidence = $entry->evidence ?? [];
-                    $occ = (int) ($evidence['occurrences'] ?? 1);
-                    $totalOccurrences += $occ;
+                    $totalOccurrences += $entry->distinctLockoutEvents();
 
                     foreach ((array) ($evidence['sites_seen'] ?? []) as $domain) {
                         if (! in_array($domain, $sites, true)) {

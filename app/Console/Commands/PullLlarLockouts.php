@@ -375,6 +375,7 @@ class PullLlarLockouts extends Command
                 'source_table' => $lockout['source_table'],
                 'site_domain' => $site->domain,
                 'occurrences' => 1,
+                'event_keys' => [ReviewQueueEntry::lockoutEventKey($site->id, $lockout['unlock_at'])],
                 'sites_seen' => [$site->domain],
                 'first_seen_at' => Carbon::now()->toIso8601String(),
                 'last_seen_at' => Carbon::now()->toIso8601String(),
@@ -388,8 +389,12 @@ class PullLlarLockouts extends Command
      */
     private function bumpExistingEntry(ReviewQueueEntry $entry, Site $site, array $lockout): void
     {
-        $evidence = $entry->evidence ?? [];
-        $evidence['occurrences'] = (int) ($evidence['occurrences'] ?? 1) + 1;
+        // Only a lockout with a new unlock time (or on another site) is a new
+        // event; the same still-active lockout comes back on every pull.
+        $evidence = ReviewQueueEntry::withLockoutEvent(
+            $entry->evidence ?? [],
+            ReviewQueueEntry::lockoutEventKey($site->id, $lockout['unlock_at']),
+        );
 
         $sites = $evidence['sites_seen'] ?? [];
         if (! in_array($site->domain, $sites, true)) {
