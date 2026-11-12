@@ -12,6 +12,9 @@ use Modules\Core\NavItem;
 
 class ClientReportsServiceProvider extends ModuleServiceProvider
 {
+    /** How long a daily report run's overlap lock lasts if the run dies without releasing it. */
+    public const RUN_LOCK_MINUTES = 180;
+
     public function boot(): void
     {
         $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
@@ -34,9 +37,13 @@ class ClientReportsServiceProvider extends ModuleServiceProvider
             return;
         }
 
+        // The overlap lock expires well before the next day's run. With the
+        // default 24-hour expiry, a run killed mid-way (deploy, OOM) left its
+        // lock behind and the next morning's retry was skipped as "still
+        // running", so a missed 1st stayed missed. A run takes minutes.
         $schedule->command('clockwork:send-client-reports')
             ->dailyAt('06:00')
-            ->withoutOverlapping()
+            ->withoutOverlapping(self::RUN_LOCK_MINUTES)
             ->onOneServer();
     }
 

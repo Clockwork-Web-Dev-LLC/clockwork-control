@@ -10,6 +10,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Modules\ClientManagement\Models\Client;
+use Modules\ClientReports\ClientReportsServiceProvider;
 use Modules\ClientReports\Console\Commands\SendScheduledClientReports;
 use Modules\ClientReports\Mail\ClientReportMail;
 use Modules\ClientReports\Models\ClientReport;
@@ -1478,4 +1479,15 @@ it('merges the pushed recipients into the snapshot as it is now, not as the run 
 
     expect($site->fresh()->companion_snapshot)->toMatchArray(['marker' => 'refreshed-since'])
         ->and($site->fresh()->companion_snapshot['client_notifications']['report_recipients'])->toBe(['client@snap.test']);
+});
+
+it('lets the next morning\'s report run go ahead after a run died holding its overlap lock', function () {
+    $event = collect(app(Schedule::class)->events())
+        ->first(fn (Event $e) => str_ends_with((string) $e->command, 'clockwork:send-client-reports'));
+
+    expect($event)->not->toBeNull()
+        ->and($event->withoutOverlapping)->toBeTrue()
+        // Well under a day, so a lock left on the 1st has gone by the 2nd's 06:00 run.
+        ->and($event->expiresAt)->toBeLessThan(24 * 60)
+        ->and($event->expiresAt)->toBe(ClientReportsServiceProvider::RUN_LOCK_MINUTES);
 });
