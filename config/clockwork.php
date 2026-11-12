@@ -208,6 +208,28 @@ return [
         ),
     ],
 
+    // Uptime prober (clockwork:check-site-uptime).
+    'uptime' => [
+        // Guard against the Control host's own network failing. When at
+        // least this share of a run's probes fail without any HTTP response
+        // (timeout, DNS, refused, TLS) AND at least `prober_failure_min_sites`
+        // sites failed that way, the run is treated as inconclusive: those
+        // failures change no site state and send no alerts, and ops gets one
+        // "prober network problem" notice instead.
+        'prober_failure_ratio' => (float) env('CLOCKWORK_UPTIME_PROBER_FAILURE_RATIO', 0.5),
+        'prober_failure_min_sites' => (int) env('CLOCKWORK_UPTIME_PROBER_FAILURE_MIN_SITES', 5),
+        // Optional comma-separated URLs (outside the monitored fleet) that
+        // should always answer. Checked only when a run has transport
+        // failures; if every one of them is unreachable too, the run is
+        // inconclusive regardless of the ratio above. Empty = ratio only.
+        'control_urls' => array_values(array_filter(array_map('trim', explode(
+            ',',
+            (string) env('CLOCKWORK_UPTIME_CONTROL_URLS', ''),
+        )))),
+        // Minimum minutes between two "prober network problem" chat notices.
+        'prober_notice_throttle_minutes' => (int) env('CLOCKWORK_UPTIME_PROBER_NOTICE_THROTTLE_MINUTES', 60),
+    ],
+
     'spinupwp' => [
         'token' => env('CLOCKWORK_SPINUPWP_TOKEN'),
         'base_url' => env('CLOCKWORK_SPINUPWP_BASE_URL', 'https://api.spinupwp.app/v1'),

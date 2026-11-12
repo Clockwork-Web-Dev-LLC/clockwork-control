@@ -100,6 +100,16 @@ final class UptimeProbeResult
     }
 
     /**
+     * The request never got an HTTP answer (timeout, DNS, refused, TLS).
+     * These are the failures the prober's own network outage produces, so
+     * CheckSiteUptime holds them back until it knows the run was healthy.
+     */
+    public function isTransportFailure(): bool
+    {
+        return ! $this->succeeded && ! $this->isProbeBlocked && $this->statusCode === null;
+    }
+
+    /**
      * True for an "up" probe whose status was 401 or 403 — UI labels the
      * pill "Up — auth required" instead of a bare "Up".
      */
