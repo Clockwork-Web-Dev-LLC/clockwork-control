@@ -175,17 +175,46 @@ class ScanWp7Truncation extends Command
         }
         $version = $m[1];
 
-        $script = sprintf(
-            'set -e; do_sudo() { printf "%%s\n" "$CW_SUDO_PW" | sudo -S "$@" 2>/dev/null; } ; '
-            .'BAK=%s/wp-includes/php-ai-client.bak.$(date +%%Y%%m%%d-%%H%%M%%S); echo "BACKUP=$BAK"; '
-            .'do_sudo mv %s/wp-includes/php-ai-client "$BAK"; '
-            .'do_sudo -u %s /usr/local/bin/wp --path=%s core download --force --skip-content --version=%s 2>&1 | tail -3; '
-            // Verify a known previously-broken filename is now intact.
-            .'test -f %s/wp-includes/php-ai-client/src/Providers/ApiBasedImplementation/AbstractApiBasedModelMetadataDirectory.php; '
-            .'do_sudo rm -rf "$BAK"; echo "VERIFY_OK"',
-            escapeshellarg($wpPath), escapeshellarg($wpPath),
-            escapeshellarg($site->site_user), escapeshellarg($wpPath), escapeshellarg($version),
+        // pipefail so wp-cli's own exit status survives `| tail`; a trap puts
+        // the original directory back on any failure, so a failed download
+        // or verify never leaves the site without php-ai-client. The verify
+        // is generic (the directory is back, holds PHP files, and none match
+        // the truncation pattern) rather than a filename a later WordPress
+        // release could rename.
+        $script = sprintf(<<<'BASH'
+        set -e
+        set -o pipefail
+        do_sudo() { printf '%%s\n' "$CW_SUDO_PW" | sudo -S -p '' "$@"; }
+        WP=%s
+        DIR="$WP/wp-includes/php-ai-client"
+        BAK="$DIR.bak.$(date +%%Y%%m%%d-%%H%%M%%S)"
+        echo "BACKUP=$BAK"
+        RESTORE=0
+        restore() {
+            if [ "$RESTORE" = 1 ] && do_sudo test -d "$BAK"; then
+                do_sudo rm -rf "$DIR"
+                do_sudo mv "$BAK" "$DIR"
+                echo "RESTORED original php-ai-client"
+            fi
+        }
+        trap restore EXIT
+        do_sudo mv "$DIR" "$BAK"
+        RESTORE=1
+        do_sudo -u %s /usr/local/bin/wp --path="$WP" core download --force --skip-content --version=%s 2>&1 | tail -3
+        do_sudo test -d "$DIR"
+        TRUNCATED=$(do_sudo find "$DIR" -type f ! -name '*.*' ! -name '.*' | wc -l)
+        PHP_FILES=$(do_sudo find "$DIR" -type f -name '*.php' | wc -l)
+        if [ "$TRUNCATED" -ne 0 ] || [ "$PHP_FILES" -eq 0 ]; then
+            echo "verify failed: truncated=$TRUNCATED php_files=$PHP_FILES"
+            exit 1
+        fi
+        RESTORE=0
+        do_sudo rm -rf "$BAK"
+        echo "VERIFY_OK"
+        BASH,
             escapeshellarg($wpPath),
+            escapeshellarg($site->site_user),
+            escapeshellarg($version),
         );
 
         try {
@@ -196,7 +225,11 @@ class ScanWp7Truncation extends Command
         $out = (string) preg_replace('/\[sudo\] password for [^:]+:\s*/', '', $out);
 
         if (! str_contains($out, 'VERIFY_OK')) {
-            return ['ok' => false, 'version' => $version, 'error' => 'verify failed; .bak preserved. Output: '.mb_strimwidth($out, 0, 400, '…')];
+            $state = str_contains($out, 'RESTORED original php-ai-client')
+                ? 'original php-ai-client restored'
+                : 'check wp-includes/php-ai-client and any php-ai-client.bak.* next to it';
+
+            return ['ok' => false, 'version' => $version, 'error' => "repair failed; {$state}. Output: ".mb_strimwidth($out, 0, 400, '…')];
         }
 
         // Extract the backup path from the output for the audit log.

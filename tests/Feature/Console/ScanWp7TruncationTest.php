@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Console;
 
+use App\Console\Commands\ScanWp7Truncation;
 use App\Models\ActionLog;
 use App\Models\Server;
 use App\Models\Site;
@@ -135,6 +136,82 @@ describe('clockwork:scan-wp7-truncation --repair', function () {
         $log = ActionLog::query()->where('action_type', ActionLog::TYPE_WP_CORE_REPAIRED)->where('site_id', $site->id)->first();
         expect($log)->not->toBeNull()
             ->and($log->ok)->toBeFalse()
-            ->and($log->error)->toContain('verify failed');
+            ->and($log->error)->toContain('repair failed');
+    });
+});
+
+/**
+ * Runs the real repair script locally: sudo is a pass-through stub, wp is
+ * a stub whose `core download` behaviour the test chooses.
+ *
+ * @return array{out: string, root: string}
+ */
+function w7RunRepairLocally(string $wpBody): array
+{
+    $root = sys_get_temp_dir().'/cw-w7-'.bin2hex(random_bytes(4));
+    mkdir($root.'/site/wp-includes/php-ai-client/src', 0755, true);
+    file_put_contents($root.'/site/wp-includes/php-ai-client/src/Truncated', 'x');
+    mkdir($root.'/bin');
+    file_put_contents($root.'/bin/sudo', "#!/bin/sh\nwhile [ \"\${1#-}\" != \"\$1\" ]; do case \"\$1\" in -p|-u) shift;; esac; shift; done\nexec \"\$@\"\n");
+    file_put_contents($root.'/bin/wp', "#!/bin/sh\n".$wpBody."\n");
+    chmod($root.'/bin/sudo', 0755);
+    chmod($root.'/bin/wp', 0755);
+
+    $site = new Site(['site_user' => 'example']);
+    $cmd = new ScanWp7Truncation;
+    $ssh = \Mockery::mock(SshClient::class);
+    $captured = null;
+    $ssh->shouldReceive('exec')->andReturn("\$wp_version = '7.0.1';");
+    $ssh->shouldReceive('execPrivileged')->andReturnUsing(function ($server, string $script) use (&$captured, $root) {
+        $captured = str_replace('/usr/local/bin/wp', $root.'/bin/wp', $script);
+        $proc = proc_open(['/bin/bash', '-c', SshClient::privilegedPreamble()."\n".$captured], [0 => ['pipe', 'r'], 1 => ['pipe', 'w']], $pipes, null, ['PATH' => $root.'/bin:/usr/bin:/bin']);
+        fwrite($pipes[0], "pw\n");
+        fclose($pipes[0]);
+        $out = stream_get_contents($pipes[1]);
+        proc_close($proc);
+
+        return $out;
+    });
+    $site->setRelation('server', new Server);
+
+    $result = (new \ReflectionMethod($cmd, 'repair'))->invoke($cmd, $ssh, $site, $root.'/site');
+
+    return ['out' => json_encode($result), 'root' => $root];
+}
+
+describe('clockwork:scan-wp7-truncation repair script', function () {
+    it('puts the original directory back when wp core download fails behind the tail pipe', function () {
+        $run = w7RunRepairLocally('echo "Error: download failed"; exit 1');
+
+        try {
+            expect($run['out'])->toContain('"ok":false')->toContain('original php-ai-client restored')
+                ->and(file_exists($run['root'].'/site/wp-includes/php-ai-client/src/Truncated'))->toBeTrue()
+                ->and(glob($run['root'].'/site/wp-includes/php-ai-client.bak.*'))->toBe([]);
+        } finally {
+            exec('rm -rf '.escapeshellarg($run['root']));
+        }
+    });
+
+    it('puts the original back when the download leaves truncated files behind', function () {
+        $run = w7RunRepairLocally('D="${1#--path=}/wp-includes/php-ai-client"; mkdir -p "$D/src"; echo x > "$D/src/a.php"; echo x > "$D/src/Broken"');
+
+        try {
+            expect($run['out'])->toContain('"ok":false')
+                ->and(file_exists($run['root'].'/site/wp-includes/php-ai-client/src/Truncated'))->toBeTrue();
+        } finally {
+            exec('rm -rf '.escapeshellarg($run['root']));
+        }
+    });
+
+    it('succeeds and removes the backup when the fresh copy has no truncated files', function () {
+        $run = w7RunRepairLocally('D="${1#--path=}/wp-includes/php-ai-client"; mkdir -p "$D/src"; echo x > "$D/src/a.php"');
+
+        try {
+            expect($run['out'])->toContain('"ok":true')
+                ->and(file_exists($run['root'].'/site/wp-includes/php-ai-client/src/a.php'))->toBeTrue()
+                ->and(glob($run['root'].'/site/wp-includes/php-ai-client.bak.*'))->toBe([]);
+        } finally {
+            exec('rm -rf '.escapeshellarg($run['root']));
+        }
     });
 });
