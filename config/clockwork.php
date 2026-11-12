@@ -574,6 +574,13 @@ return [
         'debounce_seconds' => (int) env('CLOCKWORK_AI_REMEDY_DEBOUNCE_SECONDS', 60),
     ],
 
+    // Gatekeeper (login lockout) fleet defaults.
+    'gatekeeper' => [
+        // Default "unlock" link shown on the lockout page. Empty = no link
+        // unless one is set on the Gatekeeper settings page or per site.
+        'unlock_url' => (string) env('CLOCKWORK_GATEKEEPER_UNLOCK_URL', ''),
+    ],
+
     // IP bans (fail2ban `clockwork` jail) fed by site-reported lockouts.
     'bans' => [
         // Most lockout rows accepted from one site in one pull. A site can
