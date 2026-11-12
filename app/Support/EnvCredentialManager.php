@@ -754,21 +754,6 @@ class EnvCredentialManager
             return false;
         }
 
-        $path = $this->envPath();
-        if (! file_exists($path)) {
-            $examplePath = base_path('.env.example');
-            if (file_exists($examplePath)) {
-                copy($examplePath, $path);
-            } else {
-                file_put_contents($path, '', LOCK_EX);
-            }
-        }
-
-        $contents = file_get_contents($path);
-        if ($contents === false) {
-            return false;
-        }
-
         // Format value safely with quotes if spaces or special characters exist
         $formattedValue = $this->formatEnvValue($value ?? '');
         $newLine = "{$key}={$formattedValue}";
@@ -778,21 +763,13 @@ class EnvCredentialManager
         // # CLOCKWORK_TOKEN=...
         $pattern = '/^#?\s*'.preg_quote($key, '/').'\s*=.*$/m';
 
-        if (preg_match($pattern, $contents)) {
-            $newContents = preg_replace_callback($pattern, static fn (): string => $newLine, $contents);
-            if ($newContents === null) {
-                return false;
+        return EnvFileWriter::update($this->envPath(), static function (string $contents) use ($pattern, $newLine): ?string {
+            if (preg_match($pattern, $contents)) {
+                return preg_replace_callback($pattern, static fn (): string => $newLine, $contents);
             }
-        } else {
-            $newContents = rtrim($contents).PHP_EOL.$newLine.PHP_EOL;
-        }
 
-        $written = file_put_contents($path, $newContents, LOCK_EX) !== false;
-        if ($written && file_exists($path)) {
-            @chmod($path, 0600);
-        }
-
-        return $written;
+            return rtrim($contents).PHP_EOL.$newLine.PHP_EOL;
+        }, base_path('.env.example'));
     }
 
     /**
@@ -809,23 +786,20 @@ class EnvCredentialManager
             return true;
         }
 
-        $contents = file_get_contents($path);
-        if ($contents === false) {
-            return false;
-        }
-
         $pattern = '/^#?\s*'.preg_quote($key, '/').'\s*=.*$/m';
+        $absent = false;
 
-        if (preg_match($pattern, $contents)) {
-            $newContents = preg_replace_callback($pattern, static fn (): string => "{$key}=", $contents);
-            if ($newContents === null) {
-                return false;
+        $written = EnvFileWriter::update($path, static function (string $contents) use ($pattern, $key, &$absent): ?string {
+            if (! preg_match($pattern, $contents)) {
+                $absent = true;
+
+                return null;
             }
 
-            return file_put_contents($path, $newContents, LOCK_EX) !== false;
-        }
+            return preg_replace_callback($pattern, static fn (): string => "{$key}=", $contents);
+        });
 
-        return true;
+        return $written || $absent;
     }
 
     protected function formatEnvValue(string $value): string

@@ -77,6 +77,20 @@ class UptimeStateUpdater
         $now = Carbon::now();
         $previousState = $site->uptime_state ?? 'unknown';
 
+        // A 503 the prober couldn't attribute to a maintenance page is still
+        // maintenance when Control itself switched the site's maintenance
+        // mode on and hasn't switched it off since.
+        if (! $probe->succeeded && $probe->statusCode === 503 && $this->controlEnabledMaintenance($site)) {
+            $probe = UptimeProbeResult::maintenance(
+                503,
+                (int) $probe->responseTimeMs,
+                'HTTP 503 (maintenance mode enabled from Clockwork)',
+                $probe->retryAfter,
+                $probe->body,
+                $probe->xRobotsTagHeader,
+            );
+        }
+
         if ($probe->isProbeBlocked) {
             $this->handleBlocked($site, $probe, $previousState, $now);
         } elseif ($probe->isMaintenance) {
@@ -171,6 +185,23 @@ class UptimeStateUpdater
         }
 
         $this->maybeNotifyProbeBlocked($site, $probe, $blockedSince, $now);
+    }
+
+    /**
+     * Did the latest successful maintenance-mode toggle Control sent to this
+     * site switch it on?
+     */
+    private function controlEnabledMaintenance(Site $site): bool
+    {
+        $last = ActionLog::query()
+            ->where('site_id', $site->id)
+            ->where('action_type', ActionLog::TYPE_MAINTENANCE_MODE_TOGGLED)
+            ->where('ok', true)
+            ->orderByDesc('ran_at')
+            ->orderByDesc('id')
+            ->first();
+
+        return $last !== null && $last->target === 'enabled';
     }
 
     /** Consecutive failures (and, before probe_blocked, 429s) it takes to change state. */
@@ -311,10 +342,22 @@ class UptimeStateUpdater
             }
         } elseif ($isRecoveryFromMaint) {
             $maintSec = $maintSince !== null ? (int) abs($maintSince->diffInSeconds($now)) : null;
+            $pagedDownAt = $this->pagedOutageBeforeMaintenance($site);
             $this->recordEvent($site, SiteUptimeEvent::TYPE_UP, $probe, $now);
 
             if (! $site->isUptimeIgnored()) {
                 $this->fireMaintenanceRecoveryNotification($site, $maintSec, $probe);
+
+                // down → maintenance → up: whoever was paged for the outage
+                // still needs the all-clear on the channel that paged them;
+                // the maintenance chat message alone never reaches on-call.
+                if ($pagedDownAt !== null) {
+                    try {
+                        $this->sms->siteWentUp($site, (int) abs($pagedDownAt->diffInSeconds($now)));
+                    } catch (\Throwable $e) {
+                        Log::warning('uptime.sms_up_failed', ['site_id' => $site->id, 'error' => $e->getMessage()]);
+                    }
+                }
             }
         } elseif ($isRecoveryFromBlocked) {
             // Closes the blocked stretch in the event log. No chat: nothing
@@ -333,6 +376,35 @@ class UptimeStateUpdater
                 actor: 'scheduled',
             );
         }
+    }
+
+    /**
+     * When the maintenance stretch now ending began straight out of an
+     * outage that was alerted (a down event right before the maintenance
+     * event), the time that outage started; otherwise null. Sites that
+     * were ignored when they went down were never paged.
+     */
+    private function pagedOutageBeforeMaintenance(Site $site): ?Carbon
+    {
+        $recent = SiteUptimeEvent::query()
+            ->where('site_id', $site->id)
+            ->orderByDesc('event_at')
+            ->orderByDesc('id')
+            ->limit(2)
+            ->get();
+
+        $maintenance = $recent->get(0);
+        $before = $recent->get(1);
+        if ($maintenance?->event_type !== SiteUptimeEvent::TYPE_MAINTENANCE || $before?->event_type !== SiteUptimeEvent::TYPE_DOWN) {
+            return null;
+        }
+
+        $pagedAt = $site->uptime_ignored_at;
+        if ($pagedAt !== null && $pagedAt->lessThanOrEqualTo($before->event_at)) {
+            return null;
+        }
+
+        return Carbon::instance($before->event_at);
     }
 
     private function seedInitialUpEvent(Site $site, UptimeProbeResult $probe, Carbon $at): void

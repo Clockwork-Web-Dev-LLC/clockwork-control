@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Modules\ClientManagement\Database\Factories\ClientFactory;
 use Modules\ClientReports\Models\ClientReport;
 
 /**
@@ -45,6 +46,12 @@ class Client extends Model
         return [
             'additional_emails' => 'array',
         ];
+    }
+
+    /** The factory lives in the module, not under Database\Factories where Laravel looks by default. */
+    protected static function newFactory(): ClientFactory
+    {
+        return ClientFactory::new();
     }
 
     public function sites(): HasMany

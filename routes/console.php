@@ -265,11 +265,21 @@ Schedule::command('clockwork:pull-wordfence-blocks')
 // fleet-wide nightly batch already exists for the local date (see
 // RunNightlyPluginUpdates::fleetBatchForLocalDate()), so failures are not
 // counted twice toward the auto-pause threshold.
+//
+// runInBackground: the fleet refresh takes over an hour, and run in the
+// foreground it held up every other event due in the same scheduler minute
+// (01:30 ET is 05:30 or 06:30 UTC, where daily UTC jobs are scheduled) until
+// it finished. Laravel runs ->then() for a background event once its
+// process exits (schedule:finish), so the chaining above still holds. The
+// overlap lock outlives the refresh (it used to expire after 30 minutes),
+// so the DST fall-back night's second 01:30 can't start a second refresh
+// beside the first.
 Schedule::command('clockwork:refresh-companion-snapshot')
     ->dailyAt('01:30')
     ->timezone('America/New_York')
-    ->withoutOverlapping(30)
+    ->withoutOverlapping(240)
     ->onOneServer()
+    ->runInBackground()
     ->then(fn () => Artisan::call('clockwork:run-nightly-plugin-updates'));
 
 // Pull per-site CPU/memory hourly rollups from every Companion site that
@@ -379,11 +389,18 @@ Schedule::command('clockwork:push-companion-branding --verify')
 
 // Daily catch-up sync for update exceptions (paused auto-updates).
 // Pushes the active exceptions list to Companion and Renegade on all sites.
-// Runs after nightly updates have completed so any newly paused plugins are synced to wp-admin.
+// Must run after that night's updates have finished, so any newly paused
+// plugins reach wp-admin. The nightly chain starts at 01:30 America/New_York
+// and its queued jobs are expected done by 06:00 ET (see the 06:15 ET
+// summary above), so this runs at 06:30 ET — pinned to the same zone, so DST
+// can't slide it into the middle of the run the way 06:45 UTC (01:45 or
+// 02:45 ET) did.
 Schedule::command('clockwork:push-update-exceptions')
-    ->dailyAt('06:45')
+    ->dailyAt('06:30')
+    ->timezone('America/New_York')
     ->withoutOverlapping()
-    ->onOneServer();
+    ->onOneServer()
+    ->runInBackground();
 
 // Pressable counterpart (clockwork:pressable-traffic-report) moved to
 // Modules\Pressable\PressableServiceProvider::scheduledTasks() (Phase 7) and

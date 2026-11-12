@@ -6,11 +6,13 @@ use App\Console\Commands\BackupRestoreCommand;
 use App\Console\Commands\PushCompanionTraffic;
 use App\Jobs\InstallCompanionJob;
 use App\Jobs\PurgeSiteCacheJob;
+use App\Jobs\RunPluginUpdate;
 use App\Mail\SiteVulnerabilityReportMail;
 use App\Models\ActionLog;
 use App\Models\BlockedIp;
 use App\Models\NotificationRecipient;
 use App\Models\PluginUpdateIgnore;
+use App\Models\PluginUpdateJob;
 use App\Models\Server;
 use App\Models\Site;
 use App\Models\SiteIngestExclusion;
@@ -36,7 +38,6 @@ use App\Services\Uptime\UptimeProber;
 use App\Services\Uptime\UptimeStateUpdater;
 use App\Support\CompanionExclusion;
 use App\Support\FleetSelfIps;
-use App\Support\UpgraderOutput;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\JsonResponse;
@@ -49,6 +50,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use Modules\BackupRelay\Services\BackupArchiveEnumerator;
@@ -1526,25 +1528,11 @@ class SitesController extends Controller
             return back()->with('status_error', "SSO mint failed: {$e->getMessage()}");
         }
 
-        if ($result['url'] === '') {
-            return back()->with('status_error', 'Companion returned an empty URL.');
-        }
-
+        // generateSsoLink() never hands back the URL as the site returned it:
+        // the URL is checked against the hosts on record for this site and
+        // rebuilt from its parts, and anything else throws above. That is the
+        // only reason it is safe to redirect the operator's browser to it.
         $loginUrl = $result['url'];
-        $loginScheme = strtolower((string) parse_url($loginUrl, PHP_URL_SCHEME));
-        $loginHost = (string) parse_url($loginUrl, PHP_URL_HOST);
-        if ($loginScheme !== 'https' || $loginHost === '' || ! ClockworkCompanionClient::isSameSiteHost($loginHost, $site->domain)) {
-            $logger->record(
-                actionType: ActionLog::TYPE_SSO_LOGIN,
-                summary: "SSO launch blocked: untrusted redirect host ({$loginHost}) for {$site->domain}.",
-                site: $site,
-                target: $login,
-                ok: false,
-                error: 'untrusted_sso_redirect_host',
-            );
-
-            return back()->with('status_error', 'Companion returned an untrusted SSO URL outside the site domain.');
-        }
 
         $logger->record(
             actionType: ActionLog::TYPE_SSO_LOGIN,
@@ -1585,58 +1573,78 @@ class SitesController extends Controller
             return response()->json(['ok' => false, 'error' => 'Missing `slug`.'], 422);
         }
 
-        try {
-            // Redacted before it is logged or returned: the upgrader's
-            // download lines carry licence keys and signed URLs.
-            $result = UpgraderOutput::redact((new ClockworkCompanionClient($site))->updatePlugin($slug));
-        } catch (Throwable $e) {
-            $logger->record(
-                actionType: ActionLog::TYPE_PLUGIN_UPDATE,
-                summary: "Plugin update failed (transport): {$slug} on {$site->domain}.",
-                site: $site,
-                target: $slug,
-                ok: false,
-                error: "Transport failure: {$e->getMessage()}",
-            );
-
-            return response()->json([
-                'ok' => false,
-                'slug' => $slug,
-                'error' => "Transport failure: {$e->getMessage()}",
-            ], 502);
+        // Same rules as the queued updates: the ignore list holds, and one
+        // update at a time per (site, plugin).
+        $ignored = PluginUpdateIgnore::query()
+            ->where('site_id', $site->id)
+            ->where('target_kind', PluginUpdateJob::KIND_PLUGIN)
+            ->where('target_slug', $slug)
+            ->exists();
+        if ($ignored) {
+            return response()->json(['ok' => false, 'slug' => $slug, 'error' => 'This plugin is on the site\'s update ignore list. Unignore it first.'], 422);
         }
 
-        $summary = $result['ok']
-            ? ($result['before_version'] === $result['after_version']
-                ? "Plugin already up to date: {$slug} ({$result['before_version']}) on {$site->domain}."
-                // Worded as the update jobs word it: client reports list this.
-                : sprintf('Plugin updated: %s %s → %s', $this->snapshotPluginName($site, $slug), $result['before_version'], $result['after_version']))
-            : "Plugin update failed: {$slug} on {$site->domain}.";
+        $live = PluginUpdateJob::query()
+            ->where('site_id', $site->id)
+            ->where('target_kind', PluginUpdateJob::KIND_PLUGIN)
+            ->where('target_slug', $slug)
+            ->whereIn('status', PluginUpdateJob::LIVE_STATUSES)
+            ->exists();
+        if ($live) {
+            return response()->json(['ok' => false, 'slug' => $slug, 'error' => 'An update for this plugin is already queued or running.'], 409);
+        }
 
-        $logger->record(
-            actionType: ActionLog::TYPE_PLUGIN_UPDATE,
-            summary: $summary,
-            site: $site,
-            target: $slug,
-            details: $result,
-            ok: (bool) $result['ok'],
-            error: $result['error'] ?? null,
-            elapsedMs: $result['elapsed_ms'],
-        );
-
-        return response()->json($result);
-    }
-
-    /** The plugin's name from the site's Companion snapshot, or its slug. */
-    private function snapshotPluginName(Site $site, string $slug): string
-    {
+        $entry = null;
         foreach ((array) ($site->companion_snapshot['plugins']['plugins'] ?? []) as $plugin) {
-            if (is_array($plugin) && ($plugin['slug'] ?? null) === $slug && trim((string) ($plugin['name'] ?? '')) !== '') {
-                return html_entity_decode(trim((string) $plugin['name']), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            if (is_array($plugin) && ($plugin['slug'] ?? null) === $slug) {
+                $entry = $plugin;
+                break;
             }
         }
 
-        return $slug;
+        // Run it through the same job as the batch path, in this request:
+        // the per-site update lock (so it can't race a queued update on the
+        // same site), stalled/no-op and upgrader-error detection, post-update
+        // verification and the action log all live there.
+        $row = PluginUpdateJob::create([
+            'site_id' => $site->id,
+            'target_kind' => PluginUpdateJob::KIND_PLUGIN,
+            'target_slug' => $slug,
+            'target_name' => $entry['name'] ?? null,
+            'status' => PluginUpdateJob::STATUS_PENDING,
+            'before_version' => $entry['version'] ?? null,
+            'target_version' => $entry['new_version'] ?? null,
+            'requested_by_user_id' => $request->user()?->id,
+            'batch_id' => (string) Str::uuid(),
+            'queued_at' => now(),
+        ]);
+
+        set_time_limit(300);
+        (new RunPluginUpdate($row->id))->handle($logger);
+        $row->refresh();
+
+        if ($row->status === PluginUpdateJob::STATUS_PENDING) {
+            // The site lock was busy: another update is running on it.
+            $row->delete();
+
+            return response()->json(['ok' => false, 'slug' => $slug, 'error' => 'Another update is running on this site right now. Try again in a minute.'], 409);
+        }
+
+        $ok = $row->status === PluginUpdateJob::STATUS_COMPLETE;
+
+        return response()->json([
+            'ok' => $ok,
+            'slug' => $slug,
+            'job_id' => $row->id,
+            'before_version' => $row->before_version,
+            'after_version' => $row->after_version,
+            'was_active' => $row->was_active,
+            'reactivated' => $row->reactivated,
+            'messages' => $row->messages ?? [],
+            'repairs' => $row->repairs ?? [],
+            'elapsed_ms' => $row->elapsed_ms,
+            'error' => $ok ? null : $row->error,
+        ]);
     }
 
     /**

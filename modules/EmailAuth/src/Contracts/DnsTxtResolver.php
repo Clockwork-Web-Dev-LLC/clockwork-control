@@ -2,6 +2,8 @@
 
 namespace Modules\EmailAuth\Contracts;
 
+use Modules\EmailAuth\Support\DnsLookupFailed;
+
 interface DnsTxtResolver
 {
     public const STATUS_OK = 'ok';
@@ -21,15 +23,20 @@ interface DnsTxtResolver
 
     /**
      * Resolve all TXT records for a hostname, joining multi-part strings and trimming quotes.
+     * An empty list means the name has no TXT records (NXDOMAIN or no data).
      *
      * @return array<int, string>
+     *
+     * @throws DnsLookupFailed when the lookup itself failed, so nothing is known
      */
     public function resolveTxt(string $domain): array;
 
     /**
-     * Resolve MX records for a domain.
+     * Resolve MX records for a domain. An empty list means it has none.
      *
      * @return array<int, array{target: string, priority: int}>
+     *
+     * @throws DnsLookupFailed when the lookup itself failed, so nothing is known
      */
     public function resolveMx(string $domain): array;
 }

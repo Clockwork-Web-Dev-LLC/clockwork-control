@@ -153,11 +153,18 @@ class BackupRestoreCommand extends Command
                 'expected_sha256' => $sha256,
             ]);
         } catch (Throwable $e) {
+            // A synchronous 4xx is Companion refusing the request outright
+            // (bad hash, missing parameter): fail now instead of polling for
+            // ten minutes and then trusting whatever state the site holds.
+            $rejection = self::companionRejection($e);
+            if ($rejection !== null) {
+                return $this->failRejected($site, $logger, $actor, $cacheKey, 'stage', $key, $rejection);
+            }
             // Connection timeout at ~55-60s is expected behind gateways; continue to status polling.
             Log::info("BackupRestore: stageBackupRestore request returned/timed out for {$site->domain}: {$e->getMessage()}");
         }
 
-        $finalState = $this->pollUntilComplete($client, $cacheKey, ['staged', 'failed']);
+        $finalState = $this->pollUntilComplete($client, $cacheKey, ['staged', 'failed'], $key);
 
         if (($finalState['status'] ?? '') === 'staged') {
             $this->info("Backup restore staged successfully for {$site->domain}.");
@@ -245,10 +252,16 @@ class BackupRestoreCommand extends Command
         try {
             $client->applyBackupRestore($stagedId, $archiveKey);
         } catch (Throwable $e) {
+            // archive_mismatch / not_staged / invalid_staged_id come back as
+            // an immediate 409/422, before Companion touches the site.
+            $rejection = self::companionRejection($e);
+            if ($rejection !== null) {
+                return $this->failRejected($site, $logger, $actor, $cacheKey, 'apply', $archiveKey, $rejection);
+            }
             Log::info("BackupRestore: applyBackupRestore request returned/timed out for {$site->domain}: {$e->getMessage()}");
         }
 
-        $finalState = $this->pollUntilComplete($client, $cacheKey, ['applied', 'failed']);
+        $finalState = $this->pollUntilComplete($client, $cacheKey, ['applied', 'failed'], $archiveKey, (string) $stagedId);
 
         if (($finalState['status'] ?? '') === 'applied') {
             $this->info("Backup restore applied successfully for {$site->domain}.");
@@ -294,10 +307,67 @@ class BackupRestoreCommand extends Command
     }
 
     /**
+     * The HTTP status and Companion error code when $e is Companion
+     * rejecting the request with a 4xx, or null for a timeout, gateway or
+     * transport error (the request may still be running: keep polling).
+     *
+     * @return ?array{http: int, code: ?string, detail: string}
+     */
+    private static function companionRejection(Throwable $e): ?array
+    {
+        $message = $e->getMessage();
+        if (preg_match('/ failed: HTTP (4\d\d)\b/', $message, $m) !== 1 || in_array((int) $m[1], [408, 429], true)) {
+            return null;
+        }
+
+        $code = preg_match('/"code"\s*:\s*"([a-z0-9_]{1,64})"/i', $message, $c) === 1 ? $c[1] : null;
+
+        return ['http' => (int) $m[1], 'code' => $code, 'detail' => mb_strimwidth($message, 0, 400, '…')];
+    }
+
+    /**
+     * @param  array{http: int, code: ?string, detail: string}  $rejection
+     */
+    private function failRejected(Site $site, ActionLogger $logger, string $actor, string $cacheKey, string $phase, string $key, array $rejection): int
+    {
+        $error = $rejection['code'] ?? "http_{$rejection['http']}";
+        $detail = "Companion refused the {$phase} request (HTTP {$rejection['http']}".($rejection['code'] ? ", {$rejection['code']}" : '').'): '.$rejection['detail'];
+
+        // Rejected before anything was changed on the site, so no
+        // maintenance-mode warning.
+        Cache::put($cacheKey, array_merge((array) Cache::get($cacheKey, []), [
+            'phase' => $phase,
+            'status' => 'failed',
+            'error' => $error,
+            'error_detail' => $detail,
+            'maintenance_left_on' => false,
+        ]), now()->addHours(2));
+
+        $this->error("Backup restore {$phase} rejected for {$site->domain}: {$detail}");
+
+        $logger->record(
+            actionType: ActionLog::TYPE_BACKUP_RESTORE_FAILED,
+            summary: "Backup restore {$phase} rejected for {$site->domain}: {$error}",
+            site: $site,
+            target: $key,
+            details: ['error' => $error, 'http' => $rejection['http'], 'archive_key' => $key],
+            actor: $actor
+        );
+
+        return self::FAILURE;
+    }
+
+    /**
+     * Polls Companion's restore status until it reports one of
+     * $terminalStatuses for THIS restore. A terminal status that belongs to
+     * another archive (or, when applying, another staged_id) — a stale
+     * "staged" state left from an earlier stage — is not accepted; polling
+     * continues until the site's state is ours or the time runs out.
+     *
      * @param  array<int, string>  $terminalStatuses
      * @return array<string, mixed>
      */
-    private function pollUntilComplete(ClockworkCompanionClient $client, string $cacheKey, array $terminalStatuses): array
+    private function pollUntilComplete(ClockworkCompanionClient $client, string $cacheKey, array $terminalStatuses, string $expectedArchiveKey, ?string $expectedStagedId = null): array
     {
         $startTime = time();
         $latest = (array) Cache::get($cacheKey, []);
@@ -322,10 +392,23 @@ class BackupRestoreCommand extends Command
                         'http_code',
                     ];
                     $safeStatus = array_intersect_key($statusRes, array_flip($allowedRemoteKeys));
+                    // The site's own archive_key is kept separately so it
+                    // can never overwrite the key this restore is for.
+                    $remoteKey = isset($statusRes['archive_key']) && is_string($statusRes['archive_key'])
+                        ? mb_substr($statusRes['archive_key'], 0, 1024)
+                        : null;
+                    $safeStatus['remote_archive_key'] = $remoteKey;
                     $latest = array_merge($latest, $safeStatus);
                     Cache::put($cacheKey, $latest, now()->addHours(2));
 
-                    if (in_array($latest['status'] ?? '', $terminalStatuses, true)) {
+                    $isOurs = ($remoteKey === null || hash_equals($expectedArchiveKey, $remoteKey))
+                        && ($expectedStagedId === null || ! isset($safeStatus['staged_id']) || (string) $safeStatus['staged_id'] === $expectedStagedId);
+
+                    if ($remoteKey === null && in_array($latest['status'] ?? '', $terminalStatuses, true)) {
+                        Log::info('BackupRestore: Companion status carries no archive_key; accepting terminal status unverified.');
+                    }
+
+                    if ($isOurs && in_array($latest['status'] ?? '', $terminalStatuses, true)) {
                         return $latest;
                     }
                 }

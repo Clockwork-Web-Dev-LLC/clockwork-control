@@ -216,6 +216,37 @@ return [
         ),
     ],
 
+    // Uptime prober (clockwork:check-site-uptime).
+    'uptime' => [
+        // Guard against the Control host's own network failing. When at
+        // least this share of a run's probes fail without any HTTP response
+        // (timeout, DNS, refused, TLS) AND at least `prober_failure_min_sites`
+        // sites failed that way, the run is treated as inconclusive: those
+        // failures change no site state and send no alerts, and ops gets one
+        // "prober network problem" notice instead.
+        'prober_failure_ratio' => (float) env('CLOCKWORK_UPTIME_PROBER_FAILURE_RATIO', 0.5),
+        'prober_failure_min_sites' => (int) env('CLOCKWORK_UPTIME_PROBER_FAILURE_MIN_SITES', 5),
+        // Optional comma-separated URLs (outside the monitored fleet) that
+        // should always answer. Checked only when a run has transport
+        // failures; if every one of them is unreachable too, the run is
+        // inconclusive regardless of the ratio above. Empty = ratio only.
+        'control_urls' => array_values(array_filter(array_map('trim', explode(
+            ',',
+            (string) env('CLOCKWORK_UPTIME_CONTROL_URLS', ''),
+        )))),
+        // Minimum minutes between two "prober network problem" chat notices.
+        'prober_notice_throttle_minutes' => (int) env('CLOCKWORK_UPTIME_PROBER_NOTICE_THROTTLE_MINUTES', 60),
+        // A 403 with no WAF/CDN/security-plugin signature is what an emptied
+        // or unreadable docroot returns, so it is reported as "probe blocked"
+        // (neither up nor down; ops notice after the probe-blocked hours)
+        // instead of up. false = the old behaviour: every 403 counts as up.
+        'plain_403_is_blocked' => (bool) env('CLOCKWORK_UPTIME_PLAIN_403_IS_BLOCKED', true),
+        // Bytes of each probed homepage kept in memory (the rest is read and
+        // discarded). Body checks look at the first 64 KB; a required keyword
+        // must appear within this much.
+        'max_body_bytes' => (int) env('CLOCKWORK_UPTIME_MAX_BODY_BYTES', 2 * 1024 * 1024),
+    ],
+
     'spinupwp' => [
         'token' => env('CLOCKWORK_SPINUPWP_TOKEN'),
         'base_url' => env('CLOCKWORK_SPINUPWP_BASE_URL', 'https://api.spinupwp.app/v1'),
@@ -343,6 +374,16 @@ return [
             'https://github.com/Clockwork-Web-Dev-LLC/clockwork-companion/releases/latest/download/clockwork-companion.zip',
         ),
 
+        // Release zips are verified before they reach any site: against this
+        // pinned sha256 when set, otherwise against the release's published
+        // `<zip>.sha256`. With neither, the download is refused unless
+        // require_checksum is false. On by default because both plugins'
+        // releases publish the sidecar, so a missing one means something is
+        // wrong, and the bytes go to every site in the fleet.
+        // release_zip_require_checksum applies to Renegade's release zip too.
+        'release_zip_sha256' => env('CLOCKWORK_COMPANION_RELEASE_ZIP_SHA256'),
+        'release_zip_require_checksum' => (bool) env('CLOCKWORK_RELEASE_ZIP_REQUIRE_CHECKSUM', true),
+
         // Local path to the source repo for development (rsync mode). Defaults to
         // ~/Projects/clockwork-companion. env('HOME') is null under Herd's php-fpm
         // (no shell env), so resolve via passwd first and fall back to env('HOME').
@@ -387,6 +428,10 @@ return [
             'CLOCKWORK_RENEGADE_RELEASE_ZIP_URL',
             'https://github.com/Clockwork-Web-Dev-LLC/clockwork-renegade/releases/latest/download/clockwork-renegade.zip',
         ),
+
+        // Optional pinned sha256 for the release zip; see
+        // companion.release_zip_require_checksum above.
+        'release_zip_sha256' => env('CLOCKWORK_RENEGADE_RELEASE_ZIP_SHA256'),
 
         // Local path to the source repo for development. Defaults to
         // ~/Projects/clockwork-renegade.
@@ -517,6 +562,12 @@ return [
         // back so we can still attach sites whose last invoice was years ago.
         'customer_link_window_days' => env('CLOCKWORK_BILL_COM_CUSTOMER_LINK_WINDOW_DAYS', 1095),
         'care_plan_window_days' => env('CLOCKWORK_BILL_COM_CARE_PLAN_WINDOW_DAYS', 400),
+        // The care-plan sync refuses to switch more sites off in one run than
+        // the larger of this many, or this share of the sites currently on a
+        // plan; a bigger drop is far likelier a partial Bill.com answer than
+        // real cancellations. Override once with --allow-mass-off.
+        'care_plan_max_off_count' => env('CLOCKWORK_BILL_COM_CARE_PLAN_MAX_OFF_COUNT', 3),
+        'care_plan_max_off_share' => env('CLOCKWORK_BILL_COM_CARE_PLAN_MAX_OFF_SHARE', 0.25),
     ],
 
     // Modules Directory Feed. Queries the official Clockwork Control directory
@@ -536,6 +587,22 @@ return [
             'https://api.github.com/repos/Clockwork-Web-Dev-LLC/clockwork-control/releases/latest'
         ),
         'cache_ttl' => (int) env('CLOCKWORK_UPDATES_CACHE_TTL', 43200), // 12 hours
+    ],
+
+    // Fleet plugin/theme update queueing (nightly loop, Updates page).
+    'site_updates' => [
+        // Before queueing a plugin update, ask wordpress.org whether the
+        // plugin's folder belongs to an unrelated directory plugin (a private
+        // plugin sharing a public slug). Themes are always checked.
+        'plugin_identity_check' => (bool) env('CLOCKWORK_UPDATES_PLUGIN_IDENTITY_CHECK', true),
+        // The stale-job reaper fails a long-pending update only when the
+        // update queue has made no progress for this many minutes (or, on
+        // the database queue driver, when no queued job exists for it).
+        'stalled_queue_minutes' => (int) env('CLOCKWORK_UPDATES_STALLED_QUEUE_MINUTES', 30),
+        // The nightly loop skips a site whose Companion snapshot is older than
+        // this (the refresh just before the loop did not reach it), and any
+        // site the uptime monitor has down or in maintenance.
+        'max_snapshot_age_hours' => (int) env('CLOCKWORK_UPDATES_MAX_SNAPSHOT_AGE_HOURS', 6),
     ],
 
     // RDAP Domain Expiration & Registrar tracking settings.
@@ -568,8 +635,11 @@ return [
     ],
 
     // Anonymous usage telemetry — enabled by default, easily disabled anytime.
-    // Sends only a bucketed site count and list of enabled module IDs.
-    // Never domains, IPs, emails, database contents, or any identifying data.
+    // Sends only a random install ID (generated once, derived from nothing on
+    // this install), the site and server counts as ranges (e.g. "6-25"), and
+    // the enabled module IDs with a site/server count range for each — see
+    // TelemetryPayloadBuilder. Never exact counts, domains, IPs, emails,
+    // database contents, or any other identifying data.
     // See resources/docs/reference/env-vars.md for the full disclosure.
     'telemetry' => [
         'enabled' => (bool) env('CLOCKWORK_TELEMETRY_ENABLED', true),
@@ -580,6 +650,30 @@ return [
     'ai_remedy' => [
         'openrouter_api_key' => env('OPENROUTER_API_KEY'),
         'debounce_seconds' => (int) env('CLOCKWORK_AI_REMEDY_DEBOUNCE_SECONDS', 60),
+    ],
+
+    // Gatekeeper (login lockout) fleet defaults.
+    'gatekeeper' => [
+        // Default "unlock" link shown on the lockout page. Empty = no link
+        // unless one is set on the Gatekeeper settings page or per site.
+        'unlock_url' => (string) env('CLOCKWORK_GATEKEEPER_UNLOCK_URL', ''),
+    ],
+
+    // IP bans (fail2ban `clockwork` jail) fed by site-reported lockouts.
+    'bans' => [
+        // Most lockout rows accepted from one site in one pull. A site can
+        // report any IPs it likes (an old plugin, or a compromised site), so
+        // one site must not be able to flood the review queue or the
+        // firewall. Rows past the cap are dropped and logged.
+        'max_lockouts_per_site' => (int) env('CLOCKWORK_BANS_MAX_LOCKOUTS_PER_SITE', 200),
+
+        // Control's own public egress IPs (IPv4 and/or IPv6, comma-separated).
+        // They are added to every jail's ignoreip and are never banned, so a
+        // site cannot get Control locked out of the fleet on all ports.
+        'control_egress_ips' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('CLOCKWORK_CONTROL_EGRESS_IPS', '')),
+        ))),
     ],
 
     // Security & outbound network restrictions.

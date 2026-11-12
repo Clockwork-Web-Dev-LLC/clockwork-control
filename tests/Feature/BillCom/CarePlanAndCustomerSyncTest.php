@@ -5,8 +5,10 @@ namespace Tests\Feature\BillCom;
 use App\Models\ActionLog;
 use App\Models\Site;
 use Mockery;
+use Modules\BillCom\BillComCarePlanItem;
 use Modules\BillCom\BillComClient;
 use Modules\BillCom\BillComCustomer;
+use Modules\BillCom\CarePlanSyncAborted;
 use Modules\BillCom\CarePlanSyncService;
 use Modules\BillCom\CustomerSyncService;
 
@@ -224,14 +226,14 @@ describe('CarePlanSyncService::sync()', function () {
             'care_plan_override' => null,
         ]);
 
-        // Care-plan Item exists, but no invoice this window references it at
-        // all for this site/customer — so neither the domain set nor the
-        // customer fallback set contains anything for this site.
+        // Care-plan Item exists, but no invoice this window references it
+        // for this site/customer (only another client's) — so neither the
+        // domain set nor the customer fallback set contains this site.
         $client = billComClientMock(
             items: [
                 ['id' => 'item-care-1', 'name' => 'Care Plan - Monthly'],
             ],
-            invoices: [],
+            invoices: [billComSingleLineInvoice('0cuOTHER1', 'Care plan for still-paying.example.com', 'item-care-1')],
         );
 
         $stats = (new CarePlanSyncService($client))->sync(windowDays: 60, itemRegex: '/care plan/i');
@@ -441,5 +443,64 @@ describe('CarePlanSyncService::sync() domain normalization', function () {
             ->and($stats['sites_set_true'])->toBe(1)
             ->and($stats['domain_collisions'])->toBe(['example.org' => 2])
             ->and($stats['unmatched_care_plan_domains'])->toBe([]);
+    });
+});
+
+describe('CarePlanSyncService::sync() refuses answers that look wrong', function () {
+    /** $count linked sites currently on a care plan, none of them on this run's invoices. */
+    function billComSitesOnPlan(int $count, string $prefix): array
+    {
+        $customer = BillComCustomer::create(['id' => "0cu{$prefix}", 'name' => 'Acme Corp', 'archived' => false]);
+
+        return collect(range(1, $count))->map(fn (int $i) => Site::factory()->create([
+            'domain' => "{$prefix}-{$i}.example.com", 'bill_com_customer_id' => $customer->id,
+            'care_plan_enabled' => true, 'care_plan_override' => null,
+        ]))->all();
+    }
+
+    it('changes nothing when Bill.com returns no invoices, no items, or no care-plan items', function (array $items, array $invoices, string $message) {
+        $sites = billComSitesOnPlan(5, 'empty-'.md5($message));
+        $client = billComClientMock(items: $items, invoices: $invoices);
+
+        expect(fn () => (new CarePlanSyncService($client))->sync(windowDays: 400, itemRegex: '/care plan/i'))
+            ->toThrow(CarePlanSyncAborted::class, $message);
+
+        foreach ($sites as $site) {
+            expect($site->refresh()->care_plan_enabled)->toBeTrue();
+        }
+        expect(ActionLog::query()->where('action_type', ActionLog::TYPE_CARE_PLAN_TOGGLED)->exists())->toBeFalse()
+            ->and(BillComCarePlanItem::query()->exists())->toBeFalse();
+    })->with([
+        'no invoices' => [[['id' => 'item-care-1', 'name' => 'Care Plan - Monthly']], [], 'returned no invoices'],
+        'no items' => [[], [billComSingleLineInvoice('0cuX', 'Care plan for other.example.com')], 'returned no items'],
+        'no care-plan items' => [[['id' => 'item-hosting', 'name' => 'Hosting']], [billComSingleLineInvoice('0cuX', 'Hosting for other.example.com', 'item-hosting')], 'No Bill.com item matches'],
+    ]);
+
+    it('refuses to switch off more sites at once than the configured limit, unless told to', function () {
+        $sites = billComSitesOnPlan(10, 'mass-off');
+        $client = billComClientMock(
+            items: [['id' => 'item-care-1', 'name' => 'Care Plan - Monthly']],
+            invoices: [billComSingleLineInvoice('0cuOTHER', 'Care plan for unrelated.example.com', 'item-care-1')],
+        );
+
+        expect(fn () => (new CarePlanSyncService($client))->sync(windowDays: 400, itemRegex: '/care plan/i'))
+            ->toThrow(CarePlanSyncAborted::class, 'would switch 10 of 10 care-plan sites off');
+        expect(collect($sites)->every(fn (Site $site) => $site->refresh()->care_plan_enabled))->toBeTrue();
+
+        $stats = (new CarePlanSyncService($client))->sync(windowDays: 400, itemRegex: '/care plan/i', allowMassOff: true);
+        expect($stats['sites_set_false'])->toBe(10)
+            ->and(collect($sites)->every(fn (Site $site) => ! $site->refresh()->care_plan_enabled))->toBeTrue();
+    });
+
+    it('still switches off a few sites, within the configured share', function () {
+        config(['clockwork.bill_com.care_plan_max_off_count' => 1, 'clockwork.bill_com.care_plan_max_off_share' => 0.25]);
+        $sites = billComSitesOnPlan(8, 'few-off');
+        // Six of the eight are still invoiced; two lapsed (2 <= 25% of 8).
+        $invoices = collect(array_slice($sites, 0, 6))->map(fn (Site $site, int $i) => billComSingleLineInvoice('0cuOTHER', "Care plan for {$site->domain}", 'item-care-1', 'INV-'.$i))->all();
+        $client = billComClientMock(items: [['id' => 'item-care-1', 'name' => 'Care Plan - Monthly']], invoices: $invoices);
+
+        $stats = (new CarePlanSyncService($client))->sync(windowDays: 400, itemRegex: '/care plan/i');
+
+        expect($stats['sites_set_false'])->toBe(2);
     });
 });

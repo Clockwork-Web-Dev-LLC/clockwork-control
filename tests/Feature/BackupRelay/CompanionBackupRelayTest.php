@@ -3,6 +3,7 @@
 namespace Tests\Feature\BackupRelay;
 
 use App\Models\Site;
+use App\Models\SiteBackup;
 use App\Models\User;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
@@ -12,6 +13,23 @@ use Modules\BackupRelay\Services\CompanionBackupRelayAdapter;
 use Modules\BackupRelay\Services\GlacierUploader;
 use Modules\Core\Contracts\DirectS3BackupRelayAdapter;
 use Modules\Core\Contracts\HostingProvider;
+
+/**
+ * A Companion /backup/create that really PUTs a $bytes-long object to the
+ * key it was given (unless $store is false), then reports $response.
+ *
+ * @param  array<string, mixed>  $response
+ */
+function companionRelayStoresObject(int $bytes, array $response, bool $store = true): \Closure
+{
+    return function ($request) use ($bytes, $response, $store) {
+        if ($store) {
+            Storage::disk('s3-backup-relay')->put((string) $request->data()['destination_key'], str_repeat('z', $bytes));
+        }
+
+        return Http::response($response, 200);
+    };
+}
 
 describe('Companion Backup Relay (S3 Glacier Instant Retrieval)', function () {
     beforeEach(function () {
@@ -65,12 +83,12 @@ describe('Companion Backup Relay (S3 Glacier Instant Retrieval)', function () {
         ]);
 
         Http::fake([
-            'https://wpengine-client.com/wp-json/clockwork/v1/backup/create*' => Http::response([
+            'https://wpengine-client.com/wp-json/clockwork/v1/backup/create*' => companionRelayStoresObject(4096, [
                 'ok' => true,
-                'size_bytes' => 52428800,
+                'size_bytes' => 4096,
                 'sha256' => 'abc123def456',
                 'duration_ms' => 4500,
-            ], 200),
+            ]),
         ]);
 
         $uploader = new GlacierUploader('s3-backup-relay');
@@ -82,7 +100,7 @@ describe('Companion Backup Relay (S3 Glacier Instant Retrieval)', function () {
 
         $site->refresh();
         expect($site->backup_relay_last_archived_at)->not->toBeNull()
-            ->and($site->backup_relay_last_size_bytes)->toBe(52428800)
+            ->and($site->backup_relay_last_size_bytes)->toBe(4096)
             ->and($site->backup_relay_last_sha256)->toBe('abc123def456');
 
         Http::assertSent(function ($request) {
@@ -96,7 +114,7 @@ describe('Companion Backup Relay (S3 Glacier Instant Retrieval)', function () {
         Storage::disk('s3-backup-relay')->assertExists('archives/wpengine-client.com/2026-09-11.zip.sha256.json');
         $sidecar = json_decode((string) Storage::disk('s3-backup-relay')->get('archives/wpengine-client.com/2026-09-11.zip.sha256.json'), true);
         expect($sidecar['sha256'])->toBe('abc123def456')
-            ->and($sidecar['size_bytes'])->toBe(52428800);
+            ->and($sidecar['size_bytes'])->toBe(4096);
 
         $secondResult = $job->handle($uploader);
         expect($secondResult)->toBe('skipped');
@@ -112,11 +130,11 @@ describe('Companion Backup Relay (S3 Glacier Instant Retrieval)', function () {
         ]);
 
         Http::fake([
-            'https://daily-custom.com/wp-json/clockwork/v1/backup/create*' => Http::response([
+            'https://daily-custom.com/wp-json/clockwork/v1/backup/create*' => companionRelayStoresObject(1024, [
                 'ok' => true,
                 'size_bytes' => 1024,
                 'sha256' => 'deadbeef',
-            ], 200),
+            ]),
         ]);
 
         $uploader = new GlacierUploader('s3-backup-relay');
@@ -159,6 +177,50 @@ describe('Companion Backup Relay (S3 Glacier Instant Retrieval)', function () {
             ->and($site->backup_relay_last_size_bytes)->toBe(2048);
 
         Http::assertNothingSent();
+    });
+
+    it('does not mark a site archived when Companion says ok but nothing reached storage', function () {
+        $site = Site::factory()->custom()->withCompanionInstalled()->create([
+            'domain' => 'ok-but-missing.example.com', 'companion_capabilities' => ['backup-create'],
+            'backup_relay_enabled' => true, 'backup_relay_last_archived_at' => null,
+        ]);
+        Http::fake(['https://ok-but-missing.example.com/*' => companionRelayStoresObject(0, ['ok' => true, 'size_bytes' => 2048, 'sha256' => 'abc'], store: false)]);
+
+        expect(fn () => (new ArchiveSiteBackupJob($site))->handle(new GlacierUploader('s3-backup-relay')))
+            ->toThrow(\RuntimeException::class, 'the object is not in storage');
+
+        expect($site->fresh()->backup_relay_last_archived_at)->toBeNull()
+            ->and(SiteBackup::query()->where('site_id', $site->id)->exists())->toBeFalse();
+    });
+
+    it('refuses an empty or short object after Companion says ok, and removes it', function () {
+        $site = Site::factory()->custom()->withCompanionInstalled()->create([
+            'domain' => 'short-upload.example.com', 'companion_capabilities' => ['backup-create'],
+            'backup_relay_enabled' => true, 'backup_relay_last_archived_at' => null,
+        ]);
+        Http::fake(['https://short-upload.example.com/*' => companionRelayStoresObject(100, ['ok' => true, 'size_bytes' => 2048, 'sha256' => 'abc'])]);
+
+        expect(fn () => (new ArchiveSiteBackupJob($site))->handle(new GlacierUploader('s3-backup-relay')))
+            ->toThrow(\RuntimeException::class, 'incomplete transfer');
+
+        Storage::disk('s3-backup-relay')->assertMissing('archives/short-upload.example.com/2026-09-11.zip');
+        expect($site->fresh()->backup_relay_last_archived_at)->toBeNull()
+            ->and(SiteBackup::query()->where('site_id', $site->id)->exists())->toBeFalse();
+    });
+
+    it('uploads again over an empty leftover object instead of counting it as the backup', function () {
+        $site = Site::factory()->custom()->withCompanionInstalled()->create([
+            'domain' => 'empty-leftover.example.com', 'companion_capabilities' => ['backup-create'],
+            'backup_relay_enabled' => true, 'backup_relay_last_archived_at' => null,
+        ]);
+        Storage::disk('s3-backup-relay')->put('archives/empty-leftover.example.com/2026-09-11.zip', '');
+        Http::fake(['https://empty-leftover.example.com/*' => companionRelayStoresObject(512, ['ok' => true, 'size_bytes' => 512, 'sha256' => 'abc'])]);
+
+        expect((new ArchiveSiteBackupJob($site))->handle(new GlacierUploader('s3-backup-relay')))->toBe('archived');
+
+        Http::assertSentCount(1);
+        expect($site->fresh()->backup_relay_last_size_bytes)->toBe(512)
+            ->and(SiteBackup::query()->where('site_id', $site->id)->value('bytes'))->toBe(512);
     });
 
     it('handles companion backup generation failures gracefully', function () {

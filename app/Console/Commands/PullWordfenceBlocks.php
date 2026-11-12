@@ -9,6 +9,7 @@ use App\Models\Site;
 use App\Services\Chat\ChatNotifier;
 use App\Services\Fail2ban\Fail2banClient;
 use App\Services\Fail2ban\IgnoreIpMatcher;
+use App\Services\Fail2ban\SiteReportedIpFilter;
 use App\Services\Ingest\IngestScheduleGate;
 use App\Services\Wordfence\WordfenceBlocksPuller;
 use Illuminate\Console\Command;
@@ -136,6 +137,8 @@ class PullWordfenceBlocks extends Command
                 continue;
             }
 
+            $blocks = app(SiteReportedIpFilter::class)->filter($blocks, $site, 'wordfence');
+
             foreach ($blocks as $block) {
                 $stats['blocks']++;
 
@@ -154,7 +157,21 @@ class PullWordfenceBlocks extends Command
                     continue;
                 }
 
-                $action = $this->processBlock($server, $site, $block, $autoBan, $dryRun, $fail2ban, $chat, $stats);
+                // One bad row (or a DB error writing it) must not abort this
+                // site, every later site, and every later run.
+                try {
+                    $action = $this->processBlock($server, $site, $block, $autoBan, $dryRun, $fail2ban, $chat, $stats);
+                } catch (\Throwable $e) {
+                    $stats['errors']++;
+                    Log::warning('wordfence.block.failed', [
+                        'server' => $server->name,
+                        'site' => $site->domain,
+                        'ip' => $block['ip'],
+                        'error' => $e->getMessage(),
+                    ]);
+
+                    continue;
+                }
 
                 // Same fix as PullLlarLockouts::pullForServer() — the source
                 // query returns every block still active, not just new ones,
@@ -220,6 +237,7 @@ class PullWordfenceBlocks extends Command
             ->whereIn('status', [
                 ReviewQueueEntry::STATUS_PENDING,
                 ReviewQueueEntry::STATUS_QUEUED_FOR_BAN,
+                ReviewQueueEntry::STATUS_PROCESSING,
             ])
             ->first();
 
@@ -266,8 +284,8 @@ class PullWordfenceBlocks extends Command
                 'llm_reasoning' => null,
                 'decision' => BlockedIp::DECISION_AUTO,
                 'decided_by' => 'wordfence-auto',
-                'banned_at' => Carbon::now(),
-                'expires_at' => null,
+                'banned_at' => $bannedAt = Carbon::now(),
+                'expires_at' => Fail2banClient::banExpiresAt($bannedAt),
                 'unbanned_at' => null,
             ]);
 
@@ -305,6 +323,7 @@ class PullWordfenceBlocks extends Command
                 'wf_type' => $block['type'],
                 'wf_reason' => $block['reason'],
                 'occurrences' => 1,
+                'event_keys' => [ReviewQueueEntry::lockoutEventKey($site->id, $block['expires_at'], (string) $block['type'])],
                 'sites_seen' => [$site->domain],
                 'first_seen_at' => Carbon::now()->toIso8601String(),
                 'last_seen_at' => Carbon::now()->toIso8601String(),
@@ -318,8 +337,12 @@ class PullWordfenceBlocks extends Command
      */
     private function bumpExistingEntry(ReviewQueueEntry $entry, Site $site, array $block): void
     {
-        $evidence = $entry->evidence ?? [];
-        $evidence['occurrences'] = (int) ($evidence['occurrences'] ?? 1) + 1;
+        // Only a block with a new expiry (or on another site) is a new event;
+        // the same still-active block comes back on every pull.
+        $evidence = ReviewQueueEntry::withLockoutEvent(
+            $entry->evidence ?? [],
+            ReviewQueueEntry::lockoutEventKey($site->id, $block['expires_at'], (string) $block['type']),
+        );
 
         $sites = $evidence['sites_seen'] ?? [];
         if (! in_array($site->domain, $sites, true)) {

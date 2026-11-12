@@ -34,6 +34,7 @@ function makeExampleSite(array $overrides = []): Site
         'auto_updates_paused' => false,
         'wp_plugin_updates' => true,
         'wp_theme_updates' => true,
+        'companion_snapshot_at' => now(),
     ], $overrides));
 }
 

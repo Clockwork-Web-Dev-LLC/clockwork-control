@@ -17,7 +17,7 @@
             <div class="rounded-lg bg-white/60 border border-amber-100 px-3 py-2">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <span class="text-xs font-bold uppercase tracking-wide text-amber-800"><i class="fa-solid {{ $categoryClass::icon($category) }}"></i> {{ $categoryClass::label($category) }}</span>
-                    @if ($category === $categoryClass::FIRST_REPORT && $report->schedule)
+                    @if (in_array($category, [$categoryClass::FIRST_REPORT, $categoryClass::RECIPIENTS], true) && $report->schedule)
                         <a href="{{ route('client-reports.schedules.edit', $report->schedule) }}" class="text-xs font-semibold text-amber-900 underline hover:no-underline">Check the schedule's recipients →</a>
                     @elseif ($tab !== null && $report->site)
                         <a href="{{ route('sites.show', ['site' => $report->site, 'tab' => $tab]) }}" class="text-xs font-semibold text-amber-900 underline hover:no-underline">Open the {{ $tabLabels[$tab] ?? $tab }} →</a>

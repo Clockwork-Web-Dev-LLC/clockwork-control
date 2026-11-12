@@ -234,6 +234,24 @@ describe('addToAllowlist', function () {
         expect($entry->added_by_user_id)->toBe($user->id);
     });
 
+    it('pins the allowlist entry to the content the latest scan read for the file', function () {
+        $site = Site::factory()->spinupwp()->create();
+        checksumScanForViewFile($site, [
+            'wp_path' => '/var/www/example',
+            'modified' => ['wp-includes/load.php'],
+            'missing' => [],
+            'should_not_exist' => [],
+            'file_hashes' => ['wp-includes/load.php' => str_repeat('e', 64)],
+        ]);
+
+        $this->actingAs(User::factory()->create())->post(route('security.scans.allowlist.add', $site), [
+            'path' => 'wp-includes/load.php',
+            'bucket' => SiteCoreChecksumAllowlist::BUCKET_MODIFIED,
+        ])->assertRedirect();
+
+        expect(SiteCoreChecksumAllowlist::query()->where('site_id', $site->id)->sole()->sha256)->toBe(str_repeat('e', 64));
+    });
+
     it('refuses to allowlist a path that was NOT flagged in the latest scan', function () {
         $site = Site::factory()->spinupwp()->create();
         checksumScanForViewFile($site, [

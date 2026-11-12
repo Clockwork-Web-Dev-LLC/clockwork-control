@@ -121,7 +121,7 @@
                     @endif
                 </div>
                 <p class="text-xs text-[var(--color-ink-muted)] max-w-xl">
-                    Transmits high-level platform usage (exact site count, server count, active modules, and per-module breakdown) once a week. Zero private data, URLs, or credentials.
+                    Transmits a random install ID, your site and server counts as ranges (e.g. 6–25), and the enabled module IDs with a count range for each, once a week. Nothing else: no exact counts, URLs, or credentials.
                 </p>
             </div>
 
@@ -158,16 +158,16 @@
             <div class="card px-3.5 py-2.5 bg-[var(--color-surface-alt)]/40">
                 <div class="text-[10px] uppercase tracking-wider text-[var(--color-ink-soft)] font-medium">Managed Sites</div>
                 <div class="text-xl font-display font-semibold text-[var(--color-ink-strong)] font-data mt-0.5">
-                    {{ number_format($telemetryPayload['sites_count'] ?? 0) }}
+                    {{ $telemetryPayload['sites_count_bucket'] ?? '0' }}
                 </div>
-                <div class="text-[10px] text-[var(--color-ink-soft)] mt-0.5">Exact fleet total</div>
+                <div class="text-[10px] text-[var(--color-ink-soft)] mt-0.5">Range sent</div>
             </div>
             <div class="card px-3.5 py-2.5 bg-[var(--color-surface-alt)]/40">
                 <div class="text-[10px] uppercase tracking-wider text-[var(--color-ink-soft)] font-medium">Connected Servers</div>
                 <div class="text-xl font-display font-semibold text-[var(--color-ink-strong)] font-data mt-0.5">
-                    {{ number_format($telemetryPayload['servers_count'] ?? 0) }}
+                    {{ $telemetryPayload['servers_count_bucket'] ?? '0' }}
                 </div>
-                <div class="text-[10px] text-[var(--color-ink-soft)] mt-0.5">Host machines</div>
+                <div class="text-[10px] text-[var(--color-ink-soft)] mt-0.5">Range sent</div>
             </div>
             <div class="card px-3.5 py-2.5 bg-[var(--color-surface-alt)]/40">
                 <div class="text-[10px] uppercase tracking-wider text-[var(--color-ink-soft)] font-medium">Active Modules</div>
@@ -214,7 +214,7 @@
                     Enabled Modules &amp; Fleet Breakdown
                 </span>
                 <span class="text-[11px] text-[var(--color-ink-soft)] font-data">
-                    Exact counts transmitted
+                    Exact counts shown here only — sent as ranges
                 </span>
             </div>
 

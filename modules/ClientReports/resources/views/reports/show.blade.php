@@ -3,12 +3,23 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{ $report->title }} · {{ $report->site->domain }}</title>
+    {{-- The site can be archived after the report was sent (a global scope then hides it). --}}
+    <title>{{ $report->title }} · {{ $report->site?->domain ?? ($report->sections_data['site']['domain'] ?? '') }}</title>
     @include('partials.favicon')
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    {{-- The app's own built stylesheet (Tailwind utilities and Font Awesome),
+         not a script from a third-party CDN: this page is public and is also
+         opened by signed-in operators on the app's origin, so a compromised
+         CDN script would run with their session. --}}
+    @vite(['resources/css/app.css'])
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
+        /* The app stylesheet sizes and colours the dashboard (13px base, theme
+           surface); the report keeps the standard 16px base and its own light page. */
+        html {
+            font-size: 16px;
+            background-color: #f8fafc;
+            color: #0f172a;
+        }
         body {
             font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
             background-color: #f8fafc;

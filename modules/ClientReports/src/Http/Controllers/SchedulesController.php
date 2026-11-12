@@ -17,6 +17,7 @@ use Modules\ClientReports\Models\ClientReportTemplate;
 use Modules\ClientReports\Services\ReportBrowser;
 use Modules\ClientReports\Services\ReportRecipientsSyncService;
 use Modules\ClientReports\Services\ScheduledReportRunner;
+use Modules\ClientReports\Services\UnsentReportRecipients;
 use Throwable;
 
 class SchedulesController extends Controller
@@ -27,6 +28,7 @@ class SchedulesController extends Controller
     /** Schedule list filters: who won't get a report, and why. */
     public const FILTERS = [
         'all' => 'All',
+        'check_recipients' => 'Check recipients',
         'wont_send' => 'Won\'t send: no care plan',
         'no_recipients' => 'No recipients',
         'disabled' => 'Disabled',
@@ -45,6 +47,7 @@ class SchedulesController extends Controller
 
         $matches = [
             'all' => fn (ClientReportSchedule $s) => true,
+            'check_recipients' => fn (ClientReportSchedule $s) => $s->needsRecipientReview(),
             'wont_send' => fn (ClientReportSchedule $s) => ! ScheduledReportRunner::siteIsEligible($s->site),
             'no_recipients' => fn (ClientReportSchedule $s) => array_filter((array) $s->recipients) === [],
             'disabled' => fn (ClientReportSchedule $s) => ! $s->is_enabled,
@@ -137,7 +140,8 @@ class SchedulesController extends Controller
         $validated = $request->validate([
             'site_id' => ['required', 'integer', 'exists:sites,id', 'unique:client_report_schedules,site_id'],
             'template_id' => ['nullable', 'integer', 'exists:client_report_templates,id'],
-            'frequency' => ['required', 'string', 'in:weekly,monthly'],
+            // Reports are monthly; "weekly" from an old form is stored as monthly.
+            'frequency' => ['sometimes', 'string', 'in:weekly,monthly'],
             'delivery_mode' => ['required', 'string', 'in:auto,draft'],
             'recipients' => ['nullable', 'string'],
             'is_enabled' => ['sometimes', 'boolean'],
@@ -159,7 +163,7 @@ class SchedulesController extends Controller
             }
         }
 
-        $frequency = $validated['frequency'];
+        $frequency = ClientReportSchedule::FREQUENCY_MONTHLY;
         $nextRun = (new ClientReportSchedule(['frequency' => $frequency]))->computeNextRun();
 
         $schedule = ClientReportSchedule::create([
@@ -200,7 +204,8 @@ class SchedulesController extends Controller
     {
         $validated = $request->validate([
             'template_id' => ['nullable', 'integer', 'exists:client_report_templates,id'],
-            'frequency' => ['required', 'string', 'in:weekly,monthly'],
+            // Reports are monthly; "weekly" from an old form is stored as monthly.
+            'frequency' => ['sometimes', 'string', 'in:weekly,monthly'],
             'delivery_mode' => ['required', 'string', 'in:auto,draft'],
             'recipients' => ['nullable', 'string'],
             'is_enabled' => ['sometimes', 'boolean'],
@@ -224,7 +229,7 @@ class SchedulesController extends Controller
 
         $updates = [
             'template_id' => $validated['template_id'] ?? null,
-            'frequency' => $validated['frequency'],
+            'frequency' => ClientReportSchedule::FREQUENCY_MONTHLY,
             'delivery_mode' => $validated['delivery_mode'],
             'recipients' => $recipients,
             'is_enabled' => $request->boolean('is_enabled', true),
@@ -232,22 +237,24 @@ class SchedulesController extends Controller
 
         // If schedule has no next_run_at, set one based on updated frequency
         if ($schedule->next_run_at === null) {
-            $updates['next_run_at'] = (new ClientReportSchedule(['frequency' => $validated['frequency']]))->computeNextRun();
+            $updates['next_run_at'] = (new ClientReportSchedule)->computeNextRun();
         }
+
+        // Saving the form is the operator's check of the recipients, so a
+        // pending "check the recipients" flag is answered by it.
+        $updates['recipients_review_reason'] = null;
 
         $schedule->update($updates);
 
         // A held report keeps the recipients it was compiled with, and Send
         // emails those: bring this schedule's unsent copies in line, so the
-        // fix the operator just made is the list that gets the report.
-        // Partly sent ones too; who already has it stays in sent_to.
-        if ($recipients !== []) {
-            ClientReport::query()
-                ->where('schedule_id', $schedule->id)
-                ->where('status', ClientReport::STATUS_GENERATED)
-                ->get()
-                ->each(fn (ClientReport $report) => $report->update(['client_email' => implode(', ', $recipients)]));
-        }
+        // list the operator just saved is the list that gets the report —
+        // an emptied list included, which leaves them with nobody to send
+        // to rather than the old addresses. Partly sent ones too; who
+        // already has it stays in sent_to. The schedule does this itself
+        // whenever its recipients change; done here as well so that saving
+        // an unchanged form still corrects a copy that had drifted.
+        app(UnsentReportRecipients::class)->bringInLine($schedule);
 
         if ($schedule->site) {
             app(ReportRecipientsSyncService::class)->pushToSite($schedule->site, $schedule);

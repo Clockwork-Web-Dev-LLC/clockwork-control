@@ -2,6 +2,8 @@
 
 namespace App\Services\Fail2ban;
 
+use Illuminate\Support\Carbon;
+
 /**
  * Decides whether an IP is on fail2ban's `ignoreip` whitelist — Cloudflare edge
  * ranges (v4 + v6), our own fleet's public IPs, and loopback. Used at ingest
@@ -15,8 +17,17 @@ namespace App\Services\Fail2ban;
  */
 class IgnoreIpMatcher
 {
+    /**
+     * How long a built list is reused. Long-lived processes (queue workers,
+     * the log tailer) would otherwise never see a newly added fleet server,
+     * egress IP or Cloudflare range until they restarted.
+     */
+    private const RELOAD_SECONDS = 60;
+
     /** @var array{v4: string[], v6: string[], exact: string[]}|null */
     private ?array $loaded = null;
+
+    private int $loadedAt = 0;
 
     public function __construct(private readonly IgnoreIpListBuilder $builder) {}
 
@@ -37,8 +48,8 @@ class IgnoreIpMatcher
 
         $this->load();
 
-        if (in_array($ip, $this->loaded['exact'], true)) {
-            return 'fleet IP / loopback';
+        if (in_array(self::normalize($ip), $this->loaded['exact'], true)) {
+            return 'fleet IP / Control egress IP / loopback';
         }
 
         $isV4 = (bool) filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4);
@@ -62,7 +73,7 @@ class IgnoreIpMatcher
 
     private function load(): void
     {
-        if ($this->loaded !== null) {
+        if ($this->loaded !== null && Carbon::now()->getTimestamp() - $this->loadedAt < self::RELOAD_SECONDS) {
             return;
         }
 
@@ -71,11 +82,23 @@ class IgnoreIpMatcher
             if (str_contains($entry, '/')) {
                 str_contains($entry, ':') ? $v6[] = $entry : $v4[] = $entry;
             } else {
-                $exact[] = $entry;
+                $exact[] = self::normalize($entry);
             }
         }
 
         $this->loaded = ['v4' => $v4, 'v6' => $v6, 'exact' => $exact];
+        $this->loadedAt = Carbon::now()->getTimestamp();
+    }
+
+    /**
+     * Canonical text form, so `2001:DB8:0::1` and `2001:db8::1` compare equal.
+     */
+    private static function normalize(string $ip): string
+    {
+        $packed = @inet_pton($ip);
+        $text = $packed === false ? false : @inet_ntop($packed);
+
+        return $text === false ? $ip : $text;
     }
 
     private function ipv4InCidr(string $ip, string $cidr): bool

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Uptime;
 
+use App\Models\ActionLog;
 use App\Models\Site;
 use App\Models\SiteUptimeEvent;
 use App\Services\Chat\ChatNotifier;
@@ -487,5 +488,58 @@ describe('CheckSiteUptime command (uptime_monitoring_enabled gate)', function ()
         // inside UptimeStateUpdater.
         expect($disabled->uptime_last_checked_at)->toBeNull()
             ->and($disabled->uptime_state)->toBe('unknown');
+    });
+
+    it('treats a plain 503 as maintenance when Control switched maintenance mode on and has not switched it off', function () {
+        $site = Site::factory()->create(['uptime_state' => 'up', 'uptime_consecutive_failures' => 1]);
+        ActionLog::create([
+            'site_id' => $site->id, 'action_type' => ActionLog::TYPE_MAINTENANCE_MODE_TOGGLED,
+            'target' => 'enabled', 'summary' => 'Maintenance mode enabled', 'ok' => true, 'actor' => 'manual', 'ran_at' => now()->subMinutes(10),
+        ]);
+
+        $chat = $this->mock(ChatNotifier::class);
+        $chat->shouldReceive('siteEnteredMaintenance')->once()->andReturn(true);
+        $chat->shouldNotReceive('siteWentDown');
+        $this->mock(SmsNotifier::class)->shouldNotReceive('siteWentDown');
+
+        app(UptimeStateUpdater::class)->update($site, UptimeProbeResult::badStatus(503, 90, 'HTTP 503'));
+
+        expect($site->refresh()->uptime_state)->toBe('maintenance');
+    });
+
+    it('sends the recovery SMS when a paged outage passes through maintenance before coming back up', function () {
+        $site = Site::factory()->create(['uptime_state' => 'up', 'uptime_consecutive_failures' => 0, 'care_plan_enabled' => true]);
+        $this->mock(UptimeDiagnostician::class)->shouldReceive('diagnose')->andReturn(null);
+
+        $chat = $this->mock(ChatNotifier::class);
+        $chat->shouldReceive('siteWentDown')->once()->andReturn(true);
+        $chat->shouldReceive('siteEnteredMaintenance')->once()->andReturn(true);
+        $chat->shouldReceive('siteExitedMaintenance')->once()->andReturn(true);
+
+        $sms = $this->mock(SmsNotifier::class);
+        $sms->shouldReceive('siteWentDown')->once()->andReturn(true);
+        $sms->shouldReceive('siteWentUp')->once()->withArgs(fn ($s, $sec) => $s->id === $site->id && $sec >= 1200)->andReturn(true);
+
+        $updater = app(UptimeStateUpdater::class);
+        $updater->update($site, UptimeProbeResult::badStatus(500, 90, 'HTTP 500'));
+        $updater->update($site, UptimeProbeResult::badStatus(500, 90, 'HTTP 500'));
+        $this->travel(10)->minutes();
+        $updater->update($site, UptimeProbeResult::maintenance(503, 90, 'HTTP 503 (scheduled maintenance)'));
+        $this->travel(10)->minutes();
+        $updater->update($site, UptimeProbeResult::success(200, 90));
+
+        expect($site->refresh()->uptime_state)->toBe('up');
+    });
+
+    it('sends no recovery SMS when maintenance was not preceded by an outage', function () {
+        $site = Site::factory()->create(['uptime_state' => 'up']);
+        $chat = $this->mock(ChatNotifier::class);
+        $chat->shouldReceive('siteEnteredMaintenance')->once()->andReturn(true);
+        $chat->shouldReceive('siteExitedMaintenance')->once()->andReturn(true);
+        $this->mock(SmsNotifier::class)->shouldNotReceive('siteWentUp');
+
+        $updater = app(UptimeStateUpdater::class);
+        $updater->update($site, UptimeProbeResult::maintenance(503, 90, 'HTTP 503 (scheduled maintenance)'));
+        $updater->update($site, UptimeProbeResult::success(200, 90));
     });
 });

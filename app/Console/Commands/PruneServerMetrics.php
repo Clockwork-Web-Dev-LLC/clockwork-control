@@ -13,7 +13,16 @@ class PruneServerMetrics extends Command
 
     public function handle(): int
     {
-        $days = (int) $this->option('days');
+        // Clamped like PruneScheduledJobRuns: --days=0 or a non-numeric value
+        // (which (int) turns into 0) would otherwise set the cutoff to now and
+        // delete every row.
+        $raw = (string) $this->option('days');
+        if (! ctype_digit($raw) || (int) $raw < 1) {
+            $this->error("--days must be a whole number of at least 1 (got '{$raw}'). Nothing deleted.");
+
+            return self::FAILURE;
+        }
+        $days = (int) $raw;
         $cutoff = now()->subDays($days);
 
         $deleted = ServerMetric::where('recorded_at', '<', $cutoff)->delete();

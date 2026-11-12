@@ -502,7 +502,7 @@ describe('AbstractRunUpdate::failed() — the SIGALRM timeout regression guard',
         // `finally { $lock->release(); }`. We simulate that by acquiring the
         // lock ourselves and never releasing it, then invoking failed()
         // exactly as Laravel does synchronously before the kill.
-        $held = Cache::lock("site_update:{$site->id}", 200);
+        $held = Cache::lock("site_update:{$site->id}", 200, RunPluginUpdate::lockOwner($row->id));
         expect($held->get())->toBeTrue();
 
         (new RunPluginUpdate($row->id))->failed(new \RuntimeException('SIGALRM: job exceeded 180s'));
@@ -523,28 +523,52 @@ describe('AbstractRunUpdate::failed() — the SIGALRM timeout regression guard',
         $next->release();
     });
 
-    it('does not overwrite an already-terminal row, but still force-releases the lock', function () {
+    it('does not overwrite an already-terminal row, and releases only a lock this job holds', function () {
         $site = makeCompanionSite();
         $row = PluginUpdateJob::factory()->for($site)->complete()->create([
             'target_slug' => 'already-done-plugin',
         ]);
 
-        $held = Cache::lock("site_update:{$site->id}", 200);
+        $held = Cache::lock("site_update:{$site->id}", 200, RunPluginUpdate::lockOwner($row->id));
         expect($held->get())->toBeTrue();
 
         (new RunPluginUpdate($row->id))->failed(new \RuntimeException('late/irrelevant timeout'));
 
-        // Status untouched — failed() only overwrites rows still in a LIVE
-        // status (pending/running); a row that already finished normally
-        // keeps its real outcome.
         expect($row->refresh()->status)->toBe(PluginUpdateJob::STATUS_COMPLETE);
 
-        // But the lock is unconditionally force-released regardless of the
-        // row's status — see failed()'s own code, which force-releases
-        // outside the `if ($row && in_array(...))` status-guard block.
         $next = Cache::lock("site_update:{$site->id}", 5);
         expect($next->get())->toBeTrue();
         $next->release();
+    });
+
+    it('never releases a lock another job holds, and marks a never-started row as not run', function () {
+        $site = makeCompanionSite();
+        $running = PluginUpdateJob::factory()->for($site)->running()->create(['target_slug' => 'in-flight']);
+        $waiting = PluginUpdateJob::factory()->for($site)->create(['target_slug' => 'waiting']);
+
+        // The in-flight job holds the site lock; the waiting job ran out of
+        // lock waits and Laravel fails it.
+        $held = Cache::lock("site_update:{$site->id}", 200, RunPluginUpdate::lockOwner($running->id));
+        expect($held->get())->toBeTrue();
+
+        (new RunPluginUpdate($waiting->id))->failed(new \RuntimeException('has been attempted too many times'));
+
+        expect($waiting->refresh()->status)->toBe(PluginUpdateJob::STATUS_FAILED)
+            ->and($waiting->error)->toContain('Did not run')
+            ->and($waiting->error)->not->toContain('timed out')
+            ->and($running->refresh()->status)->toBe(PluginUpdateJob::STATUS_RUNNING);
+
+        // Still held by the in-flight job.
+        expect(Cache::lock("site_update:{$site->id}", 5)->get())->toBeFalse();
+        $held->release();
+    });
+
+    it('waits for the lock without counting the wait as a failure, and never retries an upgrade', function () {
+        $job = new RunPluginUpdate(1);
+
+        expect($job->tries)->toBeGreaterThan(1)
+            ->and($job->maxExceptions)->toBe(1)
+            ->and($job->failOnTimeout)->toBeTrue();
     });
 
     it('no-ops harmlessly when the job row no longer exists', function () {

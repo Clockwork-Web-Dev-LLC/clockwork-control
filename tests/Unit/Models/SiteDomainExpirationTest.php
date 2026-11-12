@@ -82,4 +82,15 @@ class SiteDomainExpirationTest extends TestCase
         $site->domain_rdap_status = 'PENDING DELETE';
         $this->assertSame(Site::DOMAIN_EXPIRATION_STATE_RED, $site->domainExpirationState());
     }
+
+    public function test_state_is_yellow_during_the_registry_auto_renew_grace_period(): void
+    {
+        foreach (['auto renew period', 'autoRenewPeriod'] as $status) {
+            $site = new Site;
+            $site->domain_expires_at = Carbon::now()->addDays(340);
+            $site->domain_rdap_status = $status;
+
+            $this->assertSame(Site::DOMAIN_EXPIRATION_STATE_YELLOW, $site->domainExpirationState(), $status);
+        }
+    }
 }

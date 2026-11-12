@@ -191,7 +191,7 @@
             <input type="checkbox" name="telemetry_opt_in" value="1" checked form="install-review-form"
                    class="mt-0.5 rounded border-[var(--color-border-light)]">
             <span>
-                <strong class="text-[var(--color-ink-strong)]">Help improve Clockwork Control</strong> — send a small anonymous usage report about once a week: roughly how many sites this install manages and which optional modules are enabled. No site URLs, credentials, hosting platforms, content, or IP data are ever included. On by default; change this anytime in Settings &rarr; Maintenance.
+                <strong class="text-[var(--color-ink-strong)]">Help improve Clockwork Control</strong> — send a small anonymous usage report about once a week: a random install ID, how many sites and servers this install manages as ranges (e.g. 6–25), and which optional modules are enabled (hosting and provider modules included) with a count range for each. No exact counts, site URLs, credentials, content, or IP data are ever included. On by default; change this anytime in Settings &rarr; Maintenance.
             </span>
         </label>
     </div>

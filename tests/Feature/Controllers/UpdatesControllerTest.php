@@ -6,6 +6,7 @@ use App\Models\PluginUpdateIgnore;
 use App\Models\PluginUpdateJob;
 use App\Models\Site;
 use App\Models\User;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\Concerns\RendersAuthenticatedPages;
@@ -43,6 +44,10 @@ function pluginSnapshot(string $slug = 'akismet', string $name = 'Akismet'): arr
 describe('UpdatesController', function () {
     beforeEach(function () {
         $this->mockIssueCounterZero();
+        // bulkUpdate asks wordpress.org whether each theme/plugin folder is
+        // an unrelated directory entry (ThemeIdentityGuard). Unlisted unless
+        // a test says otherwise.
+        Http::fake(['api.wordpress.org/*' => Http::response(['error' => 'Not found.'], 404)]);
     });
 
     it('redirects guests to login on every route', function () {
@@ -300,5 +305,23 @@ describe('UpdatesController', function () {
         expect($row->target_slug)->toBeNull();
 
         Queue::assertPushed(RunTranslationsUpdate::class, fn ($job) => $job->jobRowId === $row->id);
+    });
+
+    it('holds back a bulk theme update when the installed theme is not the wordpress.org theme in that folder', function () {
+        Queue::fake();
+        Http::fake(['api.wordpress.org/themes/*' => Http::response(['name' => 'Studio', 'slug' => 'studio', 'version' => '2.3.0'])]);
+
+        $snapshot = pluginSnapshot();
+        $snapshot['themes'] = ['items' => [
+            ['slug' => 'studio', 'name' => 'Studio Child Theme', 'version' => '1.0.0', 'new_version' => '2.3.0', 'update_available' => true],
+        ], 'counts' => ['updates_available' => 1]];
+        $site = Site::factory()->withCompanionInstalled()->create(['companion_snapshot' => $snapshot]);
+
+        $response = $this->actingAs(User::factory()->create())
+            ->post(route('updates.bulkUpdate'), ['targets' => ["theme:{$site->id}:studio"]]);
+
+        $response->assertSessionHas('flash', fn ($flash) => str_contains($flash, 'Queued 0 update') && str_contains($flash, '1 held back'));
+        expect(PluginUpdateJob::query()->count())->toBe(0);
+        Queue::assertNothingPushed();
     });
 });

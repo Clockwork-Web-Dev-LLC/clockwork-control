@@ -33,7 +33,7 @@ class GatekeeperSettingsController extends Controller
             'support_url' => (string) $settings->get('gatekeeper.support_url', GatekeeperSettingsPusher::DEFAULT_SUPPORT_URL),
             'show_ip' => (bool) $settings->get('gatekeeper.show_ip', GatekeeperSettingsPusher::DEFAULT_SHOW_IP),
             'show_unlock_link' => (bool) $settings->get('gatekeeper.show_unlock_link', GatekeeperSettingsPusher::DEFAULT_SHOW_UNLOCK_LINK),
-            'unlock_url' => (string) $settings->get('gatekeeper.unlock_url', GatekeeperSettingsPusher::DEFAULT_UNLOCK_URL),
+            'unlock_url' => (string) $settings->get('gatekeeper.unlock_url', GatekeeperSettingsPusher::defaultUnlockUrl()),
             'ignore_ips' => implode("\n", (array) $settings->get('gatekeeper.ignore_ips', [])),
             'ignore_cidrs' => implode("\n", (array) $settings->get('gatekeeper.ignore_cidrs', [])),
         ];

@@ -13,6 +13,7 @@ use Modules\ClientReports\Services\ClientReportCompiler;
 /**
  * @property int $id
  * @property int $site_id
+ * @property ?int $client_id whose report it is: the site's client when it was compiled
  * @property ?int $template_id
  * @property ?int $schedule_id
  * @property string $title
@@ -46,6 +47,7 @@ class ClientReport extends Model
 
     protected $fillable = [
         'site_id',
+        'client_id',
         'template_id',
         'schedule_id',
         'title',
@@ -168,6 +170,13 @@ class ClientReport extends Model
         static::creating(function (ClientReport $report) {
             if (empty($report->public_token)) {
                 $report->public_token = Str::random(40);
+            }
+
+            // Whose report this is, fixed when it is compiled: a client's
+            // report history is read from here, and keeps showing what that
+            // client was sent after the site moves to someone else.
+            if ($report->client_id === null && $report->site_id !== null) {
+                $report->client_id = Site::query()->withoutGlobalScopes()->whereKey($report->site_id)->value('client_id');
             }
         });
     }

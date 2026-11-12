@@ -105,7 +105,13 @@ class TailNginxLogs extends Command
 
         if ($siteFilter = $this->option('site')) {
             $query->where(function ($q) use ($siteFilter) {
-                $q->where('id', $siteFilter)->orWhere('domain', $siteFilter);
+                // Only an all-digit value is an id: MySQL casts '12-web' to
+                // 12 when comparing it with an integer column, so a name or
+                // domain would otherwise also match row 12.
+                $q->where('domain', $siteFilter);
+                if (ctype_digit((string) $siteFilter)) {
+                    $q->orWhere('id', (int) $siteFilter);
+                }
             });
         }
 
