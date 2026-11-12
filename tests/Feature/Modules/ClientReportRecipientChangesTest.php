@@ -3,6 +3,7 @@
 use App\Models\Site;
 use App\Models\User;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Modules\ClientManagement\Models\Client;
 use Modules\ClientReports\Mail\ClientReportMail;
@@ -261,5 +262,45 @@ describe('a site changing client holds its reports for a recipient check', funct
         expect($run->held())->toBeTrue()
             ->and($report->refresh()->sent_to)->toBe(['a@flagged-partial.test']);
         Mail::assertNothingSent();
+    });
+});
+
+describe('a wp-admin edit whose time can\'t be used', function () {
+    it('holds the reports for a person instead of pushing Control\'s list over the edit', function (?string $stamp) {
+        Http::fake(['*' => Http::response(['ok' => true], 200)]);
+        $report = recipientChangeReport('no-stamp-'.md5((string) $stamp).'.test', ['a@stamp.test', 'b@stamp.test'], ['companion_installed' => true, 'companion_secret' => 'secret']);
+        $cn = [
+            'report_recipients' => ['a@stamp.test'],
+            'report_frequency' => 'monthly',
+            'report_enabled' => true,
+            'report_recipients_updated_by' => 'wp_admin',
+        ];
+        if ($stamp !== null) {
+            $cn['report_recipients_updated_at'] = $stamp;
+        }
+
+        app(ReportRecipientsSyncService::class)->reconcileFromSnapshot($report->site, ['client_notifications' => $cn]);
+
+        $schedule = $report->schedule->refresh();
+        expect($schedule->recipients)->toBe(['a@stamp.test', 'b@stamp.test'])
+            ->and($schedule->recipients_review_reason)->toBe(ClientReportSchedule::REVIEW_WORDPRESS_DIFFERS)
+            ->and(ReportState::of($report->refresh()))->toBe(ReportState::NEEDS_REVIEW);
+        // WordPress keeps what the client saved until someone decides.
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/client-notifications'));
+    })->with([
+        'no stamp' => [null],
+        'garbled stamp' => ['yesterday-ish'],
+        'stamp from the future' => [Carbon::parse('2031-01-01')->toIso8601String()],
+    ]);
+
+    it('asks for nothing when WordPress already shows the same recipients', function () {
+        $report = recipientChangeReport('same-no-stamp.test', ['a@same.test']);
+
+        app(ReportRecipientsSyncService::class)->reconcileFromSnapshot($report->site, ['client_notifications' => [
+            'report_recipients' => ['a@same.test'], 'report_frequency' => 'monthly', 'report_enabled' => true,
+            'report_recipients_updated_by' => 'wp_admin',
+        ]]);
+
+        expect($report->schedule->refresh()->needsRecipientReview())->toBeFalse();
     });
 });

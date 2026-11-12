@@ -52,6 +52,12 @@ class ClientReportSchedule extends Model
      */
     public const REVIEW_CLIENT_CHANGED = 'This site\'s client, or the client\'s contact addresses, changed after the report recipients were set. Check the schedule\'s recipients and save it to confirm them.';
 
+    /**
+     * recipients_review_reason when WordPress shows other recipients than
+     * Control and its edit time can't say which side is newer.
+     */
+    public const REVIEW_WORDPRESS_DIFFERS = 'WordPress shows different report recipients than this schedule, and its edit time can\'t be used to tell which is newer. Check the schedule\'s recipients and save it to confirm them.';
+
     protected $table = 'client_report_schedules';
 
     protected $fillable = [

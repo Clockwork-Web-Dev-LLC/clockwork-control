@@ -210,6 +210,22 @@ class ReportRecipientsSyncService
             $isNewer = $wpUpdatedAt !== null
                 && ($controlChangedAt === null || $wpUpdatedAt->gt($controlChangedAt));
 
+            // Every plugin version stamps a wp-admin save with the time, so
+            // a wp-admin edit without a usable stamp (missing, garbled, or
+            // from a clock running ahead) can't be ordered against Control's.
+            // Pushing Control's list would silently undo what the client
+            // may have just changed, and keeping Control's would send to a
+            // list the client may have just edited: hold for a person.
+            if ($wpUpdatedAt === null && $this->recipientsOrEnabledDiffer($schedule, $wpRecipients, $wpEnabled)) {
+                Log::warning('client_reports.recipient_sync.unordered_wp_edit', [
+                    'site_id' => $site->id,
+                    'reported_at' => $updatedAtRaw,
+                ]);
+                app(UnsentReportRecipients::class)->flagSchedule($schedule, ClientReportSchedule::REVIEW_WORDPRESS_DIFFERS);
+
+                return;
+            }
+
             if (! $isNewer) {
                 // Control is newer. If WordPress still shows older values (e.g. an
                 // earlier push failed), push Control's state down again.
@@ -273,6 +289,22 @@ class ReportRecipientsSyncService
         if ($schedule === null && ($cn['report_enabled'] ?? false) === true) {
             $this->pushToSite($site);
         }
+    }
+
+    /**
+     * Whether WordPress's recipients or on/off state differ from Control's
+     * (frequency is always monthly, so it isn't a disagreement worth a hold).
+     *
+     * @param  list<string>  $wpRecipients
+     */
+    private function recipientsOrEnabledDiffer(ClientReportSchedule $schedule, array $wpRecipients, bool $wpEnabled): bool
+    {
+        $control = $this->sanitizeEmails($schedule->recipients ?? []);
+        $wp = $wpRecipients;
+        sort($control);
+        sort($wp);
+
+        return $control !== $wp || (bool) $schedule->is_enabled !== $wpEnabled;
     }
 
     /**
