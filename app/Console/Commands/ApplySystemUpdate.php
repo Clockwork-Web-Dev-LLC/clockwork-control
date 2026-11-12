@@ -8,7 +8,8 @@ use Illuminate\Console\Command;
 class ApplySystemUpdate extends Command
 {
     protected $signature = 'clockwork:self-update
-        {--force : Bypass confirmation prompt}';
+        {--force : Bypass confirmation prompt}
+        {--target= : Version to install, e.g. 1.13.0 (default: the release found by the last update check)}';
 
     protected $description = 'Operator-triggered command to apply the latest updates to Clockwork Control Core.';
 
@@ -24,8 +25,28 @@ class ApplySystemUpdate extends Command
             return self::FAILURE;
         }
 
+        // Name the release up front and install exactly that one, the same
+        // way the Updates page does, rather than whatever is newest when
+        // the update starts.
+        $target = trim((string) $this->option('target'));
+        if ($target === '') {
+            $info = $updateService->checkForUpdates(force: false);
+            $target = ! empty($info['has_update']) ? (string) ($info['latest_version'] ?? '') : '';
+        }
+        if ($target === '' && $gitInfo['is_git']) {
+            $this->error('No release to update to is known. Run clockwork:check-updates --force, or pass --target=<version>.');
+
+            return self::FAILURE;
+        }
+        if ($target !== '' && ! preg_match(SystemUpdateService::VERSION_PATTERN, $target)) {
+            $this->error("Not a release version: {$target}");
+
+            return self::FAILURE;
+        }
+
+        $what = $target !== '' ? 'to v'.ltrim($target, 'v') : '';
         if (! $this->option('force')) {
-            if (! $this->confirm('Are you sure you want to update Clockwork Control? This will pull the latest release, run database migrations, and optimize caches.', true)) {
+            if (! $this->confirm(trim("Are you sure you want to update Clockwork Control {$what}").'? This will install that release, run database migrations, and optimize caches.', true)) {
                 $this->line('Update cancelled by operator.');
 
                 return self::SUCCESS;
@@ -35,7 +56,7 @@ class ApplySystemUpdate extends Command
         $this->newLine();
         $this->info('Starting update sequence...');
 
-        $result = $updateService->applyUpdate();
+        $result = $updateService->applyUpdate($target !== '' ? $target : null);
 
         foreach ($result['steps'] ?? [] as $step) {
             $status = $step['success'] ? '<fg=green>✓</>' : '<fg=red>✗</>';

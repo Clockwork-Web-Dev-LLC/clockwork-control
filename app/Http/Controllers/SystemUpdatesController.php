@@ -61,11 +61,18 @@ class SystemUpdatesController extends Controller
 
     /**
      * Apply the update to the current installation.
-     * Triggered directly by the operator via the "Update Now" button.
+     * Triggered directly by the operator via the "Update Now" button, which
+     * posts the version the page showed. Installing exactly that version
+     * means a release published between rendering the page and clicking
+     * the button is not installed unseen.
      */
     public function apply(Request $request, SystemUpdateService $updateService): RedirectResponse
     {
-        $result = $updateService->applyUpdate();
+        $validated = $request->validate([
+            'version' => ['nullable', 'string', 'max:64', 'regex:'.SystemUpdateService::VERSION_PATTERN],
+        ]);
+
+        $result = $updateService->applyUpdate($validated['version'] ?? null);
 
         if ($result['success']) {
             return redirect()

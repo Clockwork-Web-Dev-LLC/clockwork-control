@@ -23,6 +23,9 @@ class SystemUpdateService
 {
     public const CACHE_KEY_RELEASE = 'clockwork.system_updates.latest_release';
 
+    /** A release version or tag: 1.2.3, v1.2.3, 1.2.3-rc.1. */
+    public const VERSION_PATTERN = '/^v?\d+(\.\d+){1,3}([-+][0-9A-Za-z.-]+)?$/';
+
     public const SETTING_LAST_CHECKED = 'updates.last_checked_at';
 
     public const SETTING_LAST_APPLY_RESULT = 'updates.last_apply_result';
@@ -725,7 +728,7 @@ class SystemUpdateService
             $tag = (string) ($cached['tag'] ?? '') ?: 'v'.ltrim((string) ($cached['version'] ?? ''), 'v');
         }
 
-        if ($tag === null || ! preg_match('/^v?\d+(\.\d+){1,3}([-+][0-9A-Za-z.-]+)?$/', $tag)) {
+        if ($tag === null || ! preg_match(self::VERSION_PATTERN, $tag)) {
             return null;
         }
 
