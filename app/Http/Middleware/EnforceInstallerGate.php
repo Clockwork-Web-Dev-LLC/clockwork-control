@@ -49,6 +49,26 @@ class EnforceInstallerGate
     }
 
     /**
+     * Path of the one-time token file `clockwork:installer:reopen` writes to
+     * reopen the installer on an installed app.
+     *
+     * Under parallel tests every worker shares one storage directory, so the
+     * file is per worker (as with sentinelPath()): otherwise a test that
+     * reopens the installer in one worker makes every installer request in
+     * the others demand a reopen token.
+     */
+    public static function reopenTokenPath(): string
+    {
+        if (app()->runningUnitTests()) {
+            $token = getenv('TEST_TOKEN') ?: '1';
+
+            return storage_path("installer_reopened_test_{$token}");
+        }
+
+        return storage_path('installer_reopened');
+    }
+
+    /**
      * Determine whether Clockwork Control has completed initial installation.
      */
     public static function isInstalled(): bool
@@ -159,7 +179,7 @@ class EnforceInstallerGate
         // reopened the installer via the CLI sentinel (storage/installer_reopened),
         // automatically seal the gate with the sentinel and deny unauthenticated access
         // to the installer wizard.
-        $reopened = file_exists(storage_path('installer_reopened'));
+        $reopened = file_exists(static::reopenTokenPath());
         $databaseState = static::$fakeInstalled === null ? static::databaseState() : self::DB_EMPTY;
 
         if (
@@ -196,7 +216,7 @@ class EnforceInstallerGate
         // If reopened via CLI (`clockwork:installer:reopen`), enforce the one-time
         // reopen token stored in `storage/installer_reopened` so unauthenticated
         // internet scanners cannot hijack `/install` during maintenance.
-        $reopenPath = storage_path('installer_reopened');
+        $reopenPath = static::reopenTokenPath();
         if (file_exists($reopenPath)) {
             $expectedToken = trim((string) @file_get_contents($reopenPath));
             if ($expectedToken !== '' && ($request->is('install') || $request->is('install/*'))) {

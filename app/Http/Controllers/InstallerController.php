@@ -731,7 +731,7 @@ class InstallerController extends Controller
             json_encode($sentinelData, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)
         );
 
-        @unlink(storage_path('installer_reopened'));
+        @unlink(EnforceInstallerGate::reopenTokenPath());
 
         return redirect()->route('login');
     }
@@ -1044,7 +1044,7 @@ class InstallerController extends Controller
         );
 
         // Clear wizard session, remove any reopen token file, and mark completed
-        @unlink(storage_path('installer_reopened'));
+        @unlink(EnforceInstallerGate::reopenTokenPath());
         $request->session()->forget(['install.wizard', 'install.reopen_verified']);
         $request->session()->put('install.just_installed', true);
 

@@ -45,7 +45,7 @@ class ReopenInstaller extends Command
 
         if (@unlink($sentinel)) {
             $token = bin2hex(random_bytes(24));
-            $reopenPath = storage_path('installer_reopened');
+            $reopenPath = EnforceInstallerGate::reopenTokenPath();
             file_put_contents($reopenPath, $token, LOCK_EX);
             @chmod($reopenPath, 0600);
 

@@ -7,13 +7,13 @@ describe('Installer Prefill and Unlock', function () {
     beforeEach(function () {
         EnforceInstallerGate::fake(false);
         @unlink(EnforceInstallerGate::sentinelPath());
-        @unlink(storage_path('installer_reopened'));
+        @unlink(EnforceInstallerGate::reopenTokenPath());
     });
 
     afterEach(function () {
         EnforceInstallerGate::fake(null);
         @unlink(EnforceInstallerGate::sentinelPath());
-        @unlink(storage_path('installer_reopened'));
+        @unlink(EnforceInstallerGate::reopenTokenPath());
     });
 
     it('prefills google oauth step from configuration when session is empty, except the secret', function () {
@@ -102,7 +102,7 @@ describe('Installer Prefill and Unlock', function () {
 
         $sentinel = EnforceInstallerGate::sentinelPath();
         @unlink($sentinel);
-        @unlink(storage_path('installer_reopened'));
+        @unlink(EnforceInstallerGate::reopenTokenPath());
         expect(file_exists($sentinel))->toBeFalse();
 
         $response = $this->get('/install');

@@ -21,7 +21,7 @@ beforeEach(function () {
     EnforceInstallerGate::fake(null);
     EnforceInstallerGate::$ignoreUnitTestBypass = true;
     @unlink(EnforceInstallerGate::sentinelPath());
-    @unlink(storage_path('installer_reopened'));
+    @unlink(EnforceInstallerGate::reopenTokenPath());
 });
 
 afterEach(function () {
@@ -52,12 +52,12 @@ it('still opens the installer for a fresh checkout whose database is not set up 
 it('lets an operator who reopened the installer from the CLI through', function () {
     config(['database.connections.mysql.password' => 'configured-db-password']);
     installerFailClosedBreakDatabase();
-    file_put_contents(storage_path('installer_reopened'), 'reopen-token-for-tests');
+    file_put_contents(EnforceInstallerGate::reopenTokenPath(), 'reopen-token-for-tests');
 
     try {
         $this->get('/install?reopen_token=reopen-token-for-tests')->assertOk();
     } finally {
-        @unlink(storage_path('installer_reopened'));
+        @unlink(EnforceInstallerGate::reopenTokenPath());
     }
 });
 

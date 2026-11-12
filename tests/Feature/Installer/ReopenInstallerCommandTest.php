@@ -7,7 +7,7 @@ describe('clockwork:installer:reopen', function () {
     afterEach(function () {
         EnforceInstallerGate::fake(null);
         @unlink(EnforceInstallerGate::sentinelPath());
-        @unlink(storage_path('installer_reopened'));
+        @unlink(EnforceInstallerGate::reopenTokenPath());
     });
 
     it('reopens the installer by removing the sentinel file with --force', function () {

@@ -36,7 +36,7 @@ describe('Security Hardening Audit Regression Suite', function () {
     });
 
     it('requires a valid reopen_token when the installer is reopened via CLI', function () {
-        $reopenPath = storage_path('installer_reopened');
+        $reopenPath = EnforceInstallerGate::reopenTokenPath();
         $token = bin2hex(random_bytes(24));
         file_put_contents($reopenPath, $token);
         EnforceInstallerGate::fake(false);
