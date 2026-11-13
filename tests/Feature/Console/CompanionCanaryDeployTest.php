@@ -19,7 +19,7 @@ use Illuminate\Support\Facades\Http;
 | pattern from tests/Feature/Controllers/SitesControllerTest.php.
 |
 | ClockworkCompanionClient is `new`'d directly inside the command rather
-| than container-injected, so its /detect and /malware-scan calls are
+| than container-injected, so its /health and /malware-scan calls are
 | faked via Http::fake() against the real signed-request URLs instead
 | (same pattern as SitesControllerTest).
 |
@@ -39,7 +39,7 @@ function canarySite(array $overrides = []): Site
         // companion_installed stays false throughout (the mocked installer
         // never flips it), so ActionLogger's Companion-mirror push never
         // fires despite a secret being present — but ClockworkCompanionClient
-        // itself requires a non-null secret to sign /detect and /malware-scan.
+        // itself requires a non-null secret to sign /health and /malware-scan.
         'companion_secret' => 'test-secret-'.uniqid(),
     ], $overrides));
 }
@@ -67,15 +67,15 @@ describe('clockwork:companion-canary-deploy', function () {
 
         Http::fake([
             // Every canary is asked live; $ok reports the capability.
-            "https://{$ok->domain}/wp-json/clockwork/v1/detect*" => Http::response(['installed' => true, 'version' => '1.30.4', 'capabilities' => ['malware-scan']], 200, ['Content-Type' => 'application/json']),
+            "https://{$ok->domain}/wp-json/clockwork/v1/health*" => Http::response(['installed' => true, 'version' => '1.30.4', 'capabilities' => ['malware-scan']], 200, ['Content-Type' => 'application/json']),
             "https://{$ok->domain}/wp-json/clockwork/v1/malware-scan*" => Http::response(
                 ['ok' => true, 'scanned_files_count' => 100, 'findings' => []],
                 200,
                 ['Content-Type' => 'application/json'],
             ),
-            // $fail lacks the capability, triggers a live /detect nudge —
+            // $fail lacks the capability, is asked live over /health —
             // which still doesn't report it, so verify never reaches malware-scan.
-            "https://{$fail->domain}/wp-json/clockwork/v1/detect*" => Http::response(
+            "https://{$fail->domain}/wp-json/clockwork/v1/health*" => Http::response(
                 ['installed' => true, 'version' => '1.30.4', 'capabilities' => []],
                 200,
                 ['Content-Type' => 'application/json'],
@@ -85,7 +85,7 @@ describe('clockwork:companion-canary-deploy', function () {
         $this->artisan('clockwork:companion-canary-deploy')->assertFailed();
 
         Http::assertSent(fn ($request) => str_contains($request->url(), 'malware-scan') && str_contains($request->url(), $ok->domain));
-        Http::assertSent(fn ($request) => str_contains($request->url(), 'detect') && str_contains($request->url(), $fail->domain));
+        Http::assertSent(fn ($request) => str_contains($request->url(), 'health') && str_contains($request->url(), $fail->domain));
         Http::assertNotSent(fn ($request) => str_contains($request->url(), 'malware-scan') && str_contains($request->url(), $fail->domain));
 
         // recordCompanionInstall wrote an action_log row for each site.
@@ -110,8 +110,8 @@ describe('clockwork:companion-canary-deploy', function () {
         });
 
         Http::fake([
-            "https://{$a->domain}/wp-json/clockwork/v1/detect*" => Http::response(['installed' => true, 'version' => '1.30.4', 'capabilities' => ['malware-scan']], 200, ['Content-Type' => 'application/json']),
-            "https://{$b->domain}/wp-json/clockwork/v1/detect*" => Http::response(['installed' => true, 'version' => '1.30.4', 'capabilities' => ['malware-scan']], 200, ['Content-Type' => 'application/json']),
+            "https://{$a->domain}/wp-json/clockwork/v1/health*" => Http::response(['installed' => true, 'version' => '1.30.4', 'capabilities' => ['malware-scan']], 200, ['Content-Type' => 'application/json']),
+            "https://{$b->domain}/wp-json/clockwork/v1/health*" => Http::response(['installed' => true, 'version' => '1.30.4', 'capabilities' => ['malware-scan']], 200, ['Content-Type' => 'application/json']),
             "https://{$a->domain}/wp-json/clockwork/v1/malware-scan*" => Http::response(['ok' => true, 'scanned_files_count' => 10, 'findings' => []], 200, ['Content-Type' => 'application/json']),
             "https://{$b->domain}/wp-json/clockwork/v1/malware-scan*" => Http::response(['ok' => true, 'scanned_files_count' => 10, 'findings' => []], 200, ['Content-Type' => 'application/json']),
         ]);
@@ -132,7 +132,7 @@ describe('clockwork:companion-canary-deploy', function () {
         });
 
         Http::fake([
-            "https://{$site->domain}/wp-json/clockwork/v1/detect*" => Http::response(['installed' => true, 'version' => '1.30.4', 'capabilities' => ['malware-scan']], 200, ['Content-Type' => 'application/json']),
+            "https://{$site->domain}/wp-json/clockwork/v1/health*" => Http::response(['installed' => true, 'version' => '1.30.4', 'capabilities' => ['malware-scan']], 200, ['Content-Type' => 'application/json']),
             "https://{$site->domain}/wp-json/clockwork/v1/malware-scan*" => Http::response(['ok' => true, 'scanned_files_count' => 5, 'findings' => []], 200, ['Content-Type' => 'application/json']),
         ]);
 
@@ -148,7 +148,7 @@ describe('clockwork:companion-canary-deploy', function () {
         app(Settings::class)->put('companion.canary_site_ids', [$site->id]);
 
         Http::fake([
-            "https://{$site->domain}/wp-json/clockwork/v1/detect*" => Http::response(['installed' => true, 'version' => '1.30.4', 'capabilities' => []], 200, ['Content-Type' => 'application/json']),
+            "https://{$site->domain}/wp-json/clockwork/v1/health*" => Http::response(['installed' => true, 'version' => '1.30.4', 'capabilities' => []], 200, ['Content-Type' => 'application/json']),
         ]);
 
         $this->artisan('clockwork:companion-canary-deploy', ['--skip-install' => true])->assertFailed();

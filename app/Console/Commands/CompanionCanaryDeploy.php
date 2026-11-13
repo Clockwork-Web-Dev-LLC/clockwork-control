@@ -17,7 +17,7 @@ use Modules\Pressable\PressableClient;
  *   1. Install — runs CompanionInstaller against each canary site (same code
  *      path as the existing single-site `clockwork:install-companion` command,
  *      so we reuse the proven install machinery rather than reimplementing).
- *   2. Verify — for each canary site, calls /detect over HMAC and confirms
+ *   2. Verify — for each canary site, calls /health over HMAC and confirms
  *      the new capability ('malware-scan' for v1.15.0) shows up. Then runs
  *      one malware scan against each and reports the transport used (should
  *      be 'companion', not 'ssh', once the new endpoint is live).
@@ -32,7 +32,7 @@ use Modules\Pressable\PressableClient;
 class CompanionCanaryDeploy extends Command
 {
     protected $signature = 'clockwork:companion-canary-deploy
-        {--expect-capability=malware-scan : Capability that must appear in /detect after install for the canary to count as verified}
+        {--expect-capability=malware-scan : Capability that must appear in /health after install for the canary to count as verified}
         {--rotate-secret : Generate a fresh per-site secret as part of install}
         {--skip-install : Only run the verify pass (use after a manual install)}';
 
@@ -97,7 +97,7 @@ class CompanionCanaryDeploy extends Command
             // Pressable's edge cache can serve a stale cached GET response
             // indefinitely once a URL is hit — confirmed live 2026-08-29 on
             // /snapshot showing a pre-update plugin version well after the
-            // real upgrade succeeded. /detect right after a fresh install is
+            // real upgrade succeeded. /health right after a fresh install is
             // exactly the same risk (a pre-install 404/old-capability
             // response cached before this run). Purge first so verification
             // reflects what's actually on the site, not what was cached
@@ -116,14 +116,17 @@ class CompanionCanaryDeploy extends Command
             // "had" a capability an earlier version reported, and passed.
             try {
                 $client = new ClockworkCompanionClient($site);
-                $detect = $client->detect();
-                $caps = is_array($detect['capabilities'] ?? null) ? $detect['capabilities'] : [];
+                // /health carries the version and capabilities (/detect is
+                // contact-form detection and has neither).
+                $health = $client->health();
+                $caps = is_array($health['capabilities'] ?? null) ? array_values($health['capabilities']) : [];
                 $hasCap = in_array($expectCapability, $caps, true);
-                if ($hasCap) {
-                    $site->update(['companion_capabilities' => $caps]);
-                }
+                $site->update(array_filter([
+                    'companion_capabilities' => $caps,
+                    'companion_version' => is_string($health['version'] ?? null) ? $health['version'] : null,
+                ], fn ($v) => $v !== null));
             } catch (\Throwable $e) {
-                $this->line(sprintf('  ✗ %-40s /detect failed: %s', $site->domain, mb_substr($e->getMessage(), 0, 80)));
+                $this->line(sprintf('  ✗ %-40s /health failed: %s', $site->domain, mb_substr($e->getMessage(), 0, 80)));
                 $failCount++;
 
                 continue;
