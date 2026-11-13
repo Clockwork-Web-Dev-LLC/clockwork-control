@@ -138,7 +138,7 @@ describe('seo_keyword_map_update', function () {
 
         $row = KeywordMapRow::query()->find($services['row_id']);
         expect($row->ship_status)->toBe('drafted')
-            ->and($row->secondary_keywords)->toBe([['keyword' => 'clogged drain', 'volume' => null], ['keyword' => 'sewer line cleaning', 'volume' => null]])
+            ->and($row->secondary_keywords)->toEqual([['keyword' => 'clogged drain', 'volume' => null], ['keyword' => 'sewer line cleaning', 'volume' => null]])
             ->and(KeywordMapRow::query()->where('primary_keyword', 'leak repair')->exists())->toBeTrue();
 
         $log = ActionLog::query()->where('action_type', 'seo_keyword_map_updated')->latest('id')->first();

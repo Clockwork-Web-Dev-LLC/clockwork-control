@@ -145,13 +145,13 @@ describe('seo_site_profile_update', function () {
         expect($profile->key_events)->toBe(['generate_lead', 'phone_click'])
             ->and($profile->compare_yoy)->toBeTrue()
             ->and($content['applied'])->toBeTrue()
-            ->and($content['changes']['compare_yoy'])->toBe(['before' => false, 'after' => true])
+            ->and($content['changes']['compare_yoy'])->toEqual(['before' => false, 'after' => true])
             ->and($content['changes']['key_events']['before'])->toBe(['generate_lead', 'form_submit', 'contact_link_click']);
 
         $log = ActionLog::query()->where('action_type', 'seo_profile_updated')->sole();
         expect($log->site_id)->toBeNull()
             ->and($log->actor)->toBe("user:{$this->user->id}")
-            ->and($log->details['changes']['compare_yoy'])->toBe(['before' => false, 'after' => true]);
+            ->and($log->details['changes']['compare_yoy'])->toEqual(['before' => false, 'after' => true]);
 
         // Neither field touches stored data, so nothing is re-pulled.
         Queue::assertNothingPushed();
@@ -187,7 +187,7 @@ describe('seo_site_profile_update', function () {
             // Stored rows are re-flagged in place.
             ->and((bool) DB::table('seo_gsc_month_rows')->where('query', 'apex plumbing phoenix')->value('is_branded'))->toBeTrue()
             ->and(Annotation::query()->where('site_id', $this->siteId)->where('kind', 'methodology')->count())->toBe(1)
-            ->and(ActionLog::query()->sole()->details['changes']['brand_terms'])->toBe(['before' => ['acme'], 'after' => ['acme', 'apex']]);
+            ->and(ActionLog::query()->sole()->details['changes']['brand_terms'])->toEqual(['before' => ['acme'], 'after' => ['acme', 'apex']]);
         Queue::assertPushed(SyncSiteGoogleDataJob::class);
     });
 

@@ -59,7 +59,7 @@ class SeoDomainOverview extends SeoTool
             ->groupBy('domain');
 
         $listed = RankedKeyword::query()->whereIn('domain', $domains)->where('market_key', $market->key())
-            ->selectRaw('domain, COUNT(*) AS stored, MAX(fetched_at) AS fetched_at')->groupBy('domain')->get()->keyBy('domain');
+            ->selectRaw('domain, COUNT(*) AS stored_count, MAX(fetched_at) AS fetched_at')->groupBy('domain')->get()->keyBy('domain');
 
         $out = [];
         $missing = [];
@@ -80,7 +80,7 @@ class SeoDomainOverview extends SeoTool
                 'top20' => $latest?->top20,
                 'estimated_traffic' => $latest?->estimated_traffic,
                 'history' => $history->map(fn (DomainSnapshot $s) => [$s->month->format('Y-m'), $s->keywords, $s->top3, $s->top10, $s->estimated_traffic])->values()->all(),
-                'ranked_keywords_stored' => (int) ($listed->get($domain)->stored ?? 0),
+                'ranked_keywords_stored' => (int) ($listed->get($domain)->stored_count ?? 0),
                 'ranked_keywords_fetched' => isset($listed[$domain]) ? substr((string) $listed[$domain]->fetched_at, 0, 10) : null,
             ];
         }

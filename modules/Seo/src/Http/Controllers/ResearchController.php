@@ -37,7 +37,7 @@ class ResearchController extends Controller
         $snapshots = DomainSnapshot::query()->whereIn('domain', $domains)->where('market_key', $market->key())
             ->orderBy('month')->get()->groupBy('domain');
         $lists = RankedKeyword::query()->whereIn('domain', $domains)->where('market_key', $market->key())
-            ->selectRaw('domain, COUNT(*) AS stored, MAX(fetched_at) AS fetched_at')->groupBy('domain')->get()->keyBy('domain');
+            ->selectRaw('domain, COUNT(*) AS stored_count, MAX(fetched_at) AS fetched_at')->groupBy('domain')->get()->keyBy('domain');
 
         $rows = [];
         foreach ($domains as $domain) {
@@ -49,7 +49,7 @@ class ResearchController extends Controller
                 'is_client' => $domain === $own,
                 'latest' => $latest,
                 'change' => ($latest?->keywords !== null && $before?->keywords !== null) ? $latest->keywords - $before->keywords : null,
-                'list_stored' => (int) ($lists->get($domain)->stored ?? 0),
+                'list_stored' => (int) ($lists->get($domain)->stored_count ?? 0),
                 'list_fetched' => isset($lists[$domain]) ? substr((string) $lists[$domain]->fetched_at, 0, 10) : null,
                 'counted_this_month' => $latest !== null && $latest->month->isSameMonth(now('UTC')),
             ];
