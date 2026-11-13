@@ -36,7 +36,7 @@ class CompanionDownloadController extends Controller
             'name' => 'Clockwork Renegade',
             'edition' => 'Official WordPress.org Directory Edition',
             'slug' => 'clockwork-renegade',
-            'version' => (string) config('clockwork.renegade.version', '1.1.4'),
+            'version' => (string) config('clockwork.renegade.version', '1.2.0'),
             'available' => (is_dir($renegadePath) && is_file($renegadePath.'/clockwork-renegade.php'))
                 || trim((string) config('clockwork.renegade.release_zip_url')) !== '',
             'download_url' => route('renegade.download'),
