@@ -21,7 +21,7 @@ class CompanionDownloadController extends Controller
             'name' => 'Clockwork Companion',
             'edition' => 'Private Edition (Mu-Plugin / Standard Plugin)',
             'slug' => 'clockwork-companion',
-            'version' => (string) config('clockwork.companion.version', '1.44.0'),
+            'version' => (string) config('clockwork.companion.version', '1.44.1'),
             'available' => (is_dir($companionPath) && is_file($companionPath.'/clockwork-companion.php'))
                 || trim((string) config('clockwork.companion.release_zip_url')) !== '',
             'download_url' => route('companion.download'),
