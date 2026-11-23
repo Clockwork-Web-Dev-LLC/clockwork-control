@@ -421,7 +421,7 @@ These exist only while the switch is on:
 | GET | `/seo/sites/{site}/ai-visibility` | AI visibility: per engine, how many of the client's prompts mentioned or cited it in the latest round, competitors on the same prompts, each prompt's latest result, the trend by week, and the stored answers for one prompt (`?prompt=`). Stored data only. |
 | POST | `/seo/sites/{site}/ai-visibility` | Track prompts, one per line (throttled 20/min). Needs an SEO profile. |
 | PATCH | `/seo/sites/{site}/ai-visibility/{prompt}` | Pause or resume a prompt. History is kept. |
-| DELETE | `/seo/sites/{site}/ai-visibility/{prompt}` | Delete a prompt and its stored answers. |
+| DELETE | `/seo/sites/{site}/ai-visibility/{prompt}` | Admin. Delete a prompt and its stored answers. |
 | GET | `/seo/sites/{site}/backlinks` | Backlinks: totals for the client and its named competitors, the domains linking to the client (`?show=` all, new, lost or high_spam; `?contains=`), and the backlink gap. Stored data only. |
 | POST | `/seo/sites/{site}/backlinks/buy` | Buy backlink totals, the client's referring domains or the gap against a named competitor, inside the backlinks cap (throttled 20/min). |
 | GET | `/seo/sites/{site}/site-audit` | Site audit: the latest crawl (or `?crawl=` for an older one) as issues with severity and fix, the change since the crawl before, the pages behind one issue (`?issue=`) and the crawl history. Stored data only. |

@@ -116,9 +116,15 @@ class KeywordMapService
     {
         $this->assertEditable($row->map);
 
-        if ($expectedUpdatedAt !== null && $row->updated_at !== null
-            && CarbonImmutable::parse($expectedUpdatedAt)->getTimestamp() !== $row->updated_at->getTimestamp()) {
-            throw new StaleMapRowException('This row was changed by someone else since you read it. Read the map again and reapply the change.');
+        if ($expectedUpdatedAt !== null && $row->updated_at !== null) {
+            try {
+                $parsedExpected = CarbonImmutable::parse($expectedUpdatedAt);
+            } catch (\Throwable) {
+                throw new InvalidArgumentException('expected_updated_at must be a valid timestamp.');
+            }
+            if ($parsedExpected->getTimestamp() !== $row->updated_at->getTimestamp()) {
+                throw new StaleMapRowException('This row was changed by someone else since you read it. Read the map again and reapply the change.');
+            }
         }
 
         $clean = $this->clean($attributes);

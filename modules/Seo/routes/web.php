@@ -49,7 +49,7 @@ Route::middleware(['web', 'auth', 'active'])->group(function () {
     Route::get('/seo/sites/{site}/ai-visibility', [AiVisibilityController::class, 'show'])->name('seo.sites.ai-visibility');
     Route::post('/seo/sites/{site}/ai-visibility', [AiVisibilityController::class, 'store'])->middleware('throttle:20,1')->name('seo.sites.ai-visibility.store');
     Route::patch('/seo/sites/{site}/ai-visibility/{prompt}', [AiVisibilityController::class, 'toggle'])->name('seo.sites.ai-visibility.toggle');
-    Route::delete('/seo/sites/{site}/ai-visibility/{prompt}', [AiVisibilityController::class, 'destroy'])->name('seo.sites.ai-visibility.destroy');
+    Route::delete('/seo/sites/{site}/ai-visibility/{prompt}', [AiVisibilityController::class, 'destroy'])->middleware('admin')->name('seo.sites.ai-visibility.destroy');
     Route::get('/seo/sites/{site}/backlinks', [BacklinksController::class, 'show'])->name('seo.sites.backlinks');
     Route::post('/seo/sites/{site}/backlinks/buy', [BacklinksController::class, 'buy'])->middleware('throttle:20,1')->name('seo.sites.backlinks.buy');
     Route::get('/seo/sites/{site}/site-audit', [SiteAuditController::class, 'show'])->name('seo.sites.site-audit');

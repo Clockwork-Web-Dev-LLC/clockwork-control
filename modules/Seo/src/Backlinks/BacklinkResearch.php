@@ -269,7 +269,7 @@ class BacklinkResearch
 
         $byDomain = [];
         $compared = [];
-        foreach ($query->get() as $row) {
+        foreach ($query->orderBy('id')->get() as $row) {
             $compared[$row->competitor_domain] = true;
             if ($row->spam_score !== null && $row->spam_score > $maxSpam) {
                 continue;

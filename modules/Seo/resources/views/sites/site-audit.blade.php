@@ -6,7 +6,7 @@
 <x-page-header :title="$site->domain" subtitle="Site audit: technical problems found by crawling the whole site, and what changed since the last crawl.">
     <x-slot:actions>
         <form method="POST" action="{{ route('seo.sites.site-audit.run', $site) }}"
-              onsubmit="return confirm('Start a crawl of up to {{ number_format($maxPages) }} pages? It costs at most ${{ number_format($crawlCost, 2) }}.')">
+              onsubmit="return confirm(@js('Start a crawl of up to '.number_format($maxPages).' pages? It costs at most $'.number_format($crawlCost, 2).'.'))">
             @csrf
             <button type="submit" class="btn-primary text-sm" @disabled(! $configured || $running)>
                 <i class="fa-solid fa-spider"></i> {{ $running ? 'Crawl in progress' : 'Crawl now (up to $'.number_format($crawlCost, 2).')' }}

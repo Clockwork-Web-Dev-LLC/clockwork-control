@@ -39,7 +39,7 @@ class BacklinksController extends Controller
 
         $snapshots = BacklinkSnapshot::query()->whereIn('domain', $domains)->orderBy('month')->get()->groupBy('domain');
         $gapStored = BacklinkGapDomain::query()->where('domain', $own)
-            ->selectRaw('competitor_domain, COUNT(*) AS stored, MAX(fetched_at) AS fetched_at')->groupBy('competitor_domain')->get()->keyBy('competitor_domain');
+            ->selectRaw('competitor_domain, COUNT(*) AS stored_count, MAX(fetched_at) AS fetched_at')->groupBy('competitor_domain')->get()->keyBy('competitor_domain');
 
         $rows = [];
         foreach ($domains as $domain) {
@@ -52,7 +52,7 @@ class BacklinksController extends Controller
                 'latest' => $latest,
                 'change' => ($latest?->referring_domains !== null && $before?->referring_domains !== null) ? $latest->referring_domains - $before->referring_domains : null,
                 'counted_this_month' => $latest !== null && $latest->month->isSameMonth(now('UTC')),
-                'gap_stored' => (int) ($gapStored->get($domain)->stored ?? 0),
+                'gap_stored' => (int) ($gapStored->get($domain)->stored_count ?? 0),
             ];
         }
 

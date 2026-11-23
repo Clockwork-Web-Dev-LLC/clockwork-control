@@ -142,6 +142,32 @@ class DataForSeoClient
     }
 
     /**
+     * A POST read that DataForSEO does not charge for (such as paging through
+     * crawled HTML pages of an already-paid OnPage task). Retries transient
+     * network/5xx errors and never blocks on or checks spending caps; if
+     * DataForSEO unexpectedly reports a non-zero cost, it is still logged.
+     *
+     * @param  list<array<string, mixed>>  $tasks
+     */
+    public function postRead(string $path, array $tasks, string $feature, ?int $siteId = null): DataForSeoResult
+    {
+        if (! $this->isConfigured()) {
+            return DataForSeoResult::failure('DataForSEO is not set up. Add the API login and password under SEO on Settings → Integrations.');
+        }
+        if ($tasks === [] || count($tasks) > self::MAX_TASKS_PER_POST) {
+            return DataForSeoResult::failure('A DataForSEO call takes between 1 and '.self::MAX_TASKS_PER_POST.' tasks.');
+        }
+
+        $result = $this->send('POST', $path, $tasks, retry: true);
+
+        if ($result->cost > 0) {
+            $this->record($feature, $path, $siteId, null, count($tasks), $result->cost, ApiUsage::STATUS_OK, null);
+        }
+
+        return $result;
+    }
+
+    /**
      * The account's balance, for the settings page and the connection test.
      *
      * @return array{ok: bool, login: ?string, balance: ?float, error: ?string}

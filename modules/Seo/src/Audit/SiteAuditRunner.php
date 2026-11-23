@@ -5,6 +5,7 @@ namespace Modules\Seo\Audit;
 use App\Models\Site;
 use App\Models\User;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Modules\Seo\DataForSeo\DataForSeoClient;
 use Modules\Seo\DataForSeo\Feature;
@@ -49,43 +50,52 @@ class SiteAuditRunner
      */
     public function start(Site $site, ?User $user = null): array
     {
-        if (SiteAudit::query()->where('site_id', $site->id)->where('status', SiteAudit::STATUS_CRAWLING)->exists()) {
-            return ['ok' => false, 'audit' => null, 'error' => "A crawl of {$site->domain} is already running.", 'refused' => false];
+        $lock = Cache::lock('seo.site-audit.start.'.$site->id, 60);
+        if (! $lock->get()) {
+            return ['ok' => false, 'audit' => null, 'error' => "A crawl of {$site->domain} is already starting.", 'refused' => false];
         }
 
-        $maxPages = $this->settings->maxPages();
-        $javascript = $this->settings->javascript();
+        try {
+            if (SiteAudit::query()->where('site_id', $site->id)->where('status', SiteAudit::STATUS_CRAWLING)->exists()) {
+                return ['ok' => false, 'audit' => null, 'error' => "A crawl of {$site->domain} is already running.", 'refused' => false];
+            }
 
-        $result = $this->client->post(self::START_PATH, [[
-            'target' => SerpParser::host((string) $site->domain),
-            'max_crawl_pages' => $maxPages,
-            'enable_javascript' => $javascript,
-            // Site-wide checks (sitemap, robots.txt, HTTPS redirect) even
-            // when the crawl stops at the page cap.
-            'force_sitewide_checks' => true,
-            'enable_content_parsing' => true,
-            'respect_sitemap' => true,
-        ]], Feature::SITE_AUDIT, Pricing::onPage($maxPages, $javascript), $site->id, $user);
+            $maxPages = $this->settings->maxPages();
+            $javascript = $this->settings->javascript();
 
-        $task = $result->okTasks()[0] ?? null;
-        if (! $result->ok || $task === null || blank($task['id'] ?? null)) {
-            return [
-                'ok' => false, 'audit' => null, 'refused' => $result->refused,
-                'error' => $result->error ?? (string) ($result->tasks[0]['status_message'] ?? 'DataForSEO did not start the crawl.'),
-            ];
+            $result = $this->client->post(self::START_PATH, [[
+                'target' => SerpParser::host((string) $site->domain),
+                'max_crawl_pages' => $maxPages,
+                'enable_javascript' => $javascript,
+                // Site-wide checks (sitemap, robots.txt, HTTPS redirect) even
+                // when the crawl stops at the page cap.
+                'force_sitewide_checks' => true,
+                'enable_content_parsing' => true,
+                'respect_sitemap' => true,
+            ]], Feature::SITE_AUDIT, Pricing::onPage($maxPages, $javascript), $site->id, $user);
+
+            $task = $result->okTasks()[0] ?? null;
+            if (! $result->ok || $task === null || blank($task['id'] ?? null)) {
+                return [
+                    'ok' => false, 'audit' => null, 'refused' => $result->refused,
+                    'error' => $result->error ?? (string) ($result->tasks[0]['status_message'] ?? 'DataForSEO did not start the crawl.'),
+                ];
+            }
+
+            return ['ok' => true, 'error' => null, 'refused' => false, 'audit' => SiteAudit::create([
+                'site_id' => $site->id,
+                'provider' => DataForSeoClient::PROVIDER,
+                'task_id' => (string) $task['id'],
+                'status' => SiteAudit::STATUS_CRAWLING,
+                'max_pages' => $maxPages,
+                'javascript' => $javascript,
+                'cost_usd' => $result->cost,
+                'started_by' => $user?->id,
+                'started_at' => now(),
+            ])];
+        } finally {
+            $lock->release();
         }
-
-        return ['ok' => true, 'error' => null, 'refused' => false, 'audit' => SiteAudit::create([
-            'site_id' => $site->id,
-            'provider' => DataForSeoClient::PROVIDER,
-            'task_id' => (string) $task['id'],
-            'status' => SiteAudit::STATUS_CRAWLING,
-            'max_pages' => $maxPages,
-            'javascript' => $javascript,
-            'cost_usd' => $result->cost,
-            'started_by' => $user?->id,
-            'started_at' => now(),
-        ])];
     }
 
     /**
@@ -170,7 +180,9 @@ class SiteAuditRunner
             }
 
             try {
-                $this->store($audit, $data);
+                if (! $this->store($audit, $data, $summary)) {
+                    continue;
+                }
             } catch (Throwable $e) {
                 report($e);
                 $this->fail($audit, 'Could not store the crawl: '.$e->getMessage(), $summary);
@@ -183,19 +195,28 @@ class SiteAuditRunner
         return $summary;
     }
 
-    /** @param  array<string, mixed>  $data  the crawl summary */
-    private function store(SiteAudit $audit, array $data): void
+    /**
+     * @param  array<string, mixed>  $data  the crawl summary
+     * @param  array{finished: int, crawling: int, failed: int}  $summary
+     */
+    private function store(SiteAudit $audit, array $data, array &$summary): bool
     {
         $pages = [];
         for ($offset = 0; $offset < $audit->max_pages; $offset += self::PAGE_BATCH) {
-            $result = $this->client->post(self::PAGES_PATH, [[
+            $result = $this->client->postRead(self::PAGES_PATH, [[
                 'id' => $audit->task_id,
                 'limit' => self::PAGE_BATCH,
                 'offset' => $offset,
                 'filters' => [['resource_type', '=', 'html']],
-            ]], Feature::SITE_AUDIT, 0.0, $audit->site_id);
+            ]], Feature::SITE_AUDIT, $audit->site_id);
 
             if (! $result->ok) {
+                if ($result->statusCode === 0 || $result->isPending()) {
+                    $this->stillCrawling($audit, $summary, $result->error);
+
+                    return false;
+                }
+
                 throw new \RuntimeException($result->error ?? 'DataForSEO did not return the crawled pages.');
             }
 
@@ -240,6 +261,8 @@ class SiteAuditRunner
                 'error' => null,
             ])->save();
         });
+
+        return true;
     }
 
     /**

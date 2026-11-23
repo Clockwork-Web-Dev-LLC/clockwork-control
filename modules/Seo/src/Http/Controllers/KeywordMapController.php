@@ -151,12 +151,15 @@ class KeywordMapController extends Controller
     public function updateRow(Request $request, Site $site, KeywordMapRow $row, KeywordMapService $maps): RedirectResponse
     {
         $this->rowMap($site, $row);
+        $expected = $request->validate([
+            'expected_updated_at' => ['required', 'date'],
+        ])['expected_updated_at'];
         $attributes = $this->rowInput($request);
 
         try {
             // The version the form was loaded with: if someone else (or
             // Claude) saved this row since, the edit is refused, not merged.
-            $maps->updateRow($row, $attributes, (string) $request->input('expected_updated_at'));
+            $maps->updateRow($row, $attributes, (string) $expected);
         } catch (StaleMapRowException) {
             return redirect()->route('seo.sites.keyword-map.rows.edit', [$site, $row])->withInput()
                 ->withErrors(['row' => 'Someone else changed this row while you were editing. Their version is loaded below, with what you typed kept in the boxes. Check it and save again.']);

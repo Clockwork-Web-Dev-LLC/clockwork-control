@@ -108,11 +108,13 @@
                                     @csrf @method('PATCH')
                                     <button type="submit" class="btn-pill-nav text-xs">{{ $row['is_active'] ? 'Pause' : 'Resume' }}</button>
                                 </form>
-                                <form method="POST" action="{{ route('seo.sites.ai-visibility.destroy', [$site, $row['id']]) }}" class="inline"
-                                      onsubmit="return confirm('Delete this prompt and all of its stored answers? This cannot be undone. Pause it instead to keep the history.')">
-                                    @csrf @method('DELETE')
-                                    <button type="submit" class="btn-pill-nav text-xs" aria-label="Delete prompt"><i class="fa-solid fa-trash"></i></button>
-                                </form>
+                                @if (auth()->user()?->isAdmin())
+                                    <form method="POST" action="{{ route('seo.sites.ai-visibility.destroy', [$site, $row['id']]) }}" class="inline"
+                                          onsubmit="return confirm('Delete this prompt and all of its stored answers? This cannot be undone. Pause it instead to keep the history.')">
+                                        @csrf @method('DELETE')
+                                        <button type="submit" class="btn-pill-nav text-xs" aria-label="Delete prompt"><i class="fa-solid fa-trash"></i></button>
+                                    </form>
+                                @endif
                             </td>
                         </tr>
                     @endforeach

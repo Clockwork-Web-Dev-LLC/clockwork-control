@@ -157,7 +157,7 @@ describe('tracking', function () {
         expect($check)->toMatchArray(['engine' => 'chat_gpt', 'mentioned' => true, 'cited' => false, 'answered' => true])
             ->and($check->checked_on->toDateString())->toBe('2026-11-11')
             ->and($check->sources)->toBe(['yelp.com', 'rivalrooter.com'])
-            ->and($check->competitors['rivalrooter.com'])->toBe(['mentioned' => false, 'cited' => true]);
+            ->and($check->competitors['rivalrooter.com'])->toEqual(['mentioned' => false, 'cited' => true]);
     });
 
     it('stops at the spending cap, does nothing when switched off, and skips disabled clients', function () {
@@ -302,13 +302,17 @@ describe('AI visibility page', function () {
         aiCheck($prompt, 'chat_gpt', '2026-11-11', true, false);
         $other = Site::factory()->create(['domain' => 'other.com']);
 
+        $admin = User::factory()->create();
         $this->actingAs($this->user)->patch(route('seo.sites.ai-visibility.toggle', [$other, $prompt]))->assertNotFound();
-        $this->actingAs($this->user)->delete(route('seo.sites.ai-visibility.destroy', [$other, $prompt]))->assertNotFound();
+        $this->actingAs($admin)->delete(route('seo.sites.ai-visibility.destroy', [$other, $prompt]))->assertNotFound();
 
         $this->actingAs($this->user)->patch(route('seo.sites.ai-visibility.toggle', [$this->site, $prompt]))->assertRedirect();
         expect($prompt->fresh()->is_active)->toBeFalse()->and(AiCheck::count())->toBe(1);
 
-        $this->actingAs($this->user)->delete(route('seo.sites.ai-visibility.destroy', [$this->site, $prompt]))->assertRedirect();
+        $this->actingAs($this->user)->delete(route('seo.sites.ai-visibility.destroy', [$this->site, $prompt]))->assertForbidden();
+        expect(AiPrompt::count())->toBe(1)->and(AiCheck::count())->toBe(1);
+
+        $this->actingAs($admin)->delete(route('seo.sites.ai-visibility.destroy', [$this->site, $prompt]))->assertRedirect();
         expect(AiPrompt::count())->toBe(0)->and(AiCheck::count())->toBe(0);
     });
 
