@@ -270,7 +270,7 @@ Host keys are pinned on first connection; there's no env switch for that. A rebu
 | Variable | Default | Notes |
 |---|---|---|
 | `CLOCKWORK_COMPANION_VERSION` | `1.44.1` | Version this Control release expects; drives the fleet rollout breakdown on `/settings/updates`. Leave it unset so the code default tracks each release — a pin in `.env` goes stale. |
-| `CLOCKWORK_RENEGADE_VERSION` | `1.2.0` | Same for Renegade. |
+| `CLOCKWORK_RENEGADE_VERSION` | `1.2.1` | Same for Renegade. |
 | `CLOCKWORK_COMPANION_LOCAL_PATH` / `CLOCKWORK_RENEGADE_LOCAL_PATH` | `~/Projects/clockwork-companion` / `~/Projects/clockwork-renegade` | Local checkout used for deploys during development. Only the release allow-list of files is shipped from it. |
 | `CLOCKWORK_COMPANION_DIST_URL` / `_DIST_SHA256` | unset | Signed tarball mode; the sha256 is required when the URL is set. |
 | `CLOCKWORK_COMPANION_RELEASE_ZIP_URL` / `CLOCKWORK_RENEGADE_RELEASE_ZIP_URL` | GitHub "latest release" zip | Fallback when no local checkout exists. |

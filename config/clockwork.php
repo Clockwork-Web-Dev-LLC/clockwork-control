@@ -447,7 +447,7 @@ return [
     ],
 
     'renegade' => [
-        'version' => env('CLOCKWORK_RENEGADE_VERSION', '1.2.0'),
+        'version' => env('CLOCKWORK_RENEGADE_VERSION', '1.2.1'),
 
         // Public GitHub Release .zip fallback when local_path is absent on self-hosted instances.
         'release_zip_url' => env(
