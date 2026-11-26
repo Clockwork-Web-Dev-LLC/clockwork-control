@@ -2,7 +2,7 @@
 title: Web routes
 section: Reference
 order: 20
-updated: 2026-11-12
+updated: 2026-11-25
 author: Aaron Reimann
 tags: [reference, routes, http, security]
 tracks: [routes/web.php, routes/install.php, modules/*/routes/web.php, app/Http/Middleware/EnsureUserIsAdmin.php, app/Http/Controllers/SiteScreenshotController.php]

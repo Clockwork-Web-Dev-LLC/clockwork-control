@@ -2,7 +2,7 @@
 title: Installation & Setup
 section: Getting Started
 order: 15
-updated: 2026-11-12
+updated: 2026-11-25
 author: Aaron Reimann
 tags: [getting-started, install, setup, wizard, self-hosted, linux]
 tracks: [app/Installer/InstallerEnvWriter.php, app/Http/Controllers/InstallerController.php, routes/install.php, app/Http/Middleware/EnforceInstallerGate.php, app/Console/Commands/ReopenInstaller.php, resources/views/install/**, .env.example]

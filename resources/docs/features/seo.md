@@ -2,7 +2,7 @@
 title: SEO module
 section: Features
 order: 67
-updated: 2026-11-12
+updated: 2026-11-25
 author: Aaron Reimann
 tags: [seo, indexability, search-console, ga4, modules]
 tracks: [modules/Seo/**]
@@ -257,7 +257,7 @@ The **AI visibility** tab (`/seo/sites/{site}/ai-visibility`) shows, for each en
 
 - **Add prompts**: one per line, written as the full question a customer would ask, with the city for a local business, and without naming the client.
 - **A dash** means not checked yet; **Not there** means it was checked and the client did not come up.
-- **Pause** stops asking and keeps the history. **Delete** removes the prompt and its stored answers.
+- **Pause** stops asking and keeps the history. **Delete** (admins only) removes the prompt and its stored answers.
 - The page warns when the client has no brand terms, because mentions are then only found by the domain name.
 - **Settings** (admins, **SEO → Settings → AI visibility**): weekly, daily or off, and which engines to ask, with the price per prompt.
 

@@ -2,7 +2,7 @@
 title: Companion plugin
 section: Architecture
 order: 60
-updated: 2026-11-12
+updated: 2026-11-25
 author: Aaron Reimann
 tags: [architecture, companion, wordpress, plugin, pressable, standalone, backups]
 tracks: [app/Services/Companion/**, modules/Pressable/src/**, app/Http/Controllers/CompanionDownloadController.php, app/Console/Commands/CompanionTlsCheck.php, app/Console/Commands/RefreshCompanionSnapshot.php, app/Console/Commands/PushCompanionBackupsReport.php, config/clockwork.php, routes/console.php]
@@ -124,7 +124,7 @@ During installation, `CompanionInstaller` pushes the secret via `wp db query` (S
 
 ## Capabilities — per-site feature gates
 
-`Plugin::CAPABILITIES` advertises what the plugin version supports, via `/health`. The current list on the Companion release branch (Control's bundled default is `CLOCKWORK_COMPANION_VERSION`, `1.43.2` in `config/clockwork.php`):
+`Plugin::CAPABILITIES` advertises what the plugin version supports, via `/health`. The current list on the Companion release branch (Control's bundled default is `CLOCKWORK_COMPANION_VERSION`, `1.44.1` in `config/clockwork.php`):
 
 ```
 contact-form-test, lockouts, wordfence-blocks, plugins, admins, wp-cron,
@@ -138,7 +138,7 @@ database-optimize, plugin-lifecycle, debug-log, environment,
 update-exceptions, client-notifications
 ```
 
-`gatekeeper` was missing from releases 1.40 through 1.43.2 (Gatekeeper was lost from those builds) and comes back in the release after 1.43.2. While it's missing, the nightly Gatekeeper push skips the site and names it, and `clockwork:detect-login-protection-loss` alerts if the site has no login limiter at all — see [Features → Gatekeeper](/docs/features/gatekeeper).
+`gatekeeper` was missing from releases 1.40 through 1.43.2 (Gatekeeper was lost from those builds) and returned in 1.44.0. While it's missing on an older install, the nightly Gatekeeper push skips the site and names it, and `clockwork:detect-login-protection-loss` alerts if the site has no login limiter at all — see [Features → Gatekeeper](/docs/features/gatekeeper).
 
 Refreshed per-site daily (06:25) by `clockwork:refresh-companion-capabilities` into `sites.companion_capabilities`. Clockwork Control-side commands cap-gate their work — a feature requiring `'sso'` skips sites where it isn't advertised, instead of getting a 404 from a too-old plugin. Site Maintenance still gates only on `companion_installed`, not the `maintenance-mode` capability.
 
@@ -146,7 +146,7 @@ Refreshed per-site daily (06:25) by `clockwork:refresh-companion-capabilities` i
 
 Read-only GETs (HMAC-signed):
 
-- `/health`, `/detect` — liveness + capability detection
+- `/health` — liveness + capability detection (`/detect` is contact-form detection)
 - `/snapshot` — composes `/plugins` + `/admins` + `/wp-cron` + `/comments-summary` in-process; cached 15 min into `sites.companion_snapshot` JSON column
 - `/plugins`, `/admins`, `/wp-cron`, `/comments-summary` — granular reads
 - `/lockouts`, `/wordfence-blocks` — what the SSH+SQL fallback used to read

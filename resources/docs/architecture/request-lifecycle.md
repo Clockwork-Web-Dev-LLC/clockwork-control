@@ -2,7 +2,7 @@
 title: Request lifecycle
 section: Architecture
 order: 40
-updated: 2026-11-12
+updated: 2026-11-25
 author: Aaron Reimann
 tags: [architecture, http, auth, middleware, linux]
 tracks: [routes/web.php, routes/install.php, bootstrap/app.php, app/Http/Controllers/Auth/**, app/Http/Middleware/**, modules/*/routes/web.php]

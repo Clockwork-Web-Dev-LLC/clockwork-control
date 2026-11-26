@@ -2,7 +2,7 @@
 title: Integrations settings
 section: Features
 order: 89
-updated: 2026-11-12
+updated: 2026-11-25
 author: Aaron Reimann
 tags: [integrations, credentials, settings, modularization, rate-limits, env]
 tracks: [app/Http/Controllers/IntegrationCredentialsController.php, app/Http/Controllers/ServiceApiLimitsController.php, app/Support/EnvCredentialManager.php, app/Support/EnvFileWriter.php, app/Http/Middleware/ScrubSecretsFromOldInput.php, app/Support/ServiceRateLimitRegistry.php, app/Support/CredentialResolver.php, app/Models/IntegrationCredential.php, modules/*/src/*ServiceProvider.php]

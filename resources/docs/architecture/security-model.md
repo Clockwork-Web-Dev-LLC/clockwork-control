@@ -2,7 +2,7 @@
 title: Security model
 section: Architecture
 order: 50
-updated: 2026-11-12
+updated: 2026-11-25
 author: Aaron Reimann
 tags: [architecture, security, auth, secrets, pressable, tls, ssh, roles]
 tracks: [app/Http/Controllers/Auth/**, app/Http/Controllers/UsersSettingsController.php, app/Http/Controllers/MaintenanceController.php, app/Http/Controllers/SitesController.php, app/Http/Controllers/SiteScreenshotController.php, app/Http/Middleware/**, bootstrap/app.php, app/Services/Companion/**, app/Services/Ssh/**, app/Services/Maintenance/DatabaseDumper.php, app/Services/Screenshots/SiteScreenshotService.php, app/Services/Sites/WpConfigExtractor.php, app/Services/Sites/SiteMySqlClient.php, app/Services/Telemetry/TelemetryPayloadBuilder.php, app/Support/SsrfGuard.php, app/Console/Commands/CompanionTlsCheck.php, app/Console/Commands/SshAcceptHostKey.php, app/Console/Commands/RemoveWpConfigBackups.php, app/Console/Commands/MigrateSiteScreenshots.php, app/Console/Commands/DetectLoginProtectionLoss.php, modules/AiRemedy/src/Services/OpenRouterClient.php, modules/AiRemedy/src/Services/ServerTelemetryCollector.php, modules/BackupRelay/src/Services/BackupArchiveEnumerator.php, modules/Pressable/src/**, config/clockwork.php, config/session.php]

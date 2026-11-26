@@ -2,7 +2,7 @@
 title: OpenRouter (AiRemedy Cloud LLM Engine)
 section: Integrations
 order: 112
-updated: 2026-11-12
+updated: 2026-11-25
 author: Aaron Reimann
 tags: [integrations, ai, openrouter, llm, claude, airemedy, self-healing, diagnostics]
 tracks: [modules/AiRemedy/src/Services/OpenRouterClient.php, modules/AiRemedy/src/Services/ServerTelemetryCollector.php, modules/AiRemedy/src/Services/AiRemedyTriager.php, modules/AiRemedy/src/Services/ServerSiteContext.php, config/clockwork.php]
