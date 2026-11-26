@@ -61,7 +61,7 @@ class CompanionDownloadController extends Controller
     {
         try {
             $bytes = $builder->buildPluginZipBytes();
-            $version = (string) config('clockwork.companion.version', '1.39.1');
+            $version = (string) config('clockwork.companion.version', '1.44.1');
             $filename = "clockwork-companion-{$version}.zip";
 
             return response($bytes, 200, [
@@ -84,7 +84,7 @@ class CompanionDownloadController extends Controller
     {
         try {
             $bytes = $builder->buildRenegadeZipBytes();
-            $version = (string) config('clockwork.renegade.version', '1.0.4');
+            $version = (string) config('clockwork.renegade.version', '1.2.1');
             $filename = "clockwork-renegade-{$version}.zip";
 
             return response($bytes, 200, [
