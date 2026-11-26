@@ -56,7 +56,7 @@ it('logs tracked keywords added, paused, resumed and deleted', function () {
 
     $this->actingAs($this->user)->patch(route('seo.sites.rankings.toggle', [$this->site, $keyword]));
     $this->actingAs($this->user)->patch(route('seo.sites.rankings.toggle', [$this->site, $keyword]));
-    $this->actingAs($this->user)->delete(route('seo.sites.rankings.destroy', [$this->site, $keyword]));
+    $this->actingAs($this->admin)->delete(route('seo.sites.rankings.destroy', [$this->site, $keyword]));
 
     $logs = seoLogs('seo_tracked_keywords_updated');
     expect($logs)->toHaveCount(4)
@@ -77,7 +77,7 @@ it('logs a competitor change once, and not a save that changes nothing', functio
 });
 
 it('logs only the profile fields that changed', function () {
-    $this->actingAs($this->user)->put(route('seo.sites.profile.update', $this->site), [
+    $this->actingAs($this->admin)->put(route('seo.sites.profile.update', $this->site), [
         'report_notes' => 'New note', 'is_enabled' => '1', 'compare_yoy' => '1',
     ])->assertSessionHasNoErrors();
 
@@ -88,12 +88,12 @@ it('logs only the profile fields that changed', function () {
     ])->and($log->summary)->toContain('compare_yoy')->toContain('report_notes');
 
     // The same form again: nothing changed, nothing logged.
-    $this->actingAs($this->user)->put(route('seo.sites.profile.update', $this->site), ['report_notes' => 'New note', 'is_enabled' => '1', 'compare_yoy' => '1']);
+    $this->actingAs($this->admin)->put(route('seo.sites.profile.update', $this->site), ['report_notes' => 'New note', 'is_enabled' => '1', 'compare_yoy' => '1']);
     expect(seoLogs('seo_profile_updated'))->toHaveCount(1);
 });
 
 it('logs a new client', function () {
-    $this->actingAs($this->user)->post(route('seo.clients.store'), ['domain' => 'example.org', 'brand_terms' => 'New Client'])
+    $this->actingAs($this->admin)->post(route('seo.clients.store'), ['domain' => 'example.org', 'brand_terms' => 'New Client'])
         ->assertSessionHasNoErrors();
 
     $log = seoLogs('seo_profile_updated')->sole();
@@ -134,7 +134,7 @@ it('logs AI prompts added, paused and deleted', function () {
     $this->actingAs($this->user)->post(route('seo.sites.ai-visibility.store', $this->site), ['prompts' => 'Who is the best plumber in Austin?']);
     $prompt = AiPrompt::query()->sole();
     $this->actingAs($this->user)->patch(route('seo.sites.ai-visibility.toggle', [$this->site, $prompt]));
-    $this->actingAs($this->user)->delete(route('seo.sites.ai-visibility.destroy', [$this->site, $prompt]));
+    $this->actingAs($this->admin)->delete(route('seo.sites.ai-visibility.destroy', [$this->site, $prompt]));
 
     $logs = seoLogs('seo_ai_prompts_updated');
     expect($logs)->toHaveCount(3)
