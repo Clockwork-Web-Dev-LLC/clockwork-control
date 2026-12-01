@@ -11,7 +11,7 @@ return [
     // despite the code (and every other artifact of the update) being
     // genuinely current. Bump the literal string below at each release
     // per RELEASING.md; do not reintroduce an env() wrapper here.
-    'version' => '1.12.4',
+    'version' => '1.13.0',
 
     // Demo mode interlock for marketing screenshots and anonymized datasets.
     // Gates screenshot Dusk runs to prevent running against live production,
@@ -266,6 +266,11 @@ return [
         // discarded). Body checks look at the first 64 KB; a required keyword
         // must appear within this much.
         'max_body_bytes' => (int) env('CLOCKWORK_UPTIME_MAX_BODY_BYTES', 2 * 1024 * 1024),
+        // Base User-Agent product token sent by UptimeProber::userAgent().
+        // Avoids generic scanner tokens like "Uptime" that trigger appliance
+        // WAF bot signatures (e.g. FortiWeb returning HTTP 500 on bot-UA match).
+        // CLOCKWORK_OPERATOR_CONTACT_EMAIL is appended automatically when set.
+        'user_agent' => env('CLOCKWORK_UPTIME_USER_AGENT', 'ClockworkControl/1.0'),
     ],
 
     'spinupwp' => [

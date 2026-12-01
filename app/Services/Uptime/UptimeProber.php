@@ -15,11 +15,13 @@ use Throwable;
  *   - 10s timeout (caller can override)
  *   - GET / (HEAD is faster but a non-trivial fraction of WAFs reject it)
  *   - Up to 5 redirects (WP sites legitimately do `https://foo.com` → `https://www.foo.com`)
- *   - Custom UA: `Clockwork-Uptime/1.0` plus the operator's contact email if
+ *   - Custom UA: `ClockworkControl/1.0` (overrideable via
+ *     `CLOCKWORK_UPTIME_USER_AGENT`) plus the operator's contact email if
  *     `CLOCKWORK_OPERATOR_CONTACT_EMAIL` is set (see config/clockwork.php)
- *     — lets a monitored site's admin identify the bot in nginx logs and
- *     whitelist it in Cloudflare WAF rules, or reach out, if a site starts
- *     rate-limiting probes.
+ *     — lets a monitored site's admin identify the probe in nginx logs and
+ *     whitelist it in WAF rules, or reach out, if a site starts
+ *     rate-limiting probes. Avoids generic scanner words like "Uptime" that
+ *     some appliance WAFs (e.g. FortiWeb) reject with HTTP 500.
  *   - `verify => false` — does NOT validate the cert chain. Browsers do AIA
  *     fetching for missing intermediates (common with GoDaddy / Sectigo
  *     installs) so a site can be perfectly reachable for real visitors but
@@ -90,7 +92,44 @@ class UptimeProber
         'bulletproof security',
         'ninjafirewall',
         'blocked by',
+        'the url you requested has been blocked',
+        'web page blocked!',
     ];
+
+    /**
+     * Extract head + tail slices of a response body for WAF block-page
+     * inspection. Some appliance WAFs (notably FortiWeb) inline a ~65 KB
+     * base64 header image inside <style> before <title> and <body>, pushing
+     * the actual block message past the first 8 KB.
+     */
+    private static function wafSample(string $body): string
+    {
+        if (strlen($body) <= self::MAINTENANCE_SAMPLE_CHARS * 2) {
+            return $body;
+        }
+
+        return substr($body, 0, self::MAINTENANCE_SAMPLE_CHARS)
+            ."\n"
+            .substr($body, -self::MAINTENANCE_SAMPLE_CHARS);
+    }
+
+    /**
+     * High-confidence check for WAF appliances (such as FortiWeb) that answer
+     * blocked probes with HTTP 500 instead of 403/429. Deliberately strict so
+     * a genuine origin 500 error page behind a CDN/WAF is never misclassified
+     * as probe_blocked.
+     */
+    public static function looksLikeWafBlockOn500(string $body): bool
+    {
+        $sample = self::wafSample($body);
+
+        if (stripos($sample, 'the url you requested has been blocked') !== false) {
+            return true;
+        }
+
+        return stripos($sample, 'web page blocked!') !== false
+            && stripos($sample, 'attack id:') !== false;
+    }
 
     /**
      * @param  array<string, array<int, string>>  $headers
@@ -137,9 +176,17 @@ class UptimeProber
 
     public static function userAgent(): string
     {
-        $contactEmail = config('clockwork.operator.contact_email');
+        $base = trim((string) config('clockwork.uptime.user_agent', 'ClockworkControl/1.0'));
+        if ($base === '') {
+            $base = 'ClockworkControl/1.0';
+        }
 
-        return 'Clockwork-Uptime/1.0'.($contactEmail ? " (+{$contactEmail})" : '');
+        $contactEmail = trim((string) config('clockwork.operator.contact_email', ''));
+        if ($contactEmail !== '' && ! str_contains($base, $contactEmail) && ! str_contains($base, '(+')) {
+            return "{$base} (+{$contactEmail})";
+        }
+
+        return $base;
     }
 
     public function probe(string $url, int $timeoutSec = 10, ?string $requireKeyword = null, bool $skipBodyLengthCheck = false): UptimeProbeResult
@@ -217,7 +264,7 @@ class UptimeProber
             return UptimeProbeResult::authProtected($status, $elapsed, 'HTTP 401 (auth required)', $body, $xRobotsTag);
         }
         if ($status === 403) {
-            if (self::looksLikeWafBlock($response->headers(), mb_substr($body, 0, self::MAINTENANCE_SAMPLE_CHARS))
+            if (self::looksLikeWafBlock($response->headers(), self::wafSample($body))
                 || ! config('clockwork.uptime.plain_403_is_blocked', true)) {
                 return UptimeProbeResult::authProtected($status, $elapsed, 'HTTP 403 (forbidden — likely WAF or allowlist)', $body, $xRobotsTag);
             }
@@ -261,6 +308,10 @@ class UptimeProber
             $reason = 'HTTP 503'.($retryAfter !== null ? " (Retry-After: {$retryAfter})" : '');
 
             return new UptimeProbeResult(false, $status, $elapsed, $reason, $body, $xRobotsTag, retryAfter: $retryAfter);
+        }
+
+        if ($status === 500 && self::looksLikeWafBlockOn500($body)) {
+            return UptimeProbeResult::blocked($status, $elapsed, 'HTTP 500 (WAF block page — probe blocked)', null, $body, $xRobotsTag);
         }
 
         return UptimeProbeResult::badStatus($status, $elapsed, "HTTP {$status}", $body, $xRobotsTag);

@@ -69,7 +69,7 @@ If the site went `down` shortly after a Cloudflare rule change, check `clockwork
 
 - Geo-redirects that include `/.well-known/acme-challenge/` (LE renewal fails → cert expires → probe fails).
 - URL rewrites that mutate the path before reaching origin.
-- Custom WAF rules that 403 our probe (User-Agent: `Clockwork-Uptime/1.0`, plus `(+CLOCKWORK_OPERATOR_CONTACT_EMAIL)` if that's configured — see `reference/env-vars`).
+- Custom WAF rules that 403/500 our probe (default User-Agent: `ClockworkControl/1.0` via `CLOCKWORK_UPTIME_USER_AGENT`, plus `(+CLOCKWORK_OPERATOR_CONTACT_EMAIL)` if that's configured — see `reference/env-vars`).
 
 ## 8. Check the SpinupWP dashboard
 

@@ -77,11 +77,11 @@ Sites behind `.htaccess` basic auth, staging gates, or a WAF challenge return 40
 
 The per-site Overview status pill shows **"Up · auth required"** with a lock icon when the latest state was auth-protected.
 
-If you want to exempt our probe from a CF WAF rule (or from a plain 403 rule on the origin), the User-Agent is `Clockwork-Uptime/1.0` plus `(+CLOCKWORK_OPERATOR_CONTACT_EMAIL)` if that's set (see `reference/env-vars`) — `UptimeProber::userAgent()` builds it dynamically as of the modularization roadmap's Phase 8, replacing what used to be a hardcoded email address. Whitelist whatever your instance's actual User-Agent string is in the WAF and the probe will receive a 200 instead.
+If you want to exempt our probe from a CF WAF rule (or from a plain 403 rule on the origin), the default User-Agent is `ClockworkControl/1.0` (overrideable via `CLOCKWORK_UPTIME_USER_AGENT`) plus `(+CLOCKWORK_OPERATOR_CONTACT_EMAIL)` if that's set (see `reference/env-vars`) — `UptimeProber::userAgent()` builds it dynamically. Allowlist whatever your instance's actual User-Agent string is in the WAF and the probe will receive a 200 instead.
 
-## The 429 / plain-403 carve-out ("probe blocked")
+## The 429 / plain-403 / WAF-500 carve-out ("probe blocked")
 
-Everything below applies to a plain web-server 403 as well as a 429 (the chat notice names which status it saw). Some hosts and security plugins rate-limit or challenge automated clients and answer the probe with **HTTP 429 Too Many Requests** while real visitors load the site fine. Counting that as down turned a host's anti-bot rule into a multi-day "outage" in uptime numbers and client reports, so a 429 is now its own result:
+Everything below applies to a plain web-server 403, an explicit appliance WAF block page returning HTTP 500 (such as FortiWeb's `The URL you requested has been blocked` / `Web Page Blocked!`), and a 429 (the chat notice names which status it saw). Some hosts and security plugins rate-limit or challenge automated clients and answer the probe with **HTTP 429 Too Many Requests** while real visitors load the site fine. Counting that as down turned a host's anti-bot rule into a multi-day "outage" in uptime numbers and client reports, so a 429 is now its own result:
 
 - `UptimeProber` returns `UptimeProbeResult::blocked()` (`isProbeBlocked = true`, `succeeded = false`, `Retry-After` kept when sent).
 - `UptimeStateUpdater` moves an `up` (or `unknown`) site to the **`probe_blocked`** state once it has answered 429 as many times **in a row** as it takes failures to go down (`monitoring.uptime_failure_threshold`, default 2; counted in `sites.uptime_consecutive_blocked`). Any other answer resets the run, so a single rate-limit blip leaves no event, no action log (nothing reaches the client's wp-admin activity log) and no month-end report hold. Entering the state records a `probe_blocked` row in `site_uptime_events` dated at the run's **first** 429. A 429 does **not** add to `uptime_consecutive_failures`, does **not** set `uptime_last_up_at`, and never transitions the site to `down`. Blocked time never counts as downtime.
@@ -90,7 +90,7 @@ Everything below applies to a plain web-server 403 as well as a 429 (the chat no
 - If a site keeps blocking for **6 hours** (Monitoring → Settings, "Notify when a site blocks the probe for"), one `uptime_probe_blocked` chat notice (naming 429 or 403) goes to the ops channels (Mattermost / Slack, toggleable per channel like every other event). It respects the per-site rules: ignored sites stay silent and inactive sites are skipped. One notice per blocked stretch (`sites.uptime_probe_blocked_alerted_at`); it never pages on-call SMS or client contacts.
 - On `/monitoring` the site shows a yellow **BLOCKED** pill and a "probe blocked" filter; the per-site widget shows **Probe blocked**.
 
-The fix is usually on the host: allowlist the `Clockwork-Uptime/1.0` User-Agent (and the Control server's IP) in the host's rate limiter or the security plugin's anti-bot settings. If real visitors are throttled too, treat it as an outage.
+The fix is usually on the host: allowlist the `ClockworkControl/1.0` User-Agent (or whatever `CLOCKWORK_UPTIME_USER_AGENT` is set to, plus the Control server's IP) in the host's rate limiter or WAF settings. If real visitors are throttled too, treat it as an outage.
 
 ## The 503 maintenance mode carve-out
 

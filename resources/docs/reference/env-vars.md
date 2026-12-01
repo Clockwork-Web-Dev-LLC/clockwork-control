@@ -213,6 +213,7 @@ Webhook URLs are kept out of logs and stored error messages. One failing channel
 | `CLOCKWORK_UPTIME_PROBER_NOTICE_THROTTLE_MINUTES` | `60` | Minimum gap between two "prober network problem" chat notices. |
 | `CLOCKWORK_UPTIME_PLAIN_403_IS_BLOCKED` | `true` | A 403 with no WAF/CDN/security-plugin signature (what an emptied docroot returns) is "probe blocked", not up. `false` = old behaviour, every 403 counts as up. |
 | `CLOCKWORK_UPTIME_MAX_BODY_BYTES` | `2097152` (2 MB) | Bytes of each homepage kept in memory; the rest is read and discarded. Body checks look at the first 64 KB; a required keyword must appear within this much. |
+| `CLOCKWORK_UPTIME_USER_AGENT` | `ClockworkControl/1.0` | Base User-Agent product token sent by the uptime prober (`CLOCKWORK_OPERATOR_CONTACT_EMAIL` is appended when set). Avoids generic scanner tokens like `Uptime` that trigger appliance WAF bot rules. |
 
 ## Updates
 

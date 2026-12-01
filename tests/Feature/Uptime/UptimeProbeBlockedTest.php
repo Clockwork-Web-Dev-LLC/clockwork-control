@@ -785,3 +785,51 @@ describe('UptimeProber on HTTP 403', function () {
             ->and($site->uptime_consecutive_failures)->toBe(0);
     });
 });
+
+describe('UptimeProber User-Agent and HTTP 500 WAF block pages', function () {
+    it('uses ClockworkControl/1.0 by default (avoiding generic Uptime scanner tokens) and supports env override', function () {
+        config(['clockwork.uptime.user_agent' => 'ClockworkControl/1.0', 'clockwork.operator.contact_email' => 'ops@example.com']);
+        expect(UptimeProber::userAgent())->toBe('ClockworkControl/1.0 (+ops@example.com)');
+
+        config(['clockwork.operator.contact_email' => null]);
+        expect(UptimeProber::userAgent())->toBe('ClockworkControl/1.0');
+
+        config(['clockwork.uptime.user_agent' => 'CustomMonitor/2.0', 'clockwork.operator.contact_email' => 'ops@example.com']);
+        expect(UptimeProber::userAgent())->toBe('CustomMonitor/2.0 (+ops@example.com)');
+    });
+
+    it('classifies a FortiWeb-style HTTP 500 block page as probe_blocked even after a 65 KB inline style prefix', function () {
+        $padding = str_repeat('A', 65000);
+        $fortiwebBody = "<!DOCTYPE HTML><html><head><style>div.header { background: url(data:image/jpeg;base64,{$padding}); }</style>"
+            .'<title>The URL you requested has been blocked</title></head>'
+            .'<body><h1>Web Page Blocked!</h1><p>URL: example.org/ Attack ID: 20000051 Message ID: 000001</p></body></html>';
+
+        Http::fake([
+            'https://waf500.example.com/' => Http::response($fortiwebBody, 500, ['Content-Type' => 'text/html']),
+        ]);
+
+        $result = (new UptimeProber)->probe('https://waf500.example.com/');
+
+        expect($result->isProbeBlocked)->toBeTrue()
+            ->and($result->succeeded)->toBeFalse()
+            ->and($result->statusCode)->toBe(500)
+            ->and($result->error)->toContain('WAF block page');
+    });
+
+    it('still treats genuine origin HTTP 500 responses as failures, even behind a CDN', function () {
+        Http::fake([
+            'https://broken.example.com/' => Http::response(
+                '<html><head><title>500 Internal Server Error</title></head><body>There has been a critical error on this website.</body></html>',
+                500,
+                ['Server' => 'cloudflare', 'CF-RAY' => '0123456789abcdef-IAD']
+            ),
+        ]);
+
+        $result = (new UptimeProber)->probe('https://broken.example.com/');
+
+        expect($result->isProbeBlocked)->toBeFalse()
+            ->and($result->succeeded)->toBeFalse()
+            ->and($result->statusCode)->toBe(500)
+            ->and($result->error)->toBe('HTTP 500');
+    });
+});

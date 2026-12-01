@@ -512,7 +512,8 @@ abstract class WebhookChatNotifier implements ChatNotifier
         if ($diagnosisSummary !== '') {
             $body = $diagnosisSummary;
         } elseif ($likelyWafBlock) {
-            $body = 'HTTP 401/403 — possibly a WAF block on the Clockwork-Uptime probe rather than a true outage. Check Cloudflare WAF rules and consider whitelisting our User-Agent (Clockwork-Uptime/1.0) if the site is fine for real visitors.';
+            $ua = UptimeProber::userAgent();
+            $body = "HTTP 401/403 — possibly a WAF block on the uptime probe rather than a true outage. Check WAF rules and consider allowlisting our User-Agent ({$ua}) if the site is fine for real visitors.";
         } else {
             $body = 'Failed 2 probes in a row at the every-5-minute cadence. Will fire a recovery alert when the next probe succeeds.';
         }
