@@ -2,7 +2,7 @@
 title: Mattermost
 section: Integrations
 order: 60
-updated: 2026-11-12
+updated: 2026-12-01
 author: Aaron Reimann
 tags: [integrations, mattermost, notifications, alerts, slack]
 tracks: [modules/Mattermost/**, modules/Core/src/Support/WebhookChatNotifier.php, modules/Core/src/Support/SecretUrlRedactor.php, app/Console/Commands/MattermostTest.php, app/Services/Chat/**]

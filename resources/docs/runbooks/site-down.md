@@ -2,7 +2,7 @@
 title: A site is down — what now?
 section: Runbooks
 order: 10
-updated: 2026-11-12
+updated: 2026-12-01
 author: Aaron Reimann
 tags: [runbook, uptime, incident, triage, pressable]
 tracks: [app/Services/Uptime/UptimeProber.php]

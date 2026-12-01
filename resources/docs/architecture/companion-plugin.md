@@ -2,7 +2,7 @@
 title: Companion plugin
 section: Architecture
 order: 60
-updated: 2026-11-25
+updated: 2026-12-01
 author: Aaron Reimann
 tags: [architecture, companion, wordpress, plugin, pressable, standalone, backups]
 tracks: [app/Services/Companion/**, modules/Pressable/src/**, app/Http/Controllers/CompanionDownloadController.php, app/Console/Commands/CompanionTlsCheck.php, app/Console/Commands/RefreshCompanionSnapshot.php, app/Console/Commands/PushCompanionBackupsReport.php, config/clockwork.php, routes/console.php]

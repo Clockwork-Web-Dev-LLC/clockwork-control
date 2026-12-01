@@ -2,7 +2,7 @@
 title: Uptime monitoring
 section: Features
 order: 30
-updated: 2026-11-12
+updated: 2026-12-01
 author: Aaron Reimann
 tags: [monitoring, uptime, alerts, hosting, pressable, slack, twilio, subscribers]
 tracks: [app/Services/Uptime/**, app/Support/Monitoring/**, app/Http/Controllers/MonitoringController.php, app/Http/Controllers/SitesController.php, app/Console/Commands/CheckSiteUptime.php, app/Services/Twilio/OnCallResolver.php, app/Mail/SiteDownClientMail.php, app/Mail/SiteUpClientMail.php, modules/SiteMaintenance/src/Http/Controllers/SiteMaintenanceController.php]

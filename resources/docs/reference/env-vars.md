@@ -2,7 +2,7 @@
 title: Environment variables
 section: Reference
 order: 40
-updated: 2026-11-25
+updated: 2026-12-01
 author: Aaron Reimann
 tags: [reference, configuration, env]
 tracks: [.env.example, config/clockwork.php, config/services.php, config/session.php, config/filesystems.php, app/Support/EnvCredentialManager.php, app/Support/CredentialResolver.php]

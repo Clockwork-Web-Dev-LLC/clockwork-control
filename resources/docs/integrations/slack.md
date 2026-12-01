@@ -2,7 +2,7 @@
 title: Slack
 section: Integrations
 order: 61
-updated: 2026-11-12
+updated: 2026-12-01
 author: Aaron Reimann
 tags: [integrations, slack, notifications, alerts, pressable]
 tracks: [modules/Slack/**, modules/ClientSlack/src/**, modules/Core/src/Support/WebhookChatNotifier.php, modules/Core/src/Support/SecretUrlRedactor.php, app/Services/Chat/**, resources/views/settings/slack.blade.php]
