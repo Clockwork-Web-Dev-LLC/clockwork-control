@@ -21,11 +21,13 @@ It's meant to run on your own infrastructure, not as a hosted SaaS: the database
 - **Updates** — apt-update visibility per server with bulk patch queueing, plus nightly WordPress plugin auto-updates.
 - **Companion plugin** — a regular WordPress plugin with signed REST endpoints on each site and a top-level **Clockwork** menu in wp-admin so clients see what's being monitored for them. (Clockwork Renegade is the public, GPL variant for sites you don't manage at the server level.)
 - **Client reports, backups relay, contact-form testing, email-auth checks, traffic/capacity rollups** — and more; see the docs.
+- **SEO suite (`modules/Seo`, optional)** — Google Search Console and GA4 sync, DataForSEO keyword metrics, rank tracking, keyword maps, competitor/keyword-gap research, full-site technical audits, backlinks, and AI visibility tracking (ChatGPT, Gemini, Google AI Mode), all protected by per-feature spending caps.
+- **Claude access (`modules/Mcp`, optional)** — an OAuth-authenticated MCP server (`/mcp` for claude.ai/Cowork and local stdio for Claude Code) exposing read-only and audited SEO tools to Claude with before/after action logging.
 - **Seven hosting providers out of the box** — SpinupWP, Cloudways, GridPane and TurnkeyWP (real servers, SSH) and Pressable, WP Engine and Kinsta (API / per-site SSH, no server row) — behind a `HostingProvider` contract, so the next one is a module away, not a rewrite.
 
 ## Module system
 
-`modules/` holds 36 self-contained packages: `Core` plus
+`modules/` holds 38 self-contained packages: `Core` plus
 
 | Kind | Modules |
 |---|---|
@@ -34,7 +36,7 @@ It's meant to run on your own infrastructure, not as a hosted SaaS: the database
 | Sign-in (3) | AuthGoogle, AuthGitHub, AuthMicrosoft |
 | Notifications (4) | Mattermost, Slack, ClientSlack, Twilio (SMS) |
 | Scanners (3) | GTmetrix, PageSpeedInsights, Sucuri |
-| Features (13) | AiRemedy, BackupRelay, BillCom, ClientManagement, ClientReports, CodeSnippets, CommentModeration, ContactForms, EmailAuth, ExploitShield, Feedback, Gatekeeper, SiteMaintenance |
+| Features (15) | AiRemedy, BackupRelay, BillCom, ClientManagement, ClientReports, CodeSnippets, CommentModeration, ContactForms, EmailAuth, ExploitShield, Feedback, Gatekeeper, Mcp, Seo, SiteMaintenance |
 
 Providers are self-contained modules, each implementing a small contract (`Modules\Core\Contracts\CloudProvider` or `HostingProvider` — Cloudways implements both) and registering itself — its credential fields, its diagnostics check, its scheduled jobs — with `Modules\Core\ModuleRegistry`. Nothing in core app code hardcodes a provider list. Adding a new cloud or hosting provider means writing a new module, not touching a dozen files across the app. See [Reference → Artisan commands](resources/docs/reference/artisan-commands.md) and the existing `modules/Azure`/`modules/Pressable` directories for the pattern to follow.
 
