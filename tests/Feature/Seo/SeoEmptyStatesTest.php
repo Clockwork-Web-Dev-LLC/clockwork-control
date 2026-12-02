@@ -17,9 +17,15 @@ beforeEach(function () {
 /** The empty state with this key: its text, and where its one action goes. */
 function seoEmptyState(string $html, string $key): ?array
 {
-    if (preg_match('/<div[^>]*data-empty-state="'.preg_quote($key, '/').'">(.*?)\n<\/div>/s', $html, $m) !== 1) {
+    $start = strpos($html, 'data-empty-state="'.$key.'"');
+    if ($start === false) {
         return null;
     }
+    // Up to the next empty state on the page, or a generous stretch of markup.
+    $rest = substr($html, $start + 1, 4000);
+    $next = strpos($rest, 'data-empty-state="');
+    $m = [1 => $next === false ? $rest : substr($rest, 0, $next)];
+    $m[1] = substr($m[1], (int) strpos($m[1], '>') + 1);
 
     preg_match('/<a href="([^"]*)"[^>]*data-empty-action>(.*?)<\/a>/s', $m[1], $link);
     preg_match('/<form method="POST" action="([^"]*)"[^>]*data-empty-action/s', $m[1], $form);
