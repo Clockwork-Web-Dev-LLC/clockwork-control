@@ -142,7 +142,11 @@ it('lists clients with last month clicks and leaves unknown months blank', funct
 
 it('shows the add form, and saves the keyword market from the profile page', function () {
     $this->actingAs($this->user)->get(route('seo.clients.create'))
-        ->assertOk()->assertSee('Automatic: match the domain')->assertSee('Keyword market');
+        ->assertOk()->assertSee('Connect Google first')->assertSee('Keyword market');
+
+    seoClientsConnection();
+    $this->actingAs($this->user)->get(route('seo.clients.create'))
+        ->assertOk()->assertSee('Automatic: match the domain');
 
     $site = Site::factory()->create(['domain' => 'acme.com']);
     SiteProfile::create(['site_id' => $site->id, 'is_enabled' => true]);
@@ -168,4 +172,68 @@ it('keeps adding a client and changing a profile admin-only', function () {
     expect(Site::where('domain', 'acme.example')->exists())->toBeFalse();
 
     $this->actingAs($operator)->get(route('seo.clients.index'))->assertOk()->assertDontSee('Add client');
+});
+
+describe('getting started checklist', function () {
+    beforeEach(function () {
+        config(['clockwork.seo.google_client_id' => 'client-id.apps.googleusercontent.com', 'clockwork.seo.google_client_secret' => 'secret']);
+        config(['clockwork.seo.dataforseo_login' => null, 'clockwork.seo.dataforseo_password' => null]);
+    });
+
+    it('stays open, with no Setup link, while a required step is left', function () {
+        seoClientsConnection();
+
+        $this->actingAs($this->user)->get(route('seo.clients.index'))->assertOk()
+            ->assertSee('data-setup-checklist="open"', false)
+            ->assertSee('goes away once the required steps are done')
+            ->assertDontSee('data-setup-link', false)
+            ->assertDontSee('data-setup-hide', false);
+
+        // Asking for it by address changes nothing while it is already open.
+        $this->actingAs($this->user)->get(route('seo.clients.index', ['setup' => 1]))->assertOk()
+            ->assertSee('data-setup-checklist="open"', false)->assertDontSee('data-setup-hide', false);
+    });
+
+    it('hides once the required steps are done, optional ones or not, and leaves a Setup link', function () {
+        seoClientsConnection();
+        SiteProfile::create(['site_id' => Site::factory()->create(['domain' => 'acme.com'])->id, 'is_enabled' => true]);
+
+        $this->actingAs($this->user)->get(route('seo.clients.index'))->assertOk()
+            ->assertDontSee('data-setup-checklist', false)
+            ->assertDontSee('Getting started')
+            ->assertSee('data-setup-link', false)
+            ->assertSee(route('seo.clients.index', ['setup' => 1]).'#setup', false)
+            // DataForSEO is optional and not set up: the link says so.
+            ->assertSee('optional left');
+    });
+
+    it('reopens from the Setup link, shows what is done, and can be hidden again', function () {
+        seoClientsConnection();
+        SiteProfile::create(['site_id' => Site::factory()->create(['domain' => 'acme.com'])->id, 'is_enabled' => true]);
+
+        $html = $this->actingAs($this->user)->get(route('seo.clients.index', ['setup' => 1]))->assertOk()
+            ->assertSee('data-setup-checklist="reopened"', false)
+            ->assertSee('id="setup"', false)
+            ->assertSee('The required steps are done')
+            ->assertSee('data-setup-hide', false)
+            ->assertDontSee('data-setup-link', false)
+            ->getContent();
+
+        expect($html)->toContain('data-step="google_connection" data-done="1"')
+            ->toContain('data-step="first_client" data-done="1"')
+            ->toContain('data-step="dataforseo" data-done="0"')
+            // The clients are still listed underneath.
+            ->toContain('data-client-row');
+    });
+
+    it('comes back by itself when a required step is undone', function () {
+        $connection = seoClientsConnection();
+        SiteProfile::create(['site_id' => Site::factory()->create(['domain' => 'acme.com'])->id, 'is_enabled' => true]);
+        $connection->forceFill(['status' => GoogleConnection::STATUS_REVOKED])->save();
+
+        $this->actingAs($this->user)->get(route('seo.clients.index'))->assertOk()
+            ->assertSee('data-setup-checklist="open"', false)
+            ->assertSee('The connection was revoked')
+            ->assertDontSee('data-setup-link', false);
+    });
 });

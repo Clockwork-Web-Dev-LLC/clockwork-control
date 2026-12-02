@@ -3,6 +3,7 @@
 @section('title', 'AI visibility · '.$site->domain.' · Clockwork')
 
 @section('content')
+@inject('freshness', \Modules\Seo\Services\Freshness::class)
 <x-page-header :title="$site->domain" subtitle="AI visibility: how often this client comes up when AI assistants are asked its tracked questions." />
 
 @include('seo::_nav')
@@ -21,9 +22,10 @@
 @endphp
 
 @unless ($configured)
-    <div class="mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-300 text-sm" role="alert">
-        Asking the AI engines needs a DataForSEO API login. You can add prompts now; nothing is asked until an admin adds the login under SEO on Settings → Integrations.
-    </div>
+    @include('seo::sites._needs-dataforseo', [
+        'what' => 'The AI assistants aren\'t being asked yet. You can add prompts now; nothing is asked until DataForSEO is set up.',
+        'cost' => 'Each prompt costs a fraction of a cent to a few cents per assistant, per check.',
+    ])
 @endunless
 
 @if ($brandTerms === [])
@@ -47,14 +49,16 @@
         </div>
     @endforeach
 </div>
+@include('seo::sites._freshness', ['lines' => $freshness->aiVisibility($site), 'class' => 'mb-1'])
 <p class="text-xs text-[var(--color-ink-soft)] mb-6">
-    Latest round{{ $report['last_checked'] ? ' ('.$report['last_checked'].')' : '' }}, asked {{ $frequency }}. {{ $report['active'] }} of {{ $max }} prompts in use, about ${{ number_format($monthlyEstimate, 2) }} a month.
+    Latest round, asked {{ $frequency }}. {{ $report['active'] }} of {{ $max }} prompts in use, about ${{ number_format($monthlyEstimate, 2) }} a month.
     @if ($pending > 0) {{ $pending }} {{ Str::plural('answer', $pending) }} waiting on DataForSEO across all clients. @endif
     An AI answer changes each time it is asked, so one check is a sample: read the counts across all prompts and over several weeks, not one cell. This does not say how many people saw an answer.
 </p>
 
 @if ($competitors !== [] && $report['competitors'] !== [])
     <x-card title="Competitors on the same prompts" icon="fa-flag-checkered" class="mb-6">
+        <div class="overflow-x-auto" data-table-scroll>
         <table class="w-full text-sm" data-ai-competitors>
             <thead class="text-left text-xs uppercase tracking-wider text-[var(--color-ink-muted)]">
                 <tr><th class="py-1 font-semibold">Domain</th>@foreach ($engines as $key => [$label])<th class="py-1 font-semibold text-right">{{ $label }}</th>@endforeach</tr>
@@ -75,6 +79,7 @@
                 @endforeach
             </tbody>
         </table>
+        </div>
         <p class="text-xs text-[var(--color-ink-soft)] mt-2">Prompts mentioned / prompts cited, latest round. A competitor is matched by its domain and the name in it, so one known by a different name than its domain is under-counted.</p>
     </x-card>
 @endif
@@ -85,7 +90,11 @@
         <p class="text-xs text-[var(--color-ink-soft)] mt-0.5">Choose a prompt to read what each engine answered.</p>
     </div>
     @if ($report['prompts'] === [])
-        <p class="px-5 py-8 text-sm text-[var(--color-ink-muted)] text-center">No prompts yet. Add some below.</p>
+        @include('seo::sites._empty', [
+            'key' => 'ai-visibility', 'icon' => 'fa-solid fa-comments', 'title' => 'No prompts yet',
+            'body' => 'Add the questions a customer would ask an AI assistant. Control asks each engine '.$frequency.' and records whether this client is mentioned or cited.',
+            'action' => 'Add prompts', 'href' => '#track-prompts',
+        ])
     @else
         <div class="overflow-x-auto">
             <table class="w-full text-sm">
@@ -152,7 +161,7 @@
 
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
     <x-card title="Add prompts" icon="fa-plus">
-        <form method="POST" action="{{ route('seo.sites.ai-visibility.store', $site) }}">
+        <form method="POST" action="{{ route('seo.sites.ai-visibility.store', $site) }}" id="track-prompts" class="scroll-mt-24">
             @csrf
             <label class="block text-sm mb-3">
                 <span class="font-medium text-[var(--color-ink-strong)]">Prompts, one per line</span>
@@ -160,12 +169,13 @@
                 <span class="block text-xs text-[var(--color-ink-soft)] mt-1">Write the question a customer would ask an AI assistant, in full, with the city for a local business. Do not name the client in it: the point is to see whether it comes up unprompted.</span>
             </label>
             <p class="text-xs text-[var(--color-ink-muted)] mb-4">Each prompt costs about ${{ number_format($perPromptMonthly, 4) }} a month at the current settings ({{ $frequency }}, {{ count($activeEngines) }} {{ Str::plural('engine', count($activeEngines)) }}).</p>
-            <button type="submit" class="btn-primary text-sm px-4 py-2">Track these prompts</button>
+            @include('seo::sites._priced-button', ['label' => 'Track these prompts', 'feature' => \Modules\Seo\DataForSeo\Feature::AI_VISIBILITY, 'cost' => $perPromptMonthly, 'unit' => 'a prompt a month', 'class' => 'btn-primary text-sm px-4 py-2'])
         </form>
     </x-card>
 
     @if ($report['weeks'] !== [])
         <x-card title="By week" icon="fa-chart-line">
+            <div class="overflow-x-auto" data-table-scroll>
             <table class="w-full text-sm" data-ai-weeks>
                 <thead class="text-left text-xs uppercase tracking-wider text-[var(--color-ink-muted)]">
                     <tr><th class="py-1 font-semibold">Week of</th><th class="py-1 font-semibold text-right">Answers</th><th class="py-1 font-semibold text-right">Mentioned</th><th class="py-1 font-semibold text-right">Cited</th></tr>
@@ -176,6 +186,7 @@
                     @endforeach
                 </tbody>
             </table>
+            </div>
             <p class="text-xs text-[var(--color-ink-soft)] mt-2">All engines together. A week with few answers swings widely.</p>
         </x-card>
     @endif

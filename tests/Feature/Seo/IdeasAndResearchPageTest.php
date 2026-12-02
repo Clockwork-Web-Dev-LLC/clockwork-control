@@ -125,7 +125,7 @@ describe('research page', function () {
             ->assertSee('plumber austin')
             ->assertSee('emergency plumber')
             ->assertSee('not comparable with counts from another tool')
-            ->assertSee('Refresh list ($0.132)')
+            ->assertSeeInOrder(['Refresh list', '≈ $0.132'])
             ->getContent();
 
         // rival.com has no count: a dash, not a zero.

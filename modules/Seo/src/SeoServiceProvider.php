@@ -4,6 +4,7 @@ namespace Modules\Seo;
 
 use App\Services\Diagnostics\DiagnosticCheck;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Support\Facades\View;
 use Modules\Core\ModuleManifest;
 use Modules\Core\ModuleServiceProvider;
 use Modules\Core\NavItem;
@@ -14,9 +15,11 @@ use Modules\Seo\Console\SyncGoogleData;
 use Modules\Seo\Console\TrackAiVisibility;
 use Modules\Seo\Console\TrackRanks;
 use Modules\Seo\DataForSeo\DataForSeoClient;
+use Modules\Seo\DataForSeo\PriceTag;
 use Modules\Seo\Diagnostics\GoogleConnectionCheck;
 use Modules\Seo\Google\GoogleApi;
 use Modules\Seo\Google\GoogleTokenProvider;
+use Modules\Seo\Http\View\ClientHeader;
 use Modules\Seo\Mcp\Tools\SeoAiImpressionsRecord;
 use Modules\Seo\Mcp\Tools\SeoAiPromptsUpdate;
 use Modules\Seo\Mcp\Tools\SeoAiVisibility;
@@ -72,6 +75,16 @@ class SeoServiceProvider extends ModuleServiceProvider
     {
         $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'seo');
+        View::composer('seo::sites._tabs', ClientHeader::class);
+        // One PriceTag per request, so a table of priced buttons reads the
+        // month's spend once.
+        View::composer('seo::sites._priced-button', function (\Illuminate\View\View $view): void {
+            $request = request();
+            if (! $request->attributes->has('seo.price_tag')) {
+                $request->attributes->set('seo.price_tag', app(PriceTag::class)->forUser($request->user()));
+            }
+            $view->with('price', $request->attributes->get('seo.price_tag'));
+        });
 
         if ($this->enabled()) {
             $this->loadRoutesFrom(__DIR__.'/../routes/web.php');
@@ -206,7 +219,7 @@ class SeoServiceProvider extends ModuleServiceProvider
             new NavItem(
                 label: 'SEO',
                 icon: 'fa-solid fa-magnifying-glass-chart',
-                route: 'seo.index',
+                route: 'seo.clients.index',
             ),
         ];
     }

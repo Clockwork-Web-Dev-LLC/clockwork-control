@@ -3,14 +3,17 @@
 @section('title', 'Site audit · '.$site->domain.' · Clockwork')
 
 @section('content')
+@inject('freshness', \Modules\Seo\Services\Freshness::class)
 <x-page-header :title="$site->domain" subtitle="Site audit: technical problems found by crawling the whole site, and what changed since the last crawl.">
     <x-slot:actions>
         <form method="POST" action="{{ route('seo.sites.site-audit.run', $site) }}"
               onsubmit="return confirm(@js('Start a crawl of up to '.number_format($maxPages).' pages? It costs at most $'.number_format($crawlCost, 2).'.'))">
             @csrf
-            <button type="submit" class="btn-primary text-sm" @disabled(! $configured || $running)>
-                <i class="fa-solid fa-spider"></i> {{ $running ? 'Crawl in progress' : 'Crawl now (up to $'.number_format($crawlCost, 2).')' }}
-            </button>
+            @if ($running)
+                <button type="submit" class="btn-primary text-sm" disabled><i class="fa-solid fa-spider"></i> Crawl in progress</button>
+            @else
+                @include('seo::sites._priced-button', ['label' => 'Crawl now', 'icon' => 'fa-solid fa-spider', 'feature' => \Modules\Seo\DataForSeo\Feature::SITE_AUDIT, 'cost' => $crawlCost, 'kind' => 'up_to', 'class' => 'btn-primary text-sm', 'disabled' => ! $configured])
+            @endif
         </form>
     </x-slot:actions>
 </x-page-header>
@@ -24,9 +27,10 @@
 @endphp
 
 @unless ($configured)
-    <div class="mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-300 text-sm" role="alert">
-        Crawls need a DataForSEO API login. An admin adds it under SEO on Settings → Integrations.
-    </div>
+    @include('seo::sites._needs-dataforseo', [
+        'what' => 'This site can\'t be crawled yet.',
+        'cost' => 'A crawl costs about $'.number_format(\Modules\Seo\DataForSeo\Pricing::onPage(1000), 2).' per 1,000 pages.',
+    ])
 @endunless
 
 @if ($running)
@@ -39,12 +43,17 @@
 
 @if ($audit === null)
     <section class="card">
-        <p class="px-5 py-10 text-sm text-[var(--color-ink-muted)] text-center">
-            This site has not been crawled yet.
-            @if ($frequency === 'off') Scheduled crawls are off; start one with the button above.
-            @else Crawls run {{ $frequency }}; the first starts within the hour, or start one now with the button above.
-            @endif
-        </p>
+        @include('seo::sites._empty', [
+            'key' => 'site-audit', 'icon' => 'fa-solid fa-spider', 'title' => 'This site has not been crawled yet',
+            'body' => 'A crawl reads up to '.number_format($maxPages).' pages and lists the technical problems it finds. '
+                .($frequency === 'off' ? 'Scheduled crawls are off, so nothing runs until you start one.' : 'Crawls run '.$frequency.'; the first starts within the hour, or start one now.'),
+            'action' => 'Run the first crawl',
+            'form' => [
+                'action' => route('seo.sites.site-audit.run', $site),
+                'confirm' => 'Start a crawl of up to '.number_format($maxPages).' pages? It costs at most $'.number_format($crawlCost, 2).'.',
+                'feature' => \Modules\Seo\DataForSeo\Feature::SITE_AUDIT, 'cost' => $crawlCost, 'kind' => 'up_to', 'disabled' => ! $configured || $running,
+            ],
+        ])
     </section>
 @else
     <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-2">
@@ -54,8 +63,9 @@
         <x-stat-box label="Notices" :value="$audit->notices ?? '—'" icon="fa-circle-info" />
         <x-stat-box label="Pages crawled" :value="$audit->pages_crawled !== null ? number_format($audit->pages_crawled) : '—'" icon="fa-file-lines" />
     </div>
+    @include('seo::sites._freshness', ['lines' => $freshness->siteAudit($audit->finished_at), 'class' => 'mb-1'])
     <p class="text-xs text-[var(--color-ink-soft)] mb-6">
-        Crawled {{ $audit->finished_at?->toDateString() }}, up to {{ number_format($audit->max_pages) }} pages{{ $audit->javascript ? ', with JavaScript' : ', without running JavaScript' }}.
+        Crawled up to {{ number_format($audit->max_pages) }} pages{{ $audit->javascript ? ', with JavaScript' : ', without running JavaScript' }}.
         Errors, warnings and notices count kinds of problem, not pages. The score is DataForSEO's own formula and is not comparable with another tool's site health.
         @if ($audit->pages_crawled !== null && $audit->pages_crawled >= $audit->max_pages)
             <strong class="text-[var(--color-status-yellow)]">The crawl stopped at the page cap, so part of the site was not checked.</strong>

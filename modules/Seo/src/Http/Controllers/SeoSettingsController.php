@@ -12,6 +12,7 @@ use Modules\Seo\Audit\SiteAuditSettings;
 use Modules\Seo\DataForSeo\BudgetGuard;
 use Modules\Seo\DataForSeo\DataForSeoClient;
 use Modules\Seo\DataForSeo\Pricing;
+use Modules\Seo\Google\ConnectionState;
 use Modules\Seo\Google\GoogleOAuth;
 use Modules\Seo\Mcp\Support\AuditLog;
 use Modules\Seo\Models\AiPrompt;
@@ -30,6 +31,11 @@ class SeoSettingsController extends Controller
 
         return view('seo::settings', [
             'connection' => $connection,
+            'connectionState' => ConnectionState::describe($connection, $settings->connectFailure(), $oauth->redirectUri()),
+            'apis' => [
+                'Search Console API' => ConnectionState::SEARCH_CONSOLE_API_URL,
+                'Google Analytics Data API' => ConnectionState::ANALYTICS_DATA_API_URL,
+            ],
             'clientSource' => $oauth->clientSource(),
             'isConfigured' => $oauth->isConfigured(),
             'redirectUri' => $oauth->redirectUri(),

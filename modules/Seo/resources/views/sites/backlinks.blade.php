@@ -3,6 +3,7 @@
 @section('title', 'Backlinks · '.$site->domain.' · Clockwork')
 
 @section('content')
+@inject('freshness', \Modules\Seo\Services\Freshness::class)
 <x-page-header :title="$site->domain" subtitle="Backlinks: who links to this site, what is new or lost, and who links to competitors but not here." />
 
 @include('seo::_nav')
@@ -12,19 +13,26 @@
 @php
     $money = fn (float $v) => '$'.rtrim(rtrim(number_format($v, 3), '0'), '.');
     $buyForm = function (string $what, string $domain, string $label) use ($site, $configured, $money, $prices) {
-        return ['what' => $what, 'domain' => $domain, 'label' => $label.' ('.$money($prices[$what]).')'];
+        return ['what' => $what, 'domain' => $domain, 'label' => $label, 'cost' => $prices[$what]];
     };
 @endphp
 
 <div class="mb-6 p-4 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border-light)] text-xs text-[var(--color-ink-muted)]">
     Link counts come from DataForSEO's own index and will not match another tool's. Rank and spam score are DataForSEO's 0 to 100 measures, not an authority or toxicity score from elsewhere, and a high spam score alone is not a reason to disavow a link.
-    @unless ($configured) <strong class="text-[var(--color-status-red)]">No DataForSEO login is set, so nothing can be bought yet.</strong> @endunless
 </div>
+
+@unless ($configured)
+    @include('seo::sites._needs-dataforseo', [
+        'what' => 'Backlink data can\'t be bought yet. Anything already stored still shows.',
+        'cost' => 'A backlink summary costs about $'.number_format(\Modules\Seo\DataForSeo\Pricing::BACKLINKS_PER_TASK, 2).', and a list of linking sites a few cents more.',
+    ])
+@endunless
 
 <section class="card mb-6">
     <div class="px-5 py-4 border-b border-[var(--color-border-light)]">
         <h2 class="font-display text-lg font-semibold text-[var(--color-ink-strong)]"><i class="fa-solid fa-link text-[var(--color-ink-soft)] mr-2"></i>Totals</h2>
         <p class="text-xs text-[var(--color-ink-soft)] mt-0.5">This client and the competitors named on its Rankings page. Counted automatically on the 7th of each month.</p>
+        @include('seo::sites._freshness', ['lines' => $freshness->backlinks($site)])
     </div>
     <div class="overflow-x-auto">
         <table class="w-full text-sm">
@@ -67,7 +75,7 @@
                                     @csrf
                                     <input type="hidden" name="what" value="{{ $b['what'] }}">
                                     <input type="hidden" name="domain" value="{{ $b['domain'] }}">
-                                    <button type="submit" class="btn-pill-nav text-xs" @disabled(! $configured)>{{ $b['label'] }}</button>
+                                    @include('seo::sites._priced-button', ['label' => $b['label'], 'feature' => \Modules\Seo\DataForSeo\Feature::BACKLINKS, 'cost' => $b['cost'], 'disabled' => ! $configured])
                                 </form>
                             @endforeach
                         </td>
@@ -92,7 +100,7 @@
         <form method="POST" action="{{ route('seo.sites.backlinks.buy', $site) }}" onsubmit="return confirm('This spends money on DataForSEO. Continue?')">
             @csrf
             <input type="hidden" name="what" value="referring_domains">
-            <button type="submit" class="btn-pill-nav text-sm" @disabled(! $configured)>{{ $pulled ? 'Pull again' : 'Pull the list' }} (up to {{ $money($prices['referring_domains']) }})</button>
+            @include('seo::sites._priced-button', ['label' => $pulled ? 'Pull again' : 'Pull the list', 'feature' => \Modules\Seo\DataForSeo\Feature::BACKLINKS, 'cost' => $prices['referring_domains'], 'kind' => 'up_to', 'class' => 'btn-pill-nav text-sm', 'disabled' => ! $configured])
         </form>
     </div>
     <div class="px-5 py-3 flex flex-wrap items-center gap-2 border-b border-[var(--color-border-light)]">
@@ -106,7 +114,20 @@
         </form>
     </div>
     @if ($referring->isEmpty())
-        <p class="px-5 py-8 text-sm text-[var(--color-ink-muted)] text-center">{{ $pulled ? 'Nothing matches.' : 'Pull the list to see who links to this site.' }}</p>
+        @if ($pulled)
+            <p class="px-5 py-8 text-sm text-[var(--color-ink-muted)] text-center">Nothing matches.</p>
+        @else
+            @include('seo::sites._empty', [
+                'key' => 'referring-domains', 'icon' => 'fa-solid fa-link', 'title' => 'The list of linking sites is not pulled yet',
+                'body' => 'It shows up to 1,000 of the strongest sites linking here. Pulling it again later shows which are new and which were lost.',
+                'action' => 'Pull the list',
+                'form' => [
+                    'action' => route('seo.sites.backlinks.buy', $site), 'fields' => ['what' => 'referring_domains'],
+                    'confirm' => 'This spends money on DataForSEO. Continue?',
+                    'feature' => \Modules\Seo\DataForSeo\Feature::BACKLINKS, 'cost' => $prices['referring_domains'], 'kind' => 'up_to', 'disabled' => ! $configured,
+                ],
+            ])
+        @endif
     @else
         <div class="overflow-x-auto">
             <table class="w-full text-sm">
@@ -140,7 +161,11 @@
 
 <x-card title="Backlink gap: who links to competitors but not here" icon="fa-code-compare">
     @if ($named === [])
-        <p class="text-sm text-[var(--color-ink-muted)]">Name competitors on the <a href="{{ route('seo.sites.rankings', $site) }}" class="underline">Rankings page</a> first.</p>
+        @include('seo::sites._empty', [
+            'key' => 'backlink-gap-competitors', 'compact' => true, 'title' => 'No competitors named yet',
+            'body' => 'The gap lists sites that link to competitors but not here. Name up to ten competitors on the Rankings page.',
+            'action' => 'Name competitors', 'href' => route('seo.sites.rankings', $site).'#competitors',
+        ])
     @elseif ($gap['compared'] === [])
         <p class="text-sm text-[var(--color-ink-muted)]">Not looked up yet. Use "Find gap" beside a competitor above (about {{ $money($prices['backlink_gap']) }} each).</p>
     @else
@@ -148,6 +173,7 @@
             Against {{ implode(', ', $gap['compared']) }}. Showing {{ count($gap['rows']) }} of {{ number_format($gap['total']) }}, domains linking to the most competitors first.
             These are leads to check: many are directories or sites that would never link to this business.
         </p>
+        <div class="overflow-x-auto" data-table-scroll>
         <table class="w-full text-sm" data-gap-table>
             <thead class="text-left text-xs uppercase tracking-wider text-[var(--color-ink-muted)]">
                 <tr><th class="py-1 font-semibold">Domain</th><th class="py-1 font-semibold text-right">Rank</th><th class="py-1 font-semibold text-right">Spam score</th><th class="py-1 font-semibold">Links to</th></tr>
@@ -158,6 +184,7 @@
                 @endforeach
             </tbody>
         </table>
+        </div>
     @endif
 </x-card>
 @endsection

@@ -20,11 +20,19 @@
 
 @if ($gap === null)
     <x-card title="Keyword gap" icon="fa-code-compare">
-        <p class="text-sm text-[var(--color-ink-muted)]">Name competitors on the <a href="{{ route('seo.sites.rankings', $site) }}" class="underline">Rankings page</a> to compare against them.</p>
+        @include('seo::sites._empty', [
+            'key' => 'keyword-gap-competitors', 'compact' => true, 'title' => 'No competitors named yet',
+            'body' => 'The gap compares this client\'s keywords with its competitors\'. Name up to ten on the Rankings page.',
+            'action' => 'Name competitors', 'href' => route('seo.sites.rankings', $site).'#competitors',
+        ])
     </x-card>
 @elseif ($gap['competitors'] === [])
     <x-card title="Keyword gap" icon="fa-code-compare">
-        <p class="text-sm text-[var(--color-ink-muted)]">No competitor has a keyword list yet. Buy a list for at least one competitor on the <a href="{{ route('seo.sites.research', $site) }}" class="underline">Research page</a>.</p>
+        @include('seo::sites._empty', [
+            'key' => 'keyword-gap-lists', 'compact' => true, 'title' => 'No competitor has a keyword list yet',
+            'body' => 'Buy a list for at least one competitor on the Research page ("Buy list" on its row), then the gap fills in.',
+            'action' => 'Open Research', 'href' => route('seo.sites.research', $site).'#research-domains',
+        ])
     </x-card>
 @else
     <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2 mb-6" data-gap-groups>

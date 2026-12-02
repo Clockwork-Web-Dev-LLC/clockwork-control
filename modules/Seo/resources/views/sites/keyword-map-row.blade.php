@@ -53,7 +53,7 @@
                 @if ($row->exists && $row->volume !== null)
                     Stored figures: volume {{ number_format($row->volume) }}{{ $row->difficulty !== null ? ', difficulty '.$row->difficulty : '' }}{{ $row->metrics_provider === 'imported' ? ' (imported from another tool)' : '' }}. Changing the keyword clears them.
                 @else
-                    Volume and difficulty are filled from bought keyword data ("Fill from stored data" on the map), not typed in.
+                    Volume and difficulty are filled from bought keyword data ("Fill figures" on the map), not typed in.
                 @endif
             </span>
         </label>

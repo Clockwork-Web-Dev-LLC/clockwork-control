@@ -82,10 +82,11 @@
     </div>
 
     @if ($stored === 0)
-        <p class="px-5 py-8 text-sm text-[var(--color-ink-muted)] text-center">
-            Buy this domain's list on the <a href="{{ route('seo.sites.research', $site) }}" class="underline">Research page</a> (about ${{ rtrim(rtrim(number_format($listPrice, 3), '0'), '.') }}).
-            Only this client and the competitors named on its Rankings page can be bought there.
-        </p>
+        @include('seo::sites._empty', [
+            'key' => 'ranked-keywords', 'icon' => 'fa-solid fa-list-ol', 'title' => 'No keyword list is stored for this domain',
+            'body' => 'Buy it on the Research page ('.\Modules\Seo\DataForSeo\PriceTag::tag($listPrice).'). Only this client and the competitors named on its Rankings page can be bought there.',
+            'action' => 'Open Research', 'href' => route('seo.sites.research', $site).'#research-domains',
+        ])
     @elseif ($keywords->isEmpty())
         <p class="px-5 py-8 text-sm text-[var(--color-ink-muted)] text-center">No stored keyword matches these filters.</p>
     @else

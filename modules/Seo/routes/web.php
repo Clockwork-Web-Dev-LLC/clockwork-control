@@ -12,18 +12,23 @@ use Modules\Seo\Http\Controllers\PageAuditController;
 use Modules\Seo\Http\Controllers\RankingsController;
 use Modules\Seo\Http\Controllers\ResearchController;
 use Modules\Seo\Http\Controllers\SeoClientsController;
-use Modules\Seo\Http\Controllers\SeoController;
 use Modules\Seo\Http\Controllers\SeoSettingsController;
 use Modules\Seo\Http\Controllers\SiteAuditController;
 use Modules\Seo\Http\Controllers\SiteProfileController;
 use Modules\Seo\Http\Controllers\SiteSearchController;
 
 Route::middleware(['web', 'auth', 'active'])->group(function () {
-    Route::get('/seo', [SeoController::class, 'index'])->name('seo.index');
+    // The SEO section opens on its clients. The fleet indexability list that
+    // used to live here is Monitoring → Search indexability; the old route
+    // name stays so bookmarks and links keep working.
+    // A GET route, not Route::redirect(), which would answer every method.
+    Route::get('/seo', fn () => redirect()->route('seo.clients.index'))->name('seo.index');
 
     Route::get('/seo/clients', [SeoClientsController::class, 'index'])->name('seo.clients.index');
     Route::get('/seo/clients/new', [SeoClientsController::class, 'create'])->middleware('admin')->name('seo.clients.create');
     Route::post('/seo/clients', [SeoClientsController::class, 'store'])->middleware(['admin', 'throttle:20,1'])->name('seo.clients.store');
+    Route::post('/seo/clients/bulk', [SeoClientsController::class, 'bulk'])->middleware(['admin', 'throttle:6,1'])->name('seo.clients.bulk');
+    Route::get('/seo/clients/brand-suggestion', [SeoClientsController::class, 'brandSuggestion'])->middleware(['admin', 'throttle:60,1'])->name('seo.clients.brand-suggestion');
 
     Route::get('/seo/sites/{site}', [SiteSearchController::class, 'show'])->name('seo.sites.show');
     Route::get('/seo/sites/{site}/profile', [SiteProfileController::class, 'show'])->name('seo.sites.profile');

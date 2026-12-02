@@ -41,6 +41,42 @@ class SeoSettings
         return $value !== '' ? $value : self::DEFAULT_AI_REFERRER_REGEX;
     }
 
+    /**
+     * The last Connect that failed, kept so the settings page can say why
+     * after the flash message is gone. Cleared by the next one that works.
+     *
+     * @return ?array{code: ?string, detail: ?string, at: ?string}
+     */
+    public function connectFailure(): ?array
+    {
+        $value = $this->settings->get('clockwork.seo.google_connect_failure');
+        if (! is_array($value) || (blank($value['code'] ?? null) && blank($value['detail'] ?? null))) {
+            return null;
+        }
+
+        return [
+            'code' => isset($value['code']) ? (string) $value['code'] : null,
+            'detail' => isset($value['detail']) ? (string) $value['detail'] : null,
+            'at' => isset($value['at']) ? (string) $value['at'] : null,
+        ];
+    }
+
+    public function rememberConnectFailure(string $code, ?string $detail = null): void
+    {
+        $this->settings->put('clockwork.seo.google_connect_failure', [
+            'code' => mb_substr($code, 0, 100),
+            'detail' => $detail !== null ? mb_substr($detail, 0, 480) : null,
+            'at' => now()->toIso8601String(),
+        ]);
+    }
+
+    public function forgetConnectFailure(): void
+    {
+        if ($this->settings->get('clockwork.seo.google_connect_failure') !== null) {
+            $this->settings->put('clockwork.seo.google_connect_failure', null);
+        }
+    }
+
     /** @param array{login_hint: ?string, final_after_days: int, ai_referrer_regex: ?string} $values */
     public function save(array $values): void
     {

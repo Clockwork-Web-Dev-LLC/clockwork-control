@@ -262,7 +262,7 @@ describe('backlinks page', function () {
             ->assertSee('310')->assertSee('+10')->assertSee('5,230')
             ->assertSee('news.com')->assertDontSee('gone.net')
             ->assertSee('chamber.org')
-            ->assertSee('Refresh gap ($0.042)', false)
+            ->assertSeeInOrder(['Refresh gap', '≈ $0.042'])
             ->assertSee('data-site-tabs', false)
             ->getContent();
 

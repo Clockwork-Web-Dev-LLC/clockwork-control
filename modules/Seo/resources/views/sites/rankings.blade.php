@@ -3,6 +3,7 @@
 @section('title', 'Rankings · '.$site->domain.' · Clockwork')
 
 @section('content')
+@inject('freshness', \Modules\Seo\Services\Freshness::class)
 <x-page-header :title="$site->domain" subtitle="Rankings: where this site appears on Google for its tracked keywords.">
 </x-page-header>
 
@@ -15,8 +16,11 @@
 @endphp
 
 @if (! $configured)
-    <div class="mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-300 text-sm" role="alert" data-rank-not-configured>
-        Rank checks need a DataForSEO API login. You can add keywords now; nothing is checked until an admin adds the login under SEO on Settings → Integrations.
+    <div data-rank-not-configured>
+        @include('seo::sites._needs-dataforseo', [
+            'what' => 'Rank checks aren\'t running yet. You can add keywords now; nothing is checked until DataForSEO is set up.',
+            'cost' => 'A check of the top 100 results costs about $'.rtrim(rtrim(number_format(\Modules\Seo\DataForSeo\Pricing::serp(100), 4), '0'), '.').' a keyword.',
+        ])
     </div>
 @endif
 
@@ -36,14 +40,18 @@
         </h2>
         <p class="text-xs text-[var(--color-ink-soft)] mt-0.5">
             Checked {{ $frequency }}, top {{ $depth }} results.
-            @if ($summary['last_checked']) Last check {{ $summary['last_checked'] }}. @endif
             @if ($pending > 0) {{ $pending }} {{ Str::plural('check', $pending) }} waiting on DataForSEO across all clients. @endif
             About ${{ number_format($monthlyEstimate, 2) }} a month for this client at these settings.
         </p>
+        @include('seo::sites._freshness', ['lines' => $freshness->rankings($site)])
     </div>
 
     @if ($rows === [])
-        <p class="px-5 py-8 text-sm text-[var(--color-ink-muted)] text-center">No keywords tracked yet. Add some below.</p>
+        @include('seo::sites._empty', [
+            'key' => 'rankings', 'icon' => 'fa-solid fa-ranking-star', 'title' => 'No keywords tracked yet',
+            'body' => 'Add the searches this client wants to be found for. Control checks where the site ranks for each one '.$frequency.' and keeps the history.',
+            'action' => 'Add tracked keywords', 'href' => '#track-keywords',
+        ])
     @else
         <div class="overflow-x-auto">
             <table class="w-full text-sm">
@@ -132,7 +140,7 @@
 
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
     <x-card title="Add keywords" icon="fa-plus">
-        <form method="POST" action="{{ route('seo.sites.rankings.store', $site) }}">
+        <form method="POST" action="{{ route('seo.sites.rankings.store', $site) }}" id="track-keywords" class="scroll-mt-24">
             @csrf
             <label class="block text-sm mb-4">
                 <span class="font-medium text-[var(--color-ink-strong)]">Keywords, one per line</span>
@@ -149,12 +157,12 @@
                 <span class="block text-xs text-[var(--color-ink-soft)] mt-1">Leave blank to check the whole country (location code {{ $market->locationCode }}, language {{ $market->languageCode }}, from the profile). For a local client, write the city as Google Ads names it: City,Region,Country.</span>
             </label>
             <p class="text-xs text-[var(--color-ink-muted)] mb-4">Each keyword on each device costs about ${{ number_format($perKeywordMonthly, 4) }} a month at the current settings ({{ $frequency }}, top {{ $depth }}).</p>
-            <button type="submit" class="btn-primary text-sm px-4 py-2">Track these keywords</button>
+            @include('seo::sites._priced-button', ['label' => 'Track these keywords', 'feature' => \Modules\Seo\DataForSeo\Feature::RANK_TRACKING, 'cost' => $perKeywordMonthly, 'unit' => 'a keyword a month', 'class' => 'btn-primary text-sm px-4 py-2'])
         </form>
     </x-card>
 
     <x-card title="Competitors" icon="fa-flag-checkered">
-        <form method="POST" action="{{ route('seo.sites.competitors', $site) }}">
+        <form method="POST" action="{{ route('seo.sites.competitors', $site) }}" id="competitors" class="scroll-mt-24">
             @csrf @method('PUT')
             <label class="block text-sm mb-4">
                 <span class="font-medium text-[var(--color-ink-strong)]">Competitor domains, one per line (up to 10)</span>

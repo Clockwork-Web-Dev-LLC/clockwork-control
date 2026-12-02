@@ -26,6 +26,7 @@ use App\Http\Controllers\OperationsUpdatesController;
 use App\Http\Controllers\ReviewQueueController;
 use App\Http\Controllers\ScheduledJobsController;
 use App\Http\Controllers\SearchController;
+use App\Http\Controllers\SearchIndexabilityController;
 use App\Http\Controllers\SecurityAdminsController;
 use App\Http\Controllers\SecurityScansController;
 use App\Http\Controllers\SecurityScansSettingsController;
@@ -238,6 +239,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::prefix('monitoring')->name('monitoring.')->group(function () {
         Route::get('/', [MonitoringController::class, 'index'])->name('index');
         Route::post('/refresh', [MonitoringController::class, 'refresh'])->name('refresh');
+        Route::get('/indexability', SearchIndexabilityController::class)->name('indexability');
         Route::get('/settings', [MonitoringController::class, 'settings'])->name('settings');
         Route::patch('/settings', [MonitoringController::class, 'updateSettings'])->middleware('admin')->name('settings.update');
         Route::post('/sites/{site}/classify-outage', [MonitoringController::class, 'classifyOutage'])->name('sites.classify-outage');

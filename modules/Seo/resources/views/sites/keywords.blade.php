@@ -16,9 +16,10 @@
 @endphp
 
 @unless ($configured)
-    <div class="mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-300 text-sm" role="alert">
-        No DataForSEO login is set, so nothing can be bought. Stored figures still show. An admin adds the login under SEO on Settings → Integrations.
-    </div>
+    @include('seo::sites._needs-dataforseo', [
+        'what' => 'Keyword figures can\'t be bought yet. Looking up what is already stored still works and is free.',
+        'cost' => 'Volume, difficulty, CPC and intent cost about $'.number_format(\Modules\Seo\DataForSeo\Pricing::LABS_PER_TASK, 3).' a lookup plus a hundredth of a cent a keyword.',
+    ])
 @endunless
 
 @if ($lookup && $lookup['notice'])
@@ -37,13 +38,14 @@
                 Shows what Control already has and what the rest would cost. Looking up is free.
                 Market: location {{ $market->locationCode }}, {{ $market->languageCode }}{{ $market->city ? ', city volume for '.$market->city : '' }} (from the profile).
             </p>
-            <button type="submit" class="btn-primary text-sm px-4 py-2">Look up</button>
+            @include('seo::sites._priced-button', ['label' => 'Look up', 'class' => 'btn-primary text-sm px-4 py-2'])
         </form>
     </x-card>
 
     <x-card title="Get keyword ideas" icon="fa-lightbulb">
-        <form method="POST" action="{{ route('seo.sites.keywords.ideas', $site) }}"
-              onsubmit="return confirm('This buys a list from DataForSEO at the price shown. Continue?')">
+        <form method="POST" action="{{ route('seo.sites.keywords.ideas', $site) }}" id="keyword-ideas" class="scroll-mt-24"
+              onsubmit="return confirm('This buys a list from DataForSEO at the price shown. Continue?')"
+              x-data="{ limit: @js((string) (int) old('limit', 300)), tags: @js(collect($ideaPrices)->map(fn ($p) => \Modules\Seo\DataForSeo\PriceTag::tag((float) $p))->all()) }">
             @csrf
             <label class="block text-sm mb-3">
                 <span class="font-medium text-[var(--color-ink-strong)]">Seed keywords, one per line</span>
@@ -60,7 +62,7 @@
                 </label>
                 <label class="block text-sm">
                     <span class="font-medium text-[var(--color-ink-strong)]">How many</span>
-                    <select name="limit" class="{{ $inputClass }}">
+                    <select name="limit" x-model="limit" class="{{ $inputClass }}">
                         @foreach ($ideaPrices as $count => $price)
                             <option value="{{ $count }}" @selected((int) old('limit', 300) === $count)>Up to {{ number_format($count) }} (about {{ $money($price) }})</option>
                         @endforeach
@@ -68,7 +70,10 @@
                 </label>
             </div>
             <p class="text-xs text-[var(--color-ink-soft)] mb-3">Each idea comes with its figures, which are saved, so it is never paid for twice. Ideas are for the whole country.</p>
-            <button type="submit" class="btn-primary text-sm px-4 py-2" @disabled(! $configured)>Buy ideas</button>
+            {{-- The price follows the "How many" choice; without scripts it shows the starting choice. --}}
+            <span x-effect="$el.querySelector('[data-price]').textContent = '· ' + (tags[limit] ?? '')">
+                @include('seo::sites._priced-button', ['label' => 'Buy ideas', 'feature' => \Modules\Seo\DataForSeo\Feature::RESEARCH, 'cost' => $ideaPrices[(int) old('limit', 300)] ?? collect($ideaPrices)->first(), 'class' => 'btn-primary text-sm px-4 py-2', 'disabled' => ! $configured])
+            </span>
         </form>
     </x-card>
 </div>
@@ -92,7 +97,7 @@
                           onsubmit="return confirm(@js('Buy figures for '.$lookup['to_buy'].' keywords for about '.$money($lookup['estimate']).'?'))">
                         @csrf
                         <input type="hidden" name="keywords" value="{{ $lookup['text'] }}">
-                        <button type="submit" class="btn-primary text-sm px-4 py-2" @disabled(! $configured)>Buy the {{ $lookup['to_buy'] }} missing (about {{ $money($lookup['estimate']) }})</button>
+                        @include('seo::sites._priced-button', ['label' => 'Buy the '.$lookup['to_buy'].' missing', 'feature' => \Modules\Seo\DataForSeo\Feature::KEYWORDS, 'cost' => $lookup['estimate'], 'class' => 'btn-primary text-sm px-4 py-2', 'disabled' => ! $configured])
                     </form>
                 @endif
             @endif
@@ -133,7 +138,11 @@
         <p class="text-xs text-[var(--color-ink-soft)] mt-0.5">Lists already bought for this client. Opening one is free.</p>
     </div>
     @if ($pulls->isEmpty())
-        <p class="px-5 py-8 text-sm text-[var(--color-ink-muted)] text-center">No idea lists yet.</p>
+        @include('seo::sites._empty', [
+            'key' => 'keyword-ideas', 'icon' => 'fa-solid fa-lightbulb', 'title' => 'No idea lists yet',
+            'body' => 'Give one or more seed keywords and DataForSEO returns related searches with their volume and difficulty. A list is kept, so it is only paid for once.',
+            'action' => 'Get keyword ideas', 'href' => '#keyword-ideas',
+        ])
     @else
         <div class="px-5 py-3 flex flex-wrap gap-2 border-b border-[var(--color-border-light)]">
             @foreach ($pulls as $p)

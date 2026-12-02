@@ -3,6 +3,7 @@
 @section('title', 'Keyword map · '.$site->domain.' · Clockwork')
 
 @section('content')
+@inject('freshness', \Modules\Seo\Services\Freshness::class)
 <x-page-header :title="$site->domain" subtitle="Keyword map: which page targets which keyword, the title and description proposed for it, and how far the work has got.">
     <x-slot:actions>
         @if ($map)
@@ -36,10 +37,10 @@
                 <p class="text-xs text-[var(--color-ink-soft)] mt-0.5">
                     {{ $rows->where('excluded', false)->count() }} pages ·
                     {{ $rows->where('excluded', false)->where('ship_status', 'live')->count() }} live ·
-                    {{ $rows->where('excluded', false)->where('ship_status', 'drafted')->count() }} drafted ·
-                    created {{ $map->created_at?->toDateString() }}.
+                    {{ $rows->where('excluded', false)->where('ship_status', 'drafted')->count() }} drafted.
                     Edit a row here or by asking Claude; both follow the same checks.
                 </p>
+                @include('seo::sites._freshness', ['lines' => $freshness->keywordMap($map->created_at, $rows->max('updated_at') ?? $map->updated_at)])
             </div>
             @if ($versions->count() > 1)
                 <form method="GET" action="{{ route('seo.sites.keyword-map', $site) }}" class="text-sm">
@@ -151,15 +152,17 @@
     @endif
 @else
     <section class="card mb-6">
-        <p class="px-5 py-8 text-sm text-[var(--color-ink-muted)] text-center">
-            No keyword map yet. Import one from a CSV below, or start an empty one and ask Claude to build it from this site's search data.
-        </p>
+        @include('seo::sites._empty', [
+            'key' => 'keyword-map', 'icon' => 'fa-solid fa-map', 'title' => 'No keyword map yet',
+            'body' => 'The map says which page targets which keyword. Import the one you keep in a spreadsheet as a CSV, or start an empty one below and ask Claude to build it from this site\'s search data.',
+            'action' => 'Import a keyword map', 'href' => '#import-map',
+        ])
     </section>
 @endif
 
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
     <x-card title="Import from CSV" icon="fa-file-import">
-        <form method="POST" action="{{ route('seo.sites.keyword-map.import', $site) }}" enctype="multipart/form-data">
+        <form method="POST" action="{{ route('seo.sites.keyword-map.import', $site) }}" enctype="multipart/form-data" id="import-map" class="scroll-mt-24">
             @csrf
             <label class="block text-sm mb-4">
                 <span class="font-medium text-[var(--color-ink-strong)]">CSV file</span>
@@ -191,7 +194,7 @@
                 @csrf
                 <p class="text-sm font-medium text-[var(--color-ink-strong)]">Fill volume, difficulty and CPC</p>
                 <p class="text-xs text-[var(--color-ink-soft)] mt-1 mb-3">Uses keyword data Control has already bought, so it costs nothing. Keywords with no stored figures stay blank until someone buys them through Claude.</p>
-                <button type="submit" class="btn-pill-nav text-sm">Fill from stored data</button>
+                @include('seo::sites._priced-button', ['label' => 'Fill figures', 'class' => 'btn-pill-nav text-sm'])
             </form>
         @endif
     </x-card>

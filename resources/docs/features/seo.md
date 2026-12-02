@@ -2,30 +2,30 @@
 title: SEO module
 section: Features
 order: 67
-updated: 2026-11-25
+updated: 2026-12-02
 author: Aaron Reimann
 tags: [seo, indexability, search-console, ga4, modules]
 tracks: [modules/Seo/**]
 ---
 
-> Packaged as `modules/Seo` (module id `seo`). It's the home for SEO tooling in Clockwork Control. It does two things: it shows the indexability of every monitored site, and it syncs Search Console and GA4 data for SEO clients every night so the monthly report's numbers come from Control instead of from Chrome.
+> Packaged as `modules/Seo` (module id `seo`). It's the home for SEO tooling in Clockwork Control: it syncs Search Console and GA4 data for SEO clients every night so the monthly report's numbers come from Control instead of from Chrome, and it holds each client's rankings, keyword map, research and audits.
 
 ## What you get
 
-**`/seo`** (gear menu → **SEO**) lists every active, monitored site with its search engine indexability:
+**SEO** in the gear menu opens **SEO → Clients** (`/seo/clients`): the agency's SEO clients, and nothing else. `/seo` redirects there, so old links keep working. The section has two tabs, **Clients** and (for admins) **Settings**.
+
+## Where the fleet indexability list went
+
+The list of every monitored site and whether search engines may index it is a fleet health check, so it lives with the other fleet checks at **Monitoring → Search indexability** (`/monitoring/indexability`):
 
 - **Blocking Search Engines** (red): the site is sending `noindex` or blocking crawlers in `robots.txt`. These sort to the top.
 - **Not checked yet** (yellow): monitoring is on but no probe has run yet.
 - **Indexable** (green): all clear.
 - **Disabled** (gray): SEO monitoring is off for the site.
 
-The tiles across the top count each state, and the Reason column says which signal tripped (meta `noindex`, `X-Robots-Tag`, or `robots.txt` Disallow). The **Search data** column links each site to its numbers and profile, or to **Set up**. A red banner shows when the Google connection was revoked.
+The tiles across the top count each state, and the Reason column says which signal tripped (meta `noindex`, `X-Robots-Tag`, or `robots.txt` Disallow). A site that is an SEO client links to its SEO pages. Sites on staging-tagged servers and inactive sites aren't listed.
 
-Sites on staging-tagged servers aren't listed. Monitoring skips those servers, so the watchdog never checks them.
-
-## Where the indexability data comes from
-
-That page doesn't fetch anything itself. It reads the `seo_*` columns on `sites` that the [SEO indexability watchdog](/docs/features/seo-indexability-watchdog) writes. That watchdog runs with every uptime probe, plus a daily `robots.txt` check. The watchdog stays in core (`app/Services/Seo/`) because the uptime prober and the Issues page depend on it. Turn this module off at **Settings → Modules** and the watchdog, its alerts and its Issues section keep working.
+That page doesn't fetch anything itself. It reads the `seo_*` columns on `sites` that the [SEO indexability watchdog](/docs/features/seo-indexability-watchdog) writes. The watchdog runs with every uptime probe, plus a daily `robots.txt` check. The watchdog and this page are in core (`app/Services/Seo/`, `SearchIndexabilityController`), so turning this module off at **Settings → Modules** leaves them, the alerts and the Issues section working. For SEO clients, the Clients list shows a red **Blocking search** pill on the client's own row.
 
 ## Search Console and GA4 sync
 
@@ -39,19 +39,52 @@ That page doesn't fetch anything itself. It reads the `seo_*` columns on `sites`
 
 Reconnect only when needed: Google keeps at most 100 refresh tokens per account and client, and silently drops the oldest.
 
+### The Settings page
+
+**SEO → Settings** (admins) is split into sections with a row of links that stays at the top as you scroll: **Google · Sync · DataForSEO & spending · Rank tracking · Site audit · AI visibility**. Each section is its own form and saves on its own.
+
+The **Google connection** card shows one of four states: **Not connected**, **Connected as** the account, **Revoked**, or **Error**. When a connect fails, or a later call to Google does, the card keeps the reason and what to do about it until a connect works, so the clue doesn't vanish with the flash message:
+
+| Google said | What it means | Fix |
+|---|---|---|
+| `redirect_uri_mismatch` | The OAuth client doesn't list Control's callback | Add the redirect URI from the card to the client's Authorized redirect URIs |
+| `access_denied` | The sign-in was cancelled, or the account isn't allowed by the consent screen | Connect again and Allow; check the consent screen's user type and test users |
+| `invalid_client` | Wrong or deleted client ID / secret | Re-enter them on Settings → Integrations → SEO |
+| "API has not been used in project… or it is disabled" | An API isn't enabled | Enable the Search Console API and the Google Analytics Data API, then Test connection |
+| `invalid_grant` | Google dropped the refresh token | Reconnect as the same shared account |
+| no refresh token | Google only issues one on a fresh consent | Remove Control's access at myaccount.google.com/permissions, then Connect again |
+
+Under the card, the **Google Cloud checklist** says which OAuth client is in use (the SEO one, or the Google sign-in client when no SEO client is saved), shows the redirect URI with a **Copy** button, and links to the two APIs that must be enabled.
+
+Until a DataForSEO login is saved, the spending caps and the rank tracking, site audit and AI visibility sections are folded behind a "set up DataForSEO to use these" note.
+
 ### Adding and viewing clients
 
-**SEO → Clients** (`/seo/clients`) is the list of SEO clients: every site that has an SEO profile, with its status, Google clicks for the last complete month, the change from the month before, and when it last synced. A month with no stored data shows a dash, never 0.
+**SEO → Clients** (`/seo/clients`) is the list of SEO clients: every site that has an SEO profile. Clients that need attention (a sync error, a site blocking search engines, or a profile that isn't set up) come first, then the rest by clicks. Each row shows:
+
+- **Site**: the domain, and the client's organisation name when its linked client record has one. A contact person's name is never shown. A red **Blocking search** pill appears when the client's own site is telling search engines not to index it.
+- **Status**, with the reason under the pill: the sync error itself (cut to one line; hover for all of it), or what a profile that isn't set up is missing.
+- **Setup**: four small icons for the Search Console property, the GA4 ID, brand terms and competitors. Green is set, dashed is missing; hover says which, and a click opens the Profile tab.
+- **Clicks** for the last complete month, the change from the month before, and when it last synced. A month with no stored data shows a dash, never 0.
+
+Click anywhere on a row to open the client. The **⋯** menu at the end of the row goes straight to one of its pages.
+
+If the Google connection is missing or was revoked, one banner above the table says so and links to Settings, and each affected row reads **Waiting for Google connection** instead of a sync error.
 
 **Add client** (admins only) needs only a domain. If the site is already in Control it is reused. If not, it is added as a plain monitored site (host "custom", not WordPress), so a client on any host or platform can be tracked. On the form:
 
-- **Search Console property**: leave on Automatic and Control picks the property the connected Google account can see for that domain, trying `https://www.`, `https://`, then the `sc-domain:` form. If none is visible, the client is saved without one; share the property with the connected account and choose it on the profile.
-- **GA4 property ID**, **brand terms** and **compare with last year**: optional, same meaning as on the profile.
+- **Client**: type to search the client records; organisations are listed first, A to Z, then records that only have a contact's name. Optional.
+- **Search Console property**: leave on Automatic and Control picks the property the connected Google account can see for that domain, trying `https://www.`, `https://`, then the `sc-domain:` form. If none is visible, the client is saved without one; share the property with the connected account and choose it on the profile. When Google isn't connected (or the connection was revoked) the field says so instead of showing an empty list; add the client anyway and pick the property later on its Profile tab.
+- **GA4 property ID**: the property number. Pasting `properties/123456789` or the address of any page in that GA4 property works too; the number is pulled out. A measurement ID (`G-…`) is refused.
+- **Brand terms**: once the domain is typed, the form suggests terms from it (`acme-plumbing.example` gives "acme plumbing, acme"); **Use this** fills the field, and it stays editable.
+- **Compare with last year**: optional, same meaning as on the profile.
 - **Keyword market**: country, language and optional city used for DataForSEO keyword lookups. Defaults to United States, English.
+
+**Add several at once**, under the form, takes one client per line as `domain, GA4 ID, brand terms` (only the domain is needed; everything after the second comma is brand terms), up to 50 lines. Each line is checked the same way as the form, the Search Console property is matched automatically, and a list afterwards says what happened to each line: added, already a client, or not added and why. A bad line never stops the others. It spends nothing.
 
 Saving queues the 16-month backfill when a property is set and Google is connected.
 
-Until setup is finished the page shows a **Getting started** checklist: add a Google OAuth client, connect Google, add a DataForSEO login (optional), add a first client, turn on Claude access (optional). It reads local state only.
+Until setup is finished the page shows a **Getting started** checklist: add a Google OAuth client, connect Google, add a DataForSEO login (optional), add a first client, turn on Claude access (optional). It reads local state only. Once the required steps are done the checklist is hidden, whether or not the optional ones are; a small **Setup** link in the page header (it says how many optional steps are left) reopens it, and **Hide** puts it away again. If a required step comes undone, for example the Google connection is revoked, the checklist returns by itself.
 
 ### Per-site profiles
 
@@ -74,11 +107,16 @@ Saving a new profile pulls 16 months of history in the background. Changing a pr
 
 A quota answer from Google stops that site for the night; the trailing window catches up the next night. One site's error doesn't stop the next. The command exits failed if any site errored or the connection was revoked, so it shows on the Scheduled Jobs page. **Sync now** on a profile queues one site.
 
-If Google revokes the connection, Control marks it revoked, sends one chat message, and shows a banner on `/seo` until an admin reconnects. Disconnecting on purpose stops the schedule; stored data is kept.
+If Google revokes the connection, Control marks it revoked, sends one chat message, and shows a banner on **SEO → Clients** until an admin reconnects. Disconnecting on purpose stops the schedule; stored data is kept.
 
 ### Reading the numbers
 
-`/seo/sites/{site}` shows a month (default: last month) against the previous month and the same month last year: clicks, impressions, CTR, average position, non-branded clicks and impressions, organic keywords, organic sessions, engaged sessions, engagement rate, AI assistant sessions, each key event, and AI impressions with their share of web impressions. Caveats are listed under the table:
+A client's **Overview** (`/seo/sites/{site}`) shows how it is doing at a glance, for one month (default: last month; pick another at the top). Everything is read from stored data; opening the page calls nothing.
+
+- **Tiles**: clicks, impressions, CTR, average position, non-branded clicks, organic sessions and key events (all of the profile's key events added up). Each shows the change from the month before and from the same month last year. A figure that isn't stored shows a dash, never 0; a comparison Google's changes make meaningless reads **not comparable**; a month that is still filling in is marked **provisional**. A lower average position counts as an improvement.
+- **Last 90 days**: daily clicks and impressions up to the latest stored day, with numbered markers for annotations (Google changes, notes), shaded bands for outages from uptime monitoring, and the last few days shaded because Search Console can still revise them. A day with no stored row leaves a gap.
+- **Top pages** and **Top queries**: the ten with the most clicks, each with its change from the month before, and under each the **biggest drops**, including pages and queries that fell to nothing. Drops only show when both months are synced.
+- **All numbers**: the full plain table, folded away at the bottom, for copying into a report. It compares the month against the previous month and the same month last year: clicks, impressions, CTR, average position, non-branded clicks and impressions, organic keywords, organic sessions, engaged sessions, engagement rate, AI assistant sessions, each key event, and AI impressions with their share of web impressions. Caveats are listed under the table:
 
 - **Not comparable.** Google's `num=100` change (2025-09-10 to 14) cut impressions and lifted average position overnight. Position comparisons whose baseline starts on or before 2025-09-14 show "not comparable"; impressions and CTR get a caveat.
 - **Provisional** until month end + 5 days.
@@ -98,6 +136,14 @@ Search Console and GA4 cover a client's own traffic. Keyword volume, difficulty,
 3. On **SEO → Settings**, click **Test** in the DataForSEO card. It makes one free call and shows the balance.
 
 The same card shows what each kind of work has spent this month and lets an admin set a **monthly cap per feature**, a cap on everything, and an **allowance per person** for non-admins. "Spent" is what DataForSEO itself reported for each call. A call that would pass a cap is not made.
+
+**Buttons that spend say so the same way everywhere.** On Rankings, Keywords, Research, Backlinks, Site audit and AI visibility the price is part of the button: "Buy list · ≈ $0.132", "Crawl now · up to $0.075" when the figure is a ceiling, "Track these keywords · ≈ $0.0065 a keyword a month" for recurring work. Resting the pointer on the button shows what is left this month of that feature's cap, of the overall cap, and (for non-admins) of the personal allowance, and says when the action costs more than what is left. Actions that only use stored data (keyword **Look up**, the keyword map's **Fill figures**, a page **Audit**) are marked **Free**.
+
+**Empty pages say what to do next.** A client page with nothing on it yet names what is missing and has one button for the next step: **Add tracked keywords** on Rankings, **Add prompts** on AI visibility, **Import a keyword map** on the keyword map, **Run the first crawl** on Site audit, **Get keyword ideas** on Keywords, **Audit a page** on Page audit, **Buy this client's list** on Research and **Pull the list** on Backlinks. The button takes you to the form on the same page; where the step costs money it is a priced button and still asks before spending. Research and Backlinks send a client with no named competitors to the competitors form on Rankings.
+
+**Every data block says how current it is.** A small clock line sits on each block: "Search Console through Nov 30 · synced 2 h ago" and the same for GA4 on the Overview (tiles, chart and top pages/queries), "Positions as of Nov 30 · checked 2 d ago" on Rankings, "AI answers as of …" on AI visibility, "Crawl as of … · finished 5 h ago" on Site audit, "Ranking keyword counts for Nov 2026 · bought …" on Research, "Backlink totals for …" on Backlinks, and when the keyword map was created and last changed. "Through" is the newest day stored; "synced" is when Control last fetched. A Google sync more than 48 hours old is shown in amber. Before anything exists the line says so ("not synced yet") instead of showing a date. These read stored dates only.
+
+**On a phone.** Every table on the SEO pages scrolls sideways inside its own card, so the page itself never scrolls sideways. A client's six tab groups sit in two rows of three below 640 px, the header's status and **Sync now** stay on screen, and the Getting started steps put their button under the text.
 
 Keyword metrics are kept for 30 days, so the same keyword isn't bought twice. Buying is always two steps: a quote that spends nothing, then the purchase, which names the quoted cost. Difficulty is DataForSEO's 0 to 100 score with default bands (Easy up to 29, Medium to 49, Hard to 69, Very hard above). It is not Semrush's KD % and the two are not comparable. A site's market (country, language, and a city for local volume) is stored on its profile; there is no form field for it yet, so it defaults to United States, English.
 
@@ -180,20 +226,24 @@ Local use on the Control host needs only `CLOCKWORK_MCP_LOCAL_USER`. Reaching Co
 
 ## Finding your way around
 
-Every client has the same row of tabs on its SEO pages:
+Every client page starts with the same **header**: the domain (a link to the site in Control), the organisation name, the status pill with its reason, when it last synced, and a **Sync now** button. The button is hidden when a sync couldn't run (no property set, or no Google connection), and the pill says why.
 
-| Tab | What it is for |
-|---|---|
-| **Numbers** | Clicks, impressions and sessions from Search Console and GA4, by month. |
-| **Rankings** | Tracked keywords and where the client ranks for them; competitors are named here. |
-| **Keyword map** | Which page targets which keyword; import, versions, CSV download. |
-| **Keywords** | Look up volume, difficulty, CPC and intent for a list; buy keyword ideas. |
-| **Research** | Ranking-keyword counts, competitors and the keyword gap. |
-| **Backlinks** | Who links to the site, what is new or lost, and who links to competitors but not here. |
-| **AI visibility** | How often the client comes up when AI assistants are asked its tracked questions. |
-| **Site audit** | Technical problems found by crawling the whole site, and what changed since the last crawl. |
-| **Page audit** | What a live page says about itself: title, description, headings, schema. |
-| **Profile** | The client's Google properties, brand terms, keyword market and report notes. |
+Under it, the client's pages are grouped into six tabs. A group with more than one page shows its pages in a second row. The addresses are the ones the pages always had.
+
+| Group | Page | What it is for |
+|---|---|---|
+| **Overview** | Overview | How the client is doing: tiles, the daily chart, top pages and queries, and the full numbers table. |
+| **Visibility** | Rankings | Tracked keywords and where the client ranks for them; competitors are named here. |
+| | AI visibility | How often the client comes up when AI assistants are asked its tracked questions. |
+| **Content** | Keyword map | Which page targets which keyword; import, versions, CSV download. |
+| | Page audit | What a live page says about itself: title, description, headings, schema. |
+| **Research** | Keywords | Look up volume, difficulty, CPC and intent for a list; buy keyword ideas. |
+| | Research | Ranking-keyword counts, competitors and the keyword gap. |
+| | Backlinks | Who links to the site, what is new or lost, and who links to competitors but not here. |
+| **Technical** | Site audit | Technical problems found by crawling the whole site, and what changed since the last crawl. |
+| **Settings** | Profile | The client's Google properties, brand terms, keyword market and report notes. |
+
+A page whose data is bought from DataForSEO (Rankings, AI visibility, Keywords, Research, Backlinks, Site audit) shows a short note with what it costs and a link to Settings while no DataForSEO login is saved, instead of an error.
 
 Anything that costs money shows its price on the button and asks for confirmation. Looking things up, the page audit and everything read from storage are free.
 
@@ -341,7 +391,7 @@ Open a client from **SEO → Clients** and choose **Map** (`/seo/sites/{site}/ke
 - **Import from CSV**: upload the file (in Google Sheets: File → Download → Comma-separated values, with the map tab open). The import becomes the current map and the previous one is kept read-only.
 - **The page** shows the map, the list of things to check and the page to work on next. Older versions can be picked from the version list.
 - **Start a new dated version** before a new round of work, so last month's map stays as it was.
-- **Fill from stored data** puts volume, difficulty and CPC on every row Control already has figures for. It never spends; missing keywords are bought through Claude, on a quote a person approves.
+- **Fill figures** (free) puts volume, difficulty and CPC on every row Control already has figures for. It never spends; missing keywords are bought through Claude, on a quote a person approves.
 - **Download CSV** gives the fixed column layout, ready to paste into a client's sheet.
 - **Editing rows**: use **Edit** on a row or **Add a page**, or ask Claude (`seo_keyword_map_get`, `seo_keyword_map_update`). Both go through the same rules. The form counts title and description characters as you type, and if someone else saved the row while you were editing, your save is refused and their version is shown with what you typed kept in the boxes. Edits are written to the action log with before and after values whichever way they are made (see [What is logged](#what-is-logged)).
 
