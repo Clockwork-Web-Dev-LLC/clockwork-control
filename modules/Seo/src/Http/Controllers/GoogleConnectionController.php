@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Modules\Seo\Diagnostics\GoogleConnectionCheck;
+use Modules\Seo\Google\ConnectionState;
 use Modules\Seo\Google\GoogleOAuth;
 use Modules\Seo\Google\GoogleOAuthException;
 use Modules\Seo\Google\GoogleTokenProvider;
@@ -29,19 +30,19 @@ class GoogleConnectionController extends Controller
     public function __construct(
         private readonly GoogleOAuth $oauth,
         private readonly GoogleTokenProvider $tokens,
+        private readonly SeoSettings $settings,
     ) {}
 
-    public function connect(Request $request, SeoSettings $settings): RedirectResponse
+    public function connect(Request $request): RedirectResponse
     {
         if (! $this->oauth->isConfigured()) {
-            return redirect()->route('seo.settings')
-                ->with('error', 'Add the Google OAuth client ID and secret for SEO on Settings → Integrations first.');
+            return $this->failed('not_configured');
         }
 
         $state = Str::random(40);
         $request->session()->put(self::STATE_KEY, $state);
 
-        return redirect()->away($this->oauth->authorizationUrl($state, $settings->loginHint()));
+        return redirect()->away($this->oauth->authorizationUrl($state, $this->settings->loginHint()));
     }
 
     public function callback(Request $request): RedirectResponse
@@ -50,24 +51,24 @@ class GoogleConnectionController extends Controller
         $state = (string) $request->query('state', '');
 
         if ($expected === '' || ! hash_equals($expected, $state)) {
-            return redirect()->route('seo.settings')
-                ->with('error', 'Google sign-in could not be verified (the request expired or did not start here). Try Connect again.');
+            return $this->failed('state_mismatch');
         }
 
         if ($request->filled('error')) {
-            return redirect()->route('seo.settings')
-                ->with('error', 'Google sign-in was cancelled or refused: '.Str::limit((string) $request->query('error'), 100));
+            return $this->failed(
+                Str::limit((string) $request->query('error'), 100, ''),
+                $request->filled('error_description') ? Str::limit((string) $request->query('error_description'), 300) : null,
+            );
         }
 
         try {
             $token = $this->oauth->exchangeCode((string) $request->query('code', ''));
         } catch (GoogleOAuthException $e) {
-            return redirect()->route('seo.settings')->with('error', $e->getMessage());
+            return $this->failed($e->errorCode ?? 'unknown', $e->getMessage());
         }
 
         if (! is_string($token['refresh_token']) || $token['refresh_token'] === '') {
-            return redirect()->route('seo.settings')
-                ->with('error', 'Google did not return a refresh token, so the nightly sync could not run. Remove Clockwork\'s access at myaccount.google.com/permissions for this account, then Connect again.');
+            return $this->failed('no_refresh_token');
         }
 
         $scopes = array_values(array_filter(explode(' ', $token['scope'])));
@@ -87,6 +88,7 @@ class GoogleConnectionController extends Controller
 
         $this->tokens->forget($connection);
         $this->tokens->remember($connection, $token['access_token'], $token['expires_in']);
+        $this->settings->forgetConnectFailure();
 
         RefreshGooglePropertiesJob::dispatch();
 
@@ -95,9 +97,15 @@ class GoogleConnectionController extends Controller
         $redirect = redirect()->route('seo.settings')
             ->with('status', 'Google connected as '.($connection->account_email ?? 'an unknown account').'. Loading its Search Console properties.');
 
-        return $missing === []
-            ? $redirect
-            : $redirect->with('warning', 'Google did not grant every permission. Untick nothing on the consent screen and Connect again.');
+        if ($missing !== []) {
+            // Connected, but half blind: keep the reason on the card until
+            // a Connect grants everything.
+            $this->settings->rememberConnectFailure('missing_scopes', 'Not granted: '.implode(', ', array_map(fn (string $s) => Str::after($s, 'auth/'), $missing)));
+
+            return $redirect->with('warning', 'Google did not grant every permission. Untick nothing on the consent screen and Connect again.');
+        }
+
+        return $redirect;
     }
 
     public function disconnect(Request $request): RedirectResponse
@@ -111,6 +119,8 @@ class GoogleConnectionController extends Controller
             // schedule without failing it; stored search data stays.
             $connection->delete();
 
+            $this->settings->forgetConnectFailure();
+
             Log::info('seo.google.disconnected', ['account' => $connection->account_email, 'user_id' => $request->user()?->id]);
         }
 
@@ -120,8 +130,34 @@ class GoogleConnectionController extends Controller
     public function test(GoogleConnectionCheck $check): RedirectResponse
     {
         $result = $check->run();
-        $key = $result->status === CheckResult::STATUS_OK ? 'status' : 'error';
+        $message = $result->summary.($result->detail ? ' ('.Str::limit($result->detail, 200).')' : '');
 
-        return redirect()->route('seo.settings')->with($key, $result->summary.($result->detail ? ' ('.Str::limit($result->detail, 200).')' : ''));
+        if ($result->status === CheckResult::STATUS_OK) {
+            return $this->settingsPage()->with('status', $message);
+        }
+
+        // A known cause (an API that isn't enabled, say) gets its fix too.
+        $why = ConnectionState::explain(null, $result->detail, $this->oauth->redirectUri());
+
+        return $this->settingsPage()->with('error', $why['code'] === 'unknown' ? $message : $message.' '.$why['fix']);
+    }
+
+    /**
+     * A Connect that didn't work: flash the reason and the fix, and keep
+     * both so the card still shows them on the next visit.
+     */
+    private function failed(string $code, ?string $detail = null): RedirectResponse
+    {
+        $this->settings->rememberConnectFailure($code, $detail);
+        $why = ConnectionState::explain($code, $detail, $this->oauth->redirectUri());
+
+        Log::warning('seo.google.connect_failed', ['code' => $why['code']]);
+
+        return $this->settingsPage()->with('error', $why['title'].'. '.$why['fix']);
+    }
+
+    private function settingsPage(): RedirectResponse
+    {
+        return redirect()->route('seo.settings');
     }
 }

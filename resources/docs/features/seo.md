@@ -39,6 +39,25 @@ That page doesn't fetch anything itself. It reads the `seo_*` columns on `sites`
 
 Reconnect only when needed: Google keeps at most 100 refresh tokens per account and client, and silently drops the oldest.
 
+### The Settings page
+
+**SEO → Settings** (admins) is split into sections with a row of links that stays at the top as you scroll: **Google · Sync · DataForSEO & spending · Rank tracking · Site audit · AI visibility**. Each section is its own form and saves on its own.
+
+The **Google connection** card shows one of four states: **Not connected**, **Connected as** the account, **Revoked**, or **Error**. When a connect fails, or a later call to Google does, the card keeps the reason and what to do about it until a connect works, so the clue doesn't vanish with the flash message:
+
+| Google said | What it means | Fix |
+|---|---|---|
+| `redirect_uri_mismatch` | The OAuth client doesn't list Control's callback | Add the redirect URI from the card to the client's Authorized redirect URIs |
+| `access_denied` | The sign-in was cancelled, or the account isn't allowed by the consent screen | Connect again and Allow; check the consent screen's user type and test users |
+| `invalid_client` | Wrong or deleted client ID / secret | Re-enter them on Settings → Integrations → SEO |
+| "API has not been used in project… or it is disabled" | An API isn't enabled | Enable the Search Console API and the Google Analytics Data API, then Test connection |
+| `invalid_grant` | Google dropped the refresh token | Reconnect as the same shared account |
+| no refresh token | Google only issues one on a fresh consent | Remove Control's access at myaccount.google.com/permissions, then Connect again |
+
+Under the card, the **Google Cloud checklist** says which OAuth client is in use (the SEO one, or the Google sign-in client when no SEO client is saved), shows the redirect URI with a **Copy** button, and links to the two APIs that must be enabled.
+
+Until a DataForSEO login is saved, the spending caps and the rank tracking, site audit and AI visibility sections are folded behind a "set up DataForSEO to use these" note.
+
 ### Adding and viewing clients
 
 **SEO → Clients** (`/seo/clients`) is the list of SEO clients: every site that has an SEO profile. Clients that need attention (a sync error, a site blocking search engines, or a profile that isn't set up) come first, then the rest by clicks. Each row shows:

@@ -8,25 +8,71 @@
 @include('seo::_nav')
 @include('seo::_flash')
 
-<div class="max-w-4xl space-y-6">
-    <x-card title="Google connection" icon="fa-plug"
-        subtitle="One read-only connection for the whole agency. Connect once as a shared agency Google account{{ $loginHint ? ' ('.$loginHint.')' : '' }}: whatever that account sees in Search Console and GA4 is what Control can sync.">
-        <dl class="grid grid-cols-1 sm:grid-cols-[12rem_1fr] gap-x-4 gap-y-2 text-sm mb-5">
-            <dt class="text-[var(--color-ink-muted)]">Status</dt>
-            <dd>
-                @if ($connection === null)
-                    <span class="status-pill status-unknown text-[10px]">Not connected</span>
-                @elseif ($connection->isRevoked())
-                    <span class="status-pill status-red text-[10px]">Revoked</span>
-                    <span class="text-xs text-[var(--color-ink-muted)] ml-2">The nightly sync is stopped. Reconnect below.</span>
-                @else
-                    <span class="status-pill status-green text-[10px]">Connected</span>
-                @endif
-            </dd>
+@php
+    $sections = [
+        'google' => ['Google', 'fa-plug'],
+        'sync' => ['Sync', 'fa-sliders'],
+        'dataforseo' => ['DataForSEO & spending', 'fa-coins'],
+        'rank-tracking' => ['Rank tracking', 'fa-ranking-star'],
+        'site-audit' => ['Site audit', 'fa-spider'],
+        'ai-visibility' => ['AI visibility', 'fa-robot'],
+    ];
+    $problem = $connectionState['problem'];
+    $integrationsUrl = route('settings.integrations.index');
+@endphp
 
-            @if ($connection)
+{{-- In-page nav. Each section below is its own form and saves on its own. --}}
+<nav class="sticky top-16 z-30 -mx-1 mb-6 px-1 py-2 bg-[var(--color-surface)]/95 backdrop-blur border-b border-[var(--color-border-light)] flex gap-2 overflow-x-auto"
+     aria-label="Settings sections" data-settings-nav>
+    @foreach ($sections as $id => [$label, $icon])
+        <a href="#{{ $id }}" class="btn-pill-nav text-xs whitespace-nowrap shrink-0">
+            <i class="fa-solid {{ $icon }} text-[10px]"></i> {{ $label }}
+        </a>
+    @endforeach
+</nav>
+
+<div class="max-w-4xl space-y-6">
+    <x-card id="google" class="scroll-mt-32" title="Google connection" icon="fa-plug"
+        subtitle="One read-only connection for the whole agency. Connect once as a shared agency Google account{{ $loginHint ? ' ('.$loginHint.')' : '' }}: whatever that account sees in Search Console and GA4 is what Control can sync.">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 mb-4" data-connection-state="{{ $connectionState['state'] }}">
+            <span class="status-pill {{ $connectionState['pill'] }} text-xs">{{ $connectionState['label'] }}</span>
+            @if ($connectionState['state'] === 'not_connected')
+                <span class="text-xs text-[var(--color-ink-muted)]">Nothing syncs until an admin connects Google.</span>
+            @elseif ($connectionState['state'] === 'revoked')
+                <span class="text-xs text-[var(--color-ink-muted)]">The nightly sync is stopped. Reconnect below.</span>
+            @elseif ($connectionState['state'] === 'error' && $connection)
+                <span class="text-xs text-[var(--color-ink-muted)]">Connected as {{ $connection->account_email ?? 'an unknown account' }}, but the last call to Google failed.</span>
+            @endif
+        </div>
+
+        @if ($problem)
+            <div class="mb-5 p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-sm" role="alert" data-connection-problem="{{ $problem['code'] }}">
+                <p class="font-semibold text-red-700 dark:text-red-300">
+                    <i class="fa-solid fa-circle-exclamation mr-1"></i>
+                    {{ $problem['title'] }}
+                    <span class="font-data font-normal text-xs opacity-80">({{ $problem['code'] }})</span>
+                </p>
+                <p class="mt-1 text-[var(--color-ink)]"><span class="font-medium">What to do:</span> {{ $problem['fix'] }}</p>
+                @if ($problem['code'] === 'api_not_enabled')
+                    <p class="mt-2 text-xs">
+                        @foreach ($apis as $name => $url)
+                            <a href="{{ $url }}" target="_blank" rel="noopener noreferrer" class="text-[var(--color-primary-600)] hover:underline mr-3">Enable the {{ $name }} <i class="fa-solid fa-arrow-up-right-from-square text-[9px]"></i></a>
+                        @endforeach
+                    </p>
+                @endif
+                @if ($problem['detail'])
+                    <p class="mt-2 text-xs text-[var(--color-ink-muted)] break-words">Google said: <span class="font-data">{{ $problem['detail'] }}</span></p>
+                @endif
+                @if ($problem['at'])
+                    <p class="mt-1 text-xs text-[var(--color-ink-soft)]">{{ \Illuminate\Support\Carbon::parse($problem['at'])->diffForHumans() }}</p>
+                @endif
+            </div>
+        @endif
+
+        @if ($connection)
+            <dl class="grid grid-cols-1 sm:grid-cols-[12rem_1fr] gap-x-4 gap-y-2 text-sm mb-5">
                 <dt class="text-[var(--color-ink-muted)]">Account</dt>
-                <dd class="font-data">{{ $connection->account_email ?? 'unknown' }}</dd>
+                <dd class="font-data break-all">{{ $connection->account_email ?? 'unknown' }}</dd>
 
                 <dt class="text-[var(--color-ink-muted)]">Permissions</dt>
                 <dd class="text-xs">
@@ -40,30 +86,8 @@
 
                 <dt class="text-[var(--color-ink-muted)]">Search Console properties</dt>
                 <dd>{{ $gscPropertyCount }} visible · {{ $profileCount }} {{ \Illuminate\Support\Str::plural('site', $profileCount) }} set up</dd>
-
-                @if ($connection->last_error)
-                    <dt class="text-[var(--color-ink-muted)]">Last error</dt>
-                    <dd class="text-xs text-[var(--color-status-red)]">
-                        {{ $connection->last_error }}
-                        <span class="text-[var(--color-ink-soft)]">({{ $connection->last_error_at?->diffForHumans() }})</span>
-                    </dd>
-                @endif
-            @endif
-
-            <dt class="text-[var(--color-ink-muted)]">OAuth client</dt>
-            <dd class="text-xs">
-                @if ($clientSource === 'seo')
-                    SEO client from <a href="{{ route('settings.integrations.index') }}" class="text-[var(--color-primary-600)] hover:underline">Settings → Integrations</a>
-                @elseif ($clientSource === 'login')
-                    Falling back to the Google login client. Add a separate SEO client on <a href="{{ route('settings.integrations.index') }}" class="text-[var(--color-primary-600)] hover:underline">Settings → Integrations</a>, or add the redirect URI below to the login client.
-                @else
-                    <span class="text-[var(--color-status-red)]">Not set.</span> Add the client ID and secret on <a href="{{ route('settings.integrations.index') }}" class="text-[var(--color-primary-600)] hover:underline">Settings → Integrations</a> (SEO).
-                @endif
-            </dd>
-
-            <dt class="text-[var(--color-ink-muted)]">Redirect URI to register</dt>
-            <dd class="font-data text-xs break-all select-all">{{ $redirectUri }}</dd>
-        </dl>
+            </dl>
+        @endif
 
         <div class="flex flex-wrap gap-2">
             @if ($isConfigured)
@@ -89,9 +113,63 @@
                 Reconnect only when needed: Google keeps at most 100 refresh tokens per account and client, and silently drops the oldest.
             </p>
         @endif
+
+        {{-- What Google needs on its side, as three things to tick off. --}}
+        <div class="mt-6 pt-5 border-t border-[var(--color-border-light)]" data-oauth-checklist>
+            <h3 class="text-xs uppercase tracking-wider font-semibold text-[var(--color-ink-muted)] mb-3">Google Cloud checklist</h3>
+            <ol class="space-y-4 text-sm">
+                <li class="flex gap-3" data-oauth-client="{{ $clientSource }}">
+                    <span class="mt-0.5 w-5 text-center shrink-0">
+                        @if ($clientSource === 'unset')
+                            <i class="fa-solid fa-circle-xmark text-[var(--color-status-red)]" aria-label="Missing"></i>
+                        @else
+                            <i class="fa-solid fa-circle-check text-[var(--color-status-green)]" aria-label="Done"></i>
+                        @endif
+                    </span>
+                    <div class="min-w-0">
+                        <p class="font-medium text-[var(--color-ink-strong)]">OAuth client</p>
+                        <p class="text-xs text-[var(--color-ink-muted)] mt-0.5">
+                            @if ($clientSource === 'seo')
+                                Using the <strong>SEO client</strong> saved on <a href="{{ $integrationsUrl }}" class="text-[var(--color-primary-600)] hover:underline">Settings → Integrations</a>.
+                            @elseif ($clientSource === 'login')
+                                Using the <strong>Google sign-in client</strong>, because no separate SEO client is saved. That works if the redirect URI below is added to that client too. To keep the two apart, add an SEO client on <a href="{{ $integrationsUrl }}" class="text-[var(--color-primary-600)] hover:underline">Settings → Integrations</a>.
+                            @else
+                                <span class="text-[var(--color-status-red)]">No client is set.</span> Create an OAuth client (Web application) in Google Cloud, then enter its ID and secret under SEO on <a href="{{ $integrationsUrl }}" class="text-[var(--color-primary-600)] hover:underline">Settings → Integrations</a>.
+                            @endif
+                        </p>
+                    </div>
+                </li>
+                <li class="flex gap-3">
+                    <span class="mt-0.5 w-5 text-center shrink-0 text-sm font-semibold text-[var(--color-ink-muted)]">2</span>
+                    <div class="min-w-0 flex-1">
+                        <p class="font-medium text-[var(--color-ink-strong)]">Redirect URI to add to that client</p>
+                        <div class="mt-1 flex flex-wrap items-center gap-2">
+                            <code class="font-data text-xs break-all select-all px-2 py-1 rounded bg-[var(--color-surface-alt)] border border-[var(--color-border-light)]" data-redirect-uri>{{ $redirectUri }}</code>
+                            <button type="button" class="btn-pill-nav text-xs" data-copy-redirect-uri
+                                    onclick="navigator.clipboard.writeText(@js($redirectUri)).then(() => { this.querySelector('span').textContent = 'Copied'; setTimeout(() => this.querySelector('span').textContent = 'Copy', 2000); })">
+                                <i class="fa-regular fa-copy"></i> <span>Copy</span>
+                            </button>
+                        </div>
+                        <p class="text-xs text-[var(--color-ink-muted)] mt-1">Google Cloud → Credentials → the client → Authorized redirect URIs. It must match exactly.</p>
+                    </div>
+                </li>
+                <li class="flex gap-3">
+                    <span class="mt-0.5 w-5 text-center shrink-0 text-sm font-semibold text-[var(--color-ink-muted)]">3</span>
+                    <div class="min-w-0">
+                        <p class="font-medium text-[var(--color-ink-strong)]">Two APIs enabled in the same Google Cloud project</p>
+                        <ul class="mt-1 text-xs space-y-0.5">
+                            @foreach ($apis as $name => $url)
+                                <li><a href="{{ $url }}" target="_blank" rel="noopener noreferrer" class="text-[var(--color-primary-600)] hover:underline">{{ $name }} <i class="fa-solid fa-arrow-up-right-from-square text-[9px]"></i></a></li>
+                            @endforeach
+                        </ul>
+                        <p class="text-xs text-[var(--color-ink-muted)] mt-1">Control can't see whether they are on until it calls them: press Test connection after connecting.</p>
+                    </div>
+                </li>
+            </ol>
+        </div>
     </x-card>
 
-    <x-card title="Sync settings" icon="fa-sliders">
+    <x-card id="sync" class="scroll-mt-32" title="Sync settings" icon="fa-sliders">
         <form method="POST" action="{{ route('seo.settings.update') }}" class="space-y-4">
             @csrf
             <label class="block text-sm">
@@ -119,7 +197,7 @@
         </form>
     </x-card>
 
-    <x-card title="DataForSEO" icon="fa-coins"
+    <x-card id="dataforseo" class="scroll-mt-32" title="DataForSEO &amp; spending" icon="fa-coins"
         subtitle="The paid data source for keyword metrics, rank tracking, site audits, backlinks, local and AI visibility. You pay per call; these caps stop spending before it runs away.">
         <div class="flex items-center justify-between gap-3 flex-wrap mb-4" data-dataforseo-state="{{ $dataForSeo['configured'] ? 'configured' : 'missing' }}">
             <p class="text-sm text-[var(--color-ink)]">
@@ -148,6 +226,14 @@
             </p>
         @endif
 
+        @if (! $dataForSeo['configured'])
+            <p class="text-sm text-[var(--color-ink-muted)]" data-dataforseo-collapsed>
+                Set up DataForSEO to use spending caps, rank tracking, site audits and AI visibility. Nothing here can spend anything until a login is saved.
+            </p>
+            <details class="mt-3 text-sm">
+                <summary class="cursor-pointer text-xs text-[var(--color-primary-600)] hover:underline">Show the spending caps anyway</summary>
+                <div class="mt-4">
+        @endif
         <form method="POST" action="{{ route('seo.dataforseo.budget') }}">
             @csrf
             @method('PUT')
@@ -203,9 +289,24 @@
 
             <button type="submit" class="btn-primary text-sm px-4 py-2 mt-4">Save caps</button>
         </form>
+        @if (! $dataForSeo['configured'])
+                </div>
+            </details>
+        @endif
     </x-card>
 
-    <x-card title="Rank tracking" icon="fa-ranking-star"
+    @if (! $dataForSeo['configured'])
+        {{-- Three sections that only matter once DataForSEO is connected:
+             one line each instead of forms for a service that isn't there. --}}
+        <details class="card p-5" data-dataforseo-sections="collapsed">
+            <summary class="cursor-pointer text-sm text-[var(--color-ink-muted)]">
+                <span class="font-medium text-[var(--color-ink-strong)]">Rank tracking, site audit and AI visibility</span>
+                need DataForSEO. Set it up above to use these; open to see their settings.
+            </summary>
+            <div class="mt-5 space-y-6">
+    @endif
+
+    <x-card id="rank-tracking" class="scroll-mt-32" title="Rank tracking" icon="fa-ranking-star"
             subtitle="How often tracked keywords are checked on Google, and how far down the results each check looks.">
         <form method="POST" action="{{ route('seo.rank-tracking.update') }}" data-rank-tracking-settings>
             @csrf @method('PUT')
@@ -233,7 +334,7 @@
         </form>
     </x-card>
 
-    <x-card title="Site audit" icon="fa-spider"
+    <x-card id="site-audit" class="scroll-mt-32" title="Site audit" icon="fa-spider"
             subtitle="How often every client's site is crawled for technical problems, and how much of it.">
         <form method="POST" action="{{ route('seo.site-audit.update') }}" data-site-audit-settings>
             @csrf @method('PUT')
@@ -267,7 +368,7 @@
         </form>
     </x-card>
 
-    <x-card title="AI visibility" icon="fa-robot"
+    <x-card id="ai-visibility" class="scroll-mt-32" title="AI visibility" icon="fa-robot"
             subtitle="How often each client's prompts are asked, and of which AI assistants.">
         <form method="POST" action="{{ route('seo.ai-visibility.update') }}" data-ai-visibility-settings>
             @csrf @method('PUT')
@@ -293,5 +394,9 @@
             <button type="submit" class="btn-primary text-sm px-4 py-2">Save AI visibility</button>
         </form>
     </x-card>
+    @if (! $dataForSeo['configured'])
+            </div>
+        </details>
+    @endif
 </div>
 @endsection
