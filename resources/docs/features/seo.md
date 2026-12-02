@@ -106,7 +106,12 @@ If Google revokes the connection, Control marks it revoked, sends one chat messa
 
 ### Reading the numbers
 
-`/seo/sites/{site}` shows a month (default: last month) against the previous month and the same month last year: clicks, impressions, CTR, average position, non-branded clicks and impressions, organic keywords, organic sessions, engaged sessions, engagement rate, AI assistant sessions, each key event, and AI impressions with their share of web impressions. Caveats are listed under the table:
+A client's **Overview** (`/seo/sites/{site}`) shows how it is doing at a glance, for one month (default: last month; pick another at the top). Everything is read from stored data; opening the page calls nothing.
+
+- **Tiles**: clicks, impressions, CTR, average position, non-branded clicks, organic sessions and key events (all of the profile's key events added up). Each shows the change from the month before and from the same month last year. A figure that isn't stored shows a dash, never 0; a comparison Google's changes make meaningless reads **not comparable**; a month that is still filling in is marked **provisional**. A lower average position counts as an improvement.
+- **Last 90 days**: daily clicks and impressions up to the latest stored day, with numbered markers for annotations (Google changes, notes), shaded bands for outages from uptime monitoring, and the last few days shaded because Search Console can still revise them. A day with no stored row leaves a gap.
+- **Top pages** and **Top queries**: the ten with the most clicks, each with its change from the month before, and under each the **biggest drops**, including pages and queries that fell to nothing. Drops only show when both months are synced.
+- **All numbers**: the full plain table, folded away at the bottom, for copying into a report. It compares the month against the previous month and the same month last year: clicks, impressions, CTR, average position, non-branded clicks and impressions, organic keywords, organic sessions, engaged sessions, engagement rate, AI assistant sessions, each key event, and AI impressions with their share of web impressions. Caveats are listed under the table:
 
 - **Not comparable.** Google's `num=100` change (2025-09-10 to 14) cut impressions and lifted average position overnight. Position comparisons whose baseline starts on or before 2025-09-14 show "not comparable"; impressions and CTR get a caveat.
 - **Provisional** until month end + 5 days.
