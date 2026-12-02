@@ -12,7 +12,7 @@
 
 @php
     $buy = function (string $what, string $domain, string $label) use ($site, $prices, $configured) {
-        return ['what' => $what, 'domain' => $domain, 'label' => $label.' ($'.rtrim(rtrim(number_format($prices[$what], 3), '0'), '.').')'];
+        return ['what' => $what, 'domain' => $domain, 'label' => $label, 'cost' => $prices[$what]];
     };
 @endphp
 
@@ -78,7 +78,7 @@
                                     @csrf
                                     <input type="hidden" name="what" value="{{ $b['what'] }}">
                                     <input type="hidden" name="domain" value="{{ $b['domain'] }}">
-                                    <button type="submit" class="btn-pill-nav text-xs" @disabled(! $configured)>{{ $b['label'] }}</button>
+                                    @include('seo::sites._priced-button', ['label' => $b['label'], 'feature' => \Modules\Seo\DataForSeo\Feature::RESEARCH, 'cost' => $b['cost'], 'disabled' => ! $configured])
                                 </form>
                             @endforeach
                         </td>
@@ -143,7 +143,7 @@
         <form method="POST" action="{{ route('seo.sites.research.buy', $site) }}" onsubmit="return confirm('This spends money on DataForSEO. Continue?')">
             @csrf
             <input type="hidden" name="what" value="competitors">
-            <button type="submit" class="btn-pill-nav text-sm" @disabled(! $configured)>{{ $discovered->isEmpty() ? 'Find competitors' : 'Look again' }} (${{ rtrim(rtrim(number_format($prices['competitors'], 3), '0'), '.') }})</button>
+            @include('seo::sites._priced-button', ['label' => $discovered->isEmpty() ? 'Find competitors' : 'Look again', 'feature' => \Modules\Seo\DataForSeo\Feature::RESEARCH, 'cost' => $prices['competitors'], 'class' => 'btn-pill-nav text-sm', 'disabled' => ! $configured])
         </form>
     </x-card>
 </div>

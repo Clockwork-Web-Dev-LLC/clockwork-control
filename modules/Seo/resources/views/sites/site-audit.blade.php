@@ -8,9 +8,11 @@
         <form method="POST" action="{{ route('seo.sites.site-audit.run', $site) }}"
               onsubmit="return confirm(@js('Start a crawl of up to '.number_format($maxPages).' pages? It costs at most $'.number_format($crawlCost, 2).'.'))">
             @csrf
-            <button type="submit" class="btn-primary text-sm" @disabled(! $configured || $running)>
-                <i class="fa-solid fa-spider"></i> {{ $running ? 'Crawl in progress' : 'Crawl now (up to $'.number_format($crawlCost, 2).')' }}
-            </button>
+            @if ($running)
+                <button type="submit" class="btn-primary text-sm" disabled><i class="fa-solid fa-spider"></i> Crawl in progress</button>
+            @else
+                @include('seo::sites._priced-button', ['label' => 'Crawl now', 'icon' => 'fa-solid fa-spider', 'feature' => \Modules\Seo\DataForSeo\Feature::SITE_AUDIT, 'cost' => $crawlCost, 'kind' => 'up_to', 'class' => 'btn-primary text-sm', 'disabled' => ! $configured])
+            @endif
         </form>
     </x-slot:actions>
 </x-page-header>

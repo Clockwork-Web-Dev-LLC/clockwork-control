@@ -68,7 +68,7 @@ describe('site audit page', function () {
     it('says when a site has never been crawled', function () {
         Http::fake();
         $this->actingAs($this->user)->get(route('seo.sites.site-audit', $this->site))
-            ->assertOk()->assertSee('has not been crawled yet')->assertSee('Crawl now (up to $0.08)')->assertSee('data-site-tabs', false);
+            ->assertOk()->assertSee('has not been crawled yet')->assertSeeInOrder(['Crawl now', 'up to $0.075'])->assertSee('data-site-tabs', false);
         Http::assertNothingSent();
     });
 

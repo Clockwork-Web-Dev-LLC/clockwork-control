@@ -152,7 +152,7 @@
                 <span class="block text-xs text-[var(--color-ink-soft)] mt-1">Leave blank to check the whole country (location code {{ $market->locationCode }}, language {{ $market->languageCode }}, from the profile). For a local client, write the city as Google Ads names it: City,Region,Country.</span>
             </label>
             <p class="text-xs text-[var(--color-ink-muted)] mb-4">Each keyword on each device costs about ${{ number_format($perKeywordMonthly, 4) }} a month at the current settings ({{ $frequency }}, top {{ $depth }}).</p>
-            <button type="submit" class="btn-primary text-sm px-4 py-2">Track these keywords</button>
+            @include('seo::sites._priced-button', ['label' => 'Track these keywords', 'feature' => \Modules\Seo\DataForSeo\Feature::RANK_TRACKING, 'cost' => $perKeywordMonthly, 'unit' => 'a keyword a month', 'class' => 'btn-primary text-sm px-4 py-2'])
         </form>
     </x-card>
 

@@ -161,7 +161,7 @@
                 <span class="block text-xs text-[var(--color-ink-soft)] mt-1">Write the question a customer would ask an AI assistant, in full, with the city for a local business. Do not name the client in it: the point is to see whether it comes up unprompted.</span>
             </label>
             <p class="text-xs text-[var(--color-ink-muted)] mb-4">Each prompt costs about ${{ number_format($perPromptMonthly, 4) }} a month at the current settings ({{ $frequency }}, {{ count($activeEngines) }} {{ Str::plural('engine', count($activeEngines)) }}).</p>
-            <button type="submit" class="btn-primary text-sm px-4 py-2">Track these prompts</button>
+            @include('seo::sites._priced-button', ['label' => 'Track these prompts', 'feature' => \Modules\Seo\DataForSeo\Feature::AI_VISIBILITY, 'cost' => $perPromptMonthly, 'unit' => 'a prompt a month', 'class' => 'btn-primary text-sm px-4 py-2'])
         </form>
     </x-card>
 

@@ -12,7 +12,7 @@
 @php
     $money = fn (float $v) => '$'.rtrim(rtrim(number_format($v, 3), '0'), '.');
     $buyForm = function (string $what, string $domain, string $label) use ($site, $configured, $money, $prices) {
-        return ['what' => $what, 'domain' => $domain, 'label' => $label.' ('.$money($prices[$what]).')'];
+        return ['what' => $what, 'domain' => $domain, 'label' => $label, 'cost' => $prices[$what]];
     };
 @endphp
 
@@ -73,7 +73,7 @@
                                     @csrf
                                     <input type="hidden" name="what" value="{{ $b['what'] }}">
                                     <input type="hidden" name="domain" value="{{ $b['domain'] }}">
-                                    <button type="submit" class="btn-pill-nav text-xs" @disabled(! $configured)>{{ $b['label'] }}</button>
+                                    @include('seo::sites._priced-button', ['label' => $b['label'], 'feature' => \Modules\Seo\DataForSeo\Feature::BACKLINKS, 'cost' => $b['cost'], 'disabled' => ! $configured])
                                 </form>
                             @endforeach
                         </td>
@@ -98,7 +98,7 @@
         <form method="POST" action="{{ route('seo.sites.backlinks.buy', $site) }}" onsubmit="return confirm('This spends money on DataForSEO. Continue?')">
             @csrf
             <input type="hidden" name="what" value="referring_domains">
-            <button type="submit" class="btn-pill-nav text-sm" @disabled(! $configured)>{{ $pulled ? 'Pull again' : 'Pull the list' }} (up to {{ $money($prices['referring_domains']) }})</button>
+            @include('seo::sites._priced-button', ['label' => $pulled ? 'Pull again' : 'Pull the list', 'feature' => \Modules\Seo\DataForSeo\Feature::BACKLINKS, 'cost' => $prices['referring_domains'], 'kind' => 'up_to', 'class' => 'btn-pill-nav text-sm', 'disabled' => ! $configured])
         </form>
     </div>
     <div class="px-5 py-3 flex flex-wrap items-center gap-2 border-b border-[var(--color-border-light)]">

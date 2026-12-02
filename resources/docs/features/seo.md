@@ -137,6 +137,8 @@ Search Console and GA4 cover a client's own traffic. Keyword volume, difficulty,
 
 The same card shows what each kind of work has spent this month and lets an admin set a **monthly cap per feature**, a cap on everything, and an **allowance per person** for non-admins. "Spent" is what DataForSEO itself reported for each call. A call that would pass a cap is not made.
 
+**Buttons that spend say so the same way everywhere.** On Rankings, Keywords, Research, Backlinks, Site audit and AI visibility the price is part of the button: "Buy list · ≈ $0.132", "Crawl now · up to $0.075" when the figure is a ceiling, "Track these keywords · ≈ $0.0065 a keyword a month" for recurring work. Resting the pointer on the button shows what is left this month of that feature's cap, of the overall cap, and (for non-admins) of the personal allowance, and says when the action costs more than what is left. Actions that only use stored data (keyword **Look up**, the keyword map's **Fill figures**, a page **Audit**) are marked **Free**.
+
 Keyword metrics are kept for 30 days, so the same keyword isn't bought twice. Buying is always two steps: a quote that spends nothing, then the purchase, which names the quoted cost. Difficulty is DataForSEO's 0 to 100 score with default bands (Easy up to 29, Medium to 49, Hard to 69, Very hard above). It is not Semrush's KD % and the two are not comparable. A site's market (country, language, and a city for local volume) is stored on its profile; there is no form field for it yet, so it defaults to United States, English.
 
 To try it without spending, set `CLOCKWORK_SEO_DATAFORSEO_SANDBOX=true`: calls go to DataForSEO's free sandbox and return sample data.
@@ -383,7 +385,7 @@ Open a client from **SEO → Clients** and choose **Map** (`/seo/sites/{site}/ke
 - **Import from CSV**: upload the file (in Google Sheets: File → Download → Comma-separated values, with the map tab open). The import becomes the current map and the previous one is kept read-only.
 - **The page** shows the map, the list of things to check and the page to work on next. Older versions can be picked from the version list.
 - **Start a new dated version** before a new round of work, so last month's map stays as it was.
-- **Fill from stored data** puts volume, difficulty and CPC on every row Control already has figures for. It never spends; missing keywords are bought through Claude, on a quote a person approves.
+- **Fill figures** (free) puts volume, difficulty and CPC on every row Control already has figures for. It never spends; missing keywords are bought through Claude, on a quote a person approves.
 - **Download CSV** gives the fixed column layout, ready to paste into a client's sheet.
 - **Editing rows**: use **Edit** on a row or **Add a page**, or ask Claude (`seo_keyword_map_get`, `seo_keyword_map_update`). Both go through the same rules. The form counts title and description characters as you type, and if someone else saved the row while you were editing, your save is refused and their version is shown with what you typed kept in the boxes. Edits are written to the action log with before and after values whichever way they are made (see [What is logged](#what-is-logged)).
 

@@ -17,7 +17,7 @@
             <textarea name="urls" rows="4" required class="mt-1 text-sm px-3 py-1.5 bg-[var(--color-surface)] border border-[var(--color-border)] rounded w-full font-data" placeholder="/services&#10;https://{{ $site->domain }}/contact">{{ old('urls') }}</textarea>
             <span class="block text-xs text-[var(--color-ink-soft)] mt-1">Only pages on {{ $site->domain }}. A path such as /services is enough. Pages are read without running JavaScript, so text a page adds in the browser is not counted.</span>
         </label>
-        <button type="submit" class="btn-primary text-sm px-4 py-2">Audit</button>
+        @include('seo::sites._priced-button', ['label' => 'Audit', 'class' => 'btn-primary text-sm px-4 py-2'])
     </form>
 </x-card>
 

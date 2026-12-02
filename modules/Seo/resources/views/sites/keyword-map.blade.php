@@ -191,7 +191,7 @@
                 @csrf
                 <p class="text-sm font-medium text-[var(--color-ink-strong)]">Fill volume, difficulty and CPC</p>
                 <p class="text-xs text-[var(--color-ink-soft)] mt-1 mb-3">Uses keyword data Control has already bought, so it costs nothing. Keywords with no stored figures stay blank until someone buys them through Claude.</p>
-                <button type="submit" class="btn-pill-nav text-sm">Fill from stored data</button>
+                @include('seo::sites._priced-button', ['label' => 'Fill figures', 'class' => 'btn-pill-nav text-sm'])
             </form>
         @endif
     </x-card>

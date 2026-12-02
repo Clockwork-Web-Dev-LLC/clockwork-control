@@ -143,7 +143,7 @@ describe('keywords page', function () {
             ->assertOk()
             ->assertSee('720')->assertSee('Easy')
             ->assertSee('Not bought yet')
-            ->assertSee('Buy the 1 missing (about $0.012)')
+            ->assertSeeInOrder(['Buy the 1 missing', '≈ $0.012'])
             ->assertSee('contains a symbol or search operator');
 
         Http::assertNothingSent();
