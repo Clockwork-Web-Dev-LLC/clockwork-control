@@ -173,6 +173,7 @@
             Against {{ implode(', ', $gap['compared']) }}. Showing {{ count($gap['rows']) }} of {{ number_format($gap['total']) }}, domains linking to the most competitors first.
             These are leads to check: many are directories or sites that would never link to this business.
         </p>
+        <div class="overflow-x-auto" data-table-scroll>
         <table class="w-full text-sm" data-gap-table>
             <thead class="text-left text-xs uppercase tracking-wider text-[var(--color-ink-muted)]">
                 <tr><th class="py-1 font-semibold">Domain</th><th class="py-1 font-semibold text-right">Rank</th><th class="py-1 font-semibold text-right">Spam score</th><th class="py-1 font-semibold">Links to</th></tr>
@@ -183,6 +184,7 @@
                 @endforeach
             </tbody>
         </table>
+        </div>
     @endif
 </x-card>
 @endsection

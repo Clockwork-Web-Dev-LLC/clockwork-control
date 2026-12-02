@@ -78,12 +78,13 @@
 @endif
 
 <div class="mb-6" data-site-tabs>
-    <nav class="cw-tab-bar flex-wrap" aria-label="This client's SEO pages">
+    {{-- Six groups: one row on a wide screen, two tidy rows of three on a phone. --}}
+    <nav class="cw-tab-bar seo-tab-groups" aria-label="This client's SEO pages">
         @foreach ($tabGroups as $i => [$groupLabel, $icon, $tabs])
             @php $active = $activeGroup === $i; @endphp
             <a href="{{ route($tabs[0][1], $site) }}" @if ($active) aria-current="{{ count($tabs) === 1 ? 'page' : 'true' }}" @endif
                data-tab-group="{{ $groupLabel }}"
-               class="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors whitespace-nowrap
+               class="inline-flex items-center justify-center sm:justify-start gap-2 px-2 sm:px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors whitespace-nowrap
                       {{ $active
                             ? 'border-[var(--color-ink-strong)] text-[var(--color-ink-strong)]'
                             : 'border-transparent text-[var(--color-ink-muted)] hover:text-[var(--color-ink-strong)] hover:border-[var(--color-border)]' }}">

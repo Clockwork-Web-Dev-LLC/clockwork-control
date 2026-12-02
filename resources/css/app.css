@@ -989,6 +989,19 @@ body.cw-mobile-nav-open {
         flex-shrink: 0;
         white-space: nowrap;
     }
+    /* SEO client pages: the tab groups wrap instead of scrolling sideways.
+       Below 640px they sit in a three-column grid so the rows line up. */
+    .cw-tab-bar.seo-tab-groups {
+        flex-wrap: wrap;
+        overflow: visible;
+    }
+    @media (max-width: 639px) {
+        .cw-tab-bar.seo-tab-groups {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 0;
+        }
+    }
 }
 
 /* ---------------------------------------------------------------------------

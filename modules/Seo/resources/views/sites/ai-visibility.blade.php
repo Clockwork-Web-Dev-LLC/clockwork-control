@@ -58,6 +58,7 @@
 
 @if ($competitors !== [] && $report['competitors'] !== [])
     <x-card title="Competitors on the same prompts" icon="fa-flag-checkered" class="mb-6">
+        <div class="overflow-x-auto" data-table-scroll>
         <table class="w-full text-sm" data-ai-competitors>
             <thead class="text-left text-xs uppercase tracking-wider text-[var(--color-ink-muted)]">
                 <tr><th class="py-1 font-semibold">Domain</th>@foreach ($engines as $key => [$label])<th class="py-1 font-semibold text-right">{{ $label }}</th>@endforeach</tr>
@@ -78,6 +79,7 @@
                 @endforeach
             </tbody>
         </table>
+        </div>
         <p class="text-xs text-[var(--color-ink-soft)] mt-2">Prompts mentioned / prompts cited, latest round. A competitor is matched by its domain and the name in it, so one known by a different name than its domain is under-counted.</p>
     </x-card>
 @endif
@@ -173,6 +175,7 @@
 
     @if ($report['weeks'] !== [])
         <x-card title="By week" icon="fa-chart-line">
+            <div class="overflow-x-auto" data-table-scroll>
             <table class="w-full text-sm" data-ai-weeks>
                 <thead class="text-left text-xs uppercase tracking-wider text-[var(--color-ink-muted)]">
                     <tr><th class="py-1 font-semibold">Week of</th><th class="py-1 font-semibold text-right">Answers</th><th class="py-1 font-semibold text-right">Mentioned</th><th class="py-1 font-semibold text-right">Cited</th></tr>
@@ -183,6 +186,7 @@
                     @endforeach
                 </tbody>
             </table>
+            </div>
             <p class="text-xs text-[var(--color-ink-soft)] mt-2">All engines together. A week with few answers swings widely.</p>
         </x-card>
     @endif

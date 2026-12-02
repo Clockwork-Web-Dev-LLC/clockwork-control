@@ -64,7 +64,7 @@
         </div>
         <ol class="divide-y divide-[var(--color-border-light)]">
             @foreach ($steps as $i => $step)
-                <li class="px-5 py-3 flex items-start gap-3" data-step="{{ $step['key'] }}" data-done="{{ $step['done'] ? '1' : '0' }}">
+                <li class="px-5 py-3 flex flex-wrap sm:flex-nowrap items-start gap-x-3 gap-y-2" data-step="{{ $step['key'] }}" data-done="{{ $step['done'] ? '1' : '0' }}">
                     <span class="mt-0.5 w-5 text-center">
                         @if ($step['done'])
                             <i class="fa-solid fa-circle-check text-[var(--color-status-green)]" aria-label="Done"></i>
@@ -72,7 +72,7 @@
                             <span class="text-sm font-semibold text-[var(--color-ink-muted)]">{{ $i + 1 }}</span>
                         @endif
                     </span>
-                    <div class="flex-1 min-w-0">
+                    <div class="flex-1 min-w-0 basis-[calc(100%-2.5rem)] sm:basis-0">
                         <p class="text-sm font-medium text-[var(--color-ink-strong)]">
                             {{ $step['title'] }}
                             @if ($step['optional'])
@@ -83,7 +83,7 @@
                     </div>
                     @if (! $step['done'] && $step['url'])
                         @if (! $step['admin'] || auth()->user()?->isAdmin())
-                            <a href="{{ $step['url'] }}" class="btn-pill-nav text-xs whitespace-nowrap">{{ $step['action'] }}</a>
+                            <a href="{{ $step['url'] }}" class="btn-pill-nav text-xs whitespace-nowrap ml-8 sm:ml-0">{{ $step['action'] }}</a>
                         @else
                             <span class="text-xs text-[var(--color-ink-soft)] whitespace-nowrap">Ask an admin</span>
                         @endif
@@ -113,7 +113,9 @@
             @endif
         </div>
     @else
-        <div class="overflow-x-auto">
+        {{-- relative: keeps the header's screen-reader-only label inside the
+             scroll box, so the table scrolls sideways and the page does not. --}}
+        <div class="overflow-x-auto relative" data-table-scroll>
             <table class="w-full text-sm min-w-[760px]" data-clients-table>
                 <thead class="text-left text-xs uppercase tracking-wider text-[var(--color-ink-muted)]">
                     <tr>

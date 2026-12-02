@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **SEO empty states have one clear next action.** Rankings, AI visibility, the keyword map, Site audit, Keywords, Page audit, Research and Backlinks each say what is missing and offer a single button for the next step (add tracked keywords, add prompts, import a keyword map, run the first crawl, and so on). Paid first steps are priced buttons that still confirm before spending; nothing runs by itself.
 - **SEO Getting started checklist gets out of the way.** It is hidden once the required steps are done, a **Setup** link in the Clients page header reopens it (and says how many optional steps are left), and it returns by itself if a required step comes undone.
 - **SEO data blocks show their dates and freshness.** Each block on a client's pages carries a line such as "Search Console through Nov 30 · synced 2 h ago": Search Console and GA4 on the Overview, the last rank check, AI answers, crawl, research counts, backlink totals and keyword map. A Google sync older than 48 hours is shown in amber; nothing shows a date for something that has not happened.
+- **SEO pages on a phone.** Tables scroll sideways inside their card instead of widening the page (the Clients list used to push the whole page sideways at 375 px), a client's tab groups wrap into two tidy rows of three, and the Getting started steps and the "needs DataForSEO" note stack cleanly.
 
 ## [1.13.0] - 2026-12-01
 

@@ -122,6 +122,7 @@
             </div>
             @if ($gap['rows'] !== [])
                 <p class="text-xs font-semibold text-[var(--color-ink-strong)] mb-1">Missing: every competitor ranks, this client doesn't</p>
+                <div class="overflow-x-auto" data-table-scroll>
                 <table class="w-full text-xs">
                     <tbody class="divide-y divide-[var(--color-border-light)]">
                         @foreach ($gap['rows'] as $r)
@@ -129,6 +130,7 @@
                         @endforeach
                     </tbody>
                 </table>
+                </div>
             @endif
             <p class="text-xs text-[var(--color-ink-soft)] mt-3">A gap is a lead to check: lists hold each domain's top 1,000 keywords, not all of them. Open a group above for its keywords, or <a href="{{ route('seo.sites.research.gap', [$site, 'group' => 'missing']) }}" class="underline">see every missing keyword</a>.</p>
         @endif
@@ -139,6 +141,7 @@
             <p class="text-sm font-medium text-[var(--color-ink-strong)]" data-empty-state="discovered-competitors">Not looked up yet</p>
             <p class="text-sm text-[var(--color-ink-muted)] mt-1 mb-3">Lists the domains that rank for the most of the same keywords as this client.</p>
         @else
+            <div class="overflow-x-auto" data-table-scroll>
             <table class="w-full text-xs mb-3">
                 <thead class="text-left uppercase tracking-wider text-[var(--color-ink-muted)]"><tr><th class="py-1 font-semibold">Domain</th><th class="py-1 font-semibold text-right">Shared</th><th class="py-1 font-semibold text-right">Their keywords</th></tr></thead>
                 <tbody class="divide-y divide-[var(--color-border-light)]">
@@ -149,6 +152,7 @@
                     @endforeach
                 </tbody>
             </table>
+            </div>
             <p class="text-xs text-[var(--color-ink-soft)] mb-3">Directories and publishers show up beside real rivals. Add the real ones on the Rankings page.</p>
         @endif
         <form method="POST" action="{{ route('seo.sites.research.buy', $site) }}" onsubmit="return confirm('This spends money on DataForSEO. Continue?')">
@@ -173,6 +177,7 @@
                 ],
             ])
         @else
+            <div class="overflow-x-auto" data-table-scroll>
             <table class="w-full text-xs">
                 <thead class="text-left uppercase tracking-wider text-[var(--color-ink-muted)]"><tr><th class="py-1 font-semibold">Keyword</th><th class="py-1 font-semibold text-right">Position</th><th class="py-1 font-semibold text-right">Volume</th></tr></thead>
                 <tbody class="divide-y divide-[var(--color-border-light)]">
@@ -181,6 +186,7 @@
                     @endforeach
                 </tbody>
             </table>
+            </div>
             <p class="text-xs text-[var(--color-ink-soft)] mt-3">The 25 with the most estimated traffic. <a href="{{ route('seo.sites.research.keywords', $site) }}" class="underline text-[var(--color-primary-600)]">See and filter the full list</a>.</p>
         @endif
     </x-card>
@@ -193,6 +199,7 @@
                 'action' => 'Get keyword ideas', 'href' => route('seo.sites.keywords', $site).'#keyword-ideas',
             ])
         @else
+            <div class="overflow-x-auto" data-table-scroll>
             <table class="w-full text-xs">
                 <thead class="text-left uppercase tracking-wider text-[var(--color-ink-muted)]"><tr><th class="py-1 font-semibold">Seeds</th><th class="py-1 font-semibold">Type</th><th class="py-1 font-semibold text-right">Ideas</th><th class="py-1 font-semibold">Bought</th></tr></thead>
                 <tbody class="divide-y divide-[var(--color-border-light)]">
@@ -201,6 +208,7 @@
                     @endforeach
                 </tbody>
             </table>
+            </div>
             <p class="text-xs text-[var(--color-ink-soft)] mt-3">Stored lists can be read again through Claude at no cost.</p>
         @endif
     </x-card>
