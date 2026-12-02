@@ -42,16 +42,24 @@ class SeoClientsController extends Controller
         2372 => 'Ireland',
     ];
 
-    public function index(SetupChecklist $checklist, ClientList $list): View
+    public function index(Request $request, SetupChecklist $checklist, ClientList $list): View
     {
         $connection = GoogleConnection::current();
+        $steps = $checklist->steps();
+        $setupComplete = $checklist->complete();
+        // Once the required steps are done the checklist gets out of the
+        // way; the header's Setup link brings it back.
+        $setupReopened = $setupComplete && $request->boolean('setup');
 
         return view('seo::clients.index', [
             'rows' => $list->rows($connection),
             'month' => $list->month(),
             'googleState' => $list->googleState($connection),
-            'steps' => $checklist->steps(),
-            'setupComplete' => $checklist->complete(),
+            'steps' => $steps,
+            'setupComplete' => $setupComplete,
+            'showSetup' => ! $setupComplete || $setupReopened,
+            'setupReopened' => $setupReopened,
+            'setupOptionalLeft' => count(array_filter($steps, fn (array $step) => $step['optional'] && ! $step['done'])),
             'connection' => $connection,
         ]);
     }

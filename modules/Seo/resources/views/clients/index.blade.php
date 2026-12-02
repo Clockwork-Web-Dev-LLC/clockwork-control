@@ -5,6 +5,13 @@
 @section('content')
 <x-page-header title="SEO clients" subtitle="Every site with an SEO profile, with last month's Google clicks and whether its data is syncing.">
     <x-slot:actions>
+        @if ($setupComplete && ! $setupReopened)
+            {{-- The checklist is hidden once setup is done; this reopens it. --}}
+            <a href="{{ route('seo.clients.index', ['setup' => 1]) }}#setup" class="text-xs text-[var(--color-ink-muted)] hover:text-[var(--color-ink-strong)] hover:underline whitespace-nowrap mr-1" data-setup-link
+               title="{{ $setupOptionalLeft > 0 ? $setupOptionalLeft.' optional '.Str::plural('step', $setupOptionalLeft).' not done' : 'Every setup step is done' }}">
+                <i class="fa-solid fa-list-check"></i> Setup{{ $setupOptionalLeft > 0 ? ' · '.$setupOptionalLeft.' optional left' : '' }}
+            </a>
+        @endif
         @if (auth()->user()?->isAdmin())
         <a href="{{ route('seo.clients.create') }}" class="btn-primary text-sm"><i class="fa-solid fa-plus"></i> Add client</a>
         @endif
@@ -35,14 +42,25 @@
     </div>
 @endif
 
-@if (! $setupComplete || $rows->isEmpty())
-    <section class="card mb-6" data-setup-checklist>
-        <div class="px-5 py-4 border-b border-[var(--color-border-light)]">
-            <h2 class="font-display text-lg font-semibold text-[var(--color-ink-strong)]">
-                <i class="fa-solid fa-list-check text-[var(--color-ink-soft)] mr-2"></i>
-                Getting started
-            </h2>
-            <p class="text-xs text-[var(--color-ink-soft)] mt-0.5">Do these in order. Everything uses your own accounts and keys.</p>
+@if ($showSetup)
+    <section class="card mb-6 scroll-mt-24" id="setup" data-setup-checklist="{{ $setupReopened ? 'reopened' : 'open' }}">
+        <div class="px-5 py-4 border-b border-[var(--color-border-light)] flex items-start justify-between gap-3">
+            <div>
+                <h2 class="font-display text-lg font-semibold text-[var(--color-ink-strong)]">
+                    <i class="fa-solid fa-list-check text-[var(--color-ink-soft)] mr-2"></i>
+                    Getting started
+                </h2>
+                <p class="text-xs text-[var(--color-ink-soft)] mt-0.5">
+                    @if ($setupReopened)
+                        The required steps are done{{ $setupOptionalLeft > 0 ? '; '.$setupOptionalLeft.' optional '.Str::plural('step', $setupOptionalLeft).' left' : ', and so are the optional ones' }}.
+                    @else
+                        Do these in order. Everything uses your own accounts and keys. This list goes away once the required steps are done.
+                    @endif
+                </p>
+            </div>
+            @if ($setupReopened)
+                <a href="{{ route('seo.clients.index') }}" class="btn-pill-nav text-xs whitespace-nowrap" data-setup-hide><i class="fa-solid fa-xmark"></i> Hide</a>
+            @endif
         </div>
         <ol class="divide-y divide-[var(--color-border-light)]">
             @foreach ($steps as $i => $step)

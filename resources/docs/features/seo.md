@@ -84,7 +84,7 @@ If the Google connection is missing or was revoked, one banner above the table s
 
 Saving queues the 16-month backfill when a property is set and Google is connected.
 
-Until setup is finished the page shows a **Getting started** checklist: add a Google OAuth client, connect Google, add a DataForSEO login (optional), add a first client, turn on Claude access (optional). It reads local state only.
+Until setup is finished the page shows a **Getting started** checklist: add a Google OAuth client, connect Google, add a DataForSEO login (optional), add a first client, turn on Claude access (optional). It reads local state only. Once the required steps are done the checklist is hidden, whether or not the optional ones are; a small **Setup** link in the page header (it says how many optional steps are left) reopens it, and **Hide** puts it away again. If a required step comes undone, for example the Google connection is revoked, the checklist returns by itself.
 
 ### Per-site profiles
 
