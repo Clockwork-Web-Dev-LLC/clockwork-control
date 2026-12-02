@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
 use InvalidArgumentException;
 use Modules\Core\ModuleStateResolver;
+use Modules\Seo\Clients\ClientList;
 use Modules\Seo\Keywords\Market;
 use Modules\Seo\Mcp\Support\AuditLog;
 use Modules\Seo\Models\GoogleConnection;
@@ -19,7 +20,6 @@ use Modules\Seo\Models\SiteProfile;
 use Modules\Seo\Services\BrandRegex;
 use Modules\Seo\Services\SiteProfileService;
 use Modules\Seo\Setup\SetupChecklist;
-use Modules\Seo\Support\GscDates;
 
 /**
  * SEO clients: the sites that have an SEO profile. One page to see them
@@ -41,36 +41,17 @@ class SeoClientsController extends Controller
         2372 => 'Ireland',
     ];
 
-    public function index(SetupChecklist $checklist): View
+    public function index(SetupChecklist $checklist, ClientList $list): View
     {
-        $profiles = SiteProfile::query()
-            ->with('site.client')
-            ->get()
-            ->filter(fn (SiteProfile $p) => $p->site !== null)
-            ->sortBy(fn (SiteProfile $p) => $p->site->domain)
-            ->values();
-
-        $month = GscDates::today()->startOfMonth()->subMonthNoOverflow();
-        $previous = $month->subMonthNoOverflow();
-
-        // Clicks for the last complete month and the one before, for every
-        // client in two grouped queries. Read from stored rows only.
-        $clicks = fn ($from, $to) => DB::table('seo_gsc_daily')
-            ->whereIn('site_id', $profiles->pluck('site_id'))
-            ->where('segment', 'all')
-            ->whereBetween('date', [$from->toDateString(), $to->endOfMonth()->toDateString()])
-            ->groupBy('site_id')
-            ->selectRaw('site_id, SUM(clicks) AS clicks')
-            ->pluck('clicks', 'site_id');
+        $connection = GoogleConnection::current();
 
         return view('seo::clients.index', [
-            'profiles' => $profiles,
-            'month' => $month,
-            'clicks' => $clicks($month, $month),
-            'previousClicks' => $clicks($previous, $previous),
+            'rows' => $list->rows($connection),
+            'month' => $list->month(),
+            'googleState' => $list->googleState($connection),
             'steps' => $checklist->steps(),
             'setupComplete' => $checklist->complete(),
-            'connection' => GoogleConnection::current(),
+            'connection' => $connection,
         ]);
     }
 

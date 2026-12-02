@@ -14,7 +14,28 @@
 @include('seo::_nav')
 @include('seo::_flash')
 
-@if (! $setupComplete || $profiles->isEmpty())
+{{-- One broken connection is one problem: say it once here, not on every row. --}}
+@if ($rows->isNotEmpty() && $googleState !== 'ok')
+    <div class="mb-6 p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-700 dark:text-red-300 text-sm flex items-start gap-3" role="alert"
+         data-google-blocker="{{ $googleState }}" @if ($googleState === 'revoked') data-google-revoked @endif>
+        <i class="fa-solid fa-plug-circle-xmark text-base mt-0.5"></i>
+        <span>
+            @if ($googleState === 'revoked')
+                The Google connection was revoked, so no client can sync and the nightly Search Console and GA4 sync is stopped.
+            @else
+                Google isn't connected, so no client can sync.
+            @endif
+            @if (auth()->user()?->isAdmin())
+                <a href="{{ route('seo.settings') }}#google" class="underline font-semibold">{{ $googleState === 'revoked' ? 'Reconnect on Settings.' : 'Connect on Settings.' }}</a>
+            @else
+                Ask an admin to {{ $googleState === 'revoked' ? 'reconnect' : 'connect' }} it on SEO → Settings.
+            @endif
+            Stored numbers stay as they are.
+        </span>
+    </div>
+@endif
+
+@if (! $setupComplete || $rows->isEmpty())
     <section class="card mb-6" data-setup-checklist>
         <div class="px-5 py-4 border-b border-[var(--color-border-light)]">
             <h2 class="font-display text-lg font-semibold text-[var(--color-ink-strong)]">
@@ -62,11 +83,11 @@
             Clients
         </h2>
         <p class="text-xs text-[var(--color-ink-soft)] mt-0.5">
-            {{ $profiles->count() }} {{ Str::plural('client', $profiles->count()) }} · clicks are Google Search clicks for {{ $month->format('F Y') }}.
+            {{ $rows->count() }} {{ Str::plural('client', $rows->count()) }} · clients needing attention first, then by clicks · clicks are Google Search clicks for {{ $month->format('F Y') }}.
         </p>
     </div>
 
-    @if ($profiles->isEmpty())
+    @if ($rows->isEmpty())
         <div class="px-5 py-10 text-center">
             <p class="text-sm text-[var(--color-ink-muted)] mb-4">No SEO clients yet. Add one with just its domain.</p>
             @if (auth()->user()?->isAdmin())
@@ -75,60 +96,94 @@
         </div>
     @else
         <div class="overflow-x-auto">
-            <table class="w-full text-sm">
+            <table class="w-full text-sm min-w-[760px]" data-clients-table>
                 <thead class="text-left text-xs uppercase tracking-wider text-[var(--color-ink-muted)]">
                     <tr>
                         <th class="px-5 py-2 font-semibold">Site</th>
                         <th class="px-5 py-2 font-semibold">Status</th>
+                        <th class="px-5 py-2 font-semibold">Setup</th>
                         <th class="px-5 py-2 font-semibold text-right">Clicks</th>
                         <th class="px-5 py-2 font-semibold text-right">vs month before</th>
                         <th class="px-5 py-2 font-semibold">Last sync</th>
-                        <th class="px-5 py-2 font-semibold"></th>
+                        <th class="px-5 py-2 font-semibold"><span class="sr-only">More</span></th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-[var(--color-border-light)]">
-                    @foreach ($profiles as $p)
+                    @foreach ($rows as $row)
                         @php
-                            $state = $p->state();
-                            $pill = match ($state) {
-                                'ok' => 'status-green',
-                                'syncing' => 'status-yellow',
-                                'sync_error' => 'status-red',
-                                default => 'status-unknown',
-                            };
-                            // A month with no stored rows is unknown, never zero.
-                            $now = $clicks[$p->site_id] ?? null;
-                            $before = $previousClicks[$p->site_id] ?? null;
-                            $change = ($now !== null && $before !== null && (int) $before > 0)
-                                ? round(((int) $now - (int) $before) / (int) $before * 100, 1)
-                                : null;
-                            $lastSync = collect([$p->last_gsc_synced_at, $p->last_ga4_synced_at])->filter()->max();
+                            $site = $row['site'];
+                            $status = $row['status'];
+                            $openUrl = route('seo.sites.show', $site);
+                            $profileUrl = route('seo.sites.profile', $site);
                         @endphp
-                        <tr data-client-row="{{ $p->site_id }}">
-                            <td class="px-5 py-2">
-                                <a href="{{ route('seo.sites.show', $p->site) }}" class="font-data text-[var(--color-primary-600)] hover:underline">{{ $p->site->domain }}</a>
-                                @if ($p->site->client)
-                                    <span class="block text-xs text-[var(--color-ink-soft)]">{{ $p->site->client->name }}</span>
+                        {{-- The whole row opens the client; links and the menu inside it keep their own clicks. --}}
+                        <tr data-client-row="{{ $site->id }}" data-state="{{ $status['state'] }}" data-href="{{ $openUrl }}"
+                            class="cursor-pointer hover:bg-[var(--color-surface-alt)]/50 transition-colors"
+                            onclick="if (! event.target.closest('a, button, form, [data-row-menu]')) { window.location = this.dataset.href; }">
+                            <td class="px-5 py-2.5 align-top">
+                                <a href="{{ $openUrl }}" class="font-data text-[var(--color-primary-600)] hover:underline">{{ $site->domain }}</a>
+                                @if ($row['client_name'])
+                                    <span class="block text-xs text-[var(--color-ink-soft)]" data-client-name>{{ $row['client_name'] }}</span>
+                                @endif
+                                @if ($row['blocking'])
+                                    <a href="{{ route('sites.show', $site) }}" class="status-pill status-red text-[10px] whitespace-nowrap mt-1 inline-block" data-blocking-search
+                                       title="This site is telling search engines not to index it. Open the site to see why.">Blocking search</a>
                                 @endif
                             </td>
-                            <td class="px-5 py-2">
-                                <span class="status-pill {{ $pill }} text-[10px] whitespace-nowrap">{{ $p->stateLabel() }}</span>
+                            <td class="px-5 py-2.5 align-top max-w-xs">
+                                <span class="status-pill {{ $status['pill'] }} text-[10px] whitespace-nowrap" @if ($status['detail']) title="{{ $status['detail'] }}" @endif>{{ $status['label'] }}</span>
+                                @if ($status['reason'])
+                                    <span class="block text-xs text-[var(--color-ink-muted)] mt-1 break-words" data-status-reason @if ($status['detail']) title="{{ $status['detail'] }}" @endif>{{ $status['reason'] }}</span>
+                                @endif
                             </td>
-                            <td class="px-5 py-2 text-right font-data">{{ $now !== null ? number_format((int) $now) : '—' }}</td>
-                            <td class="px-5 py-2 text-right font-data">
-                                @if ($change === null)
+                            <td class="px-5 py-2.5 align-top whitespace-nowrap" data-setup>
+                                @foreach ($row['setup'] as $item)
+                                    <a href="{{ $profileUrl }}" title="{{ $item['hint'] }}" aria-label="{{ $item['hint'] }}"
+                                       data-setup-item="{{ $item['key'] }}" data-done="{{ $item['done'] ? '1' : '0' }}"
+                                       class="inline-flex items-center justify-center w-6 h-6 rounded-full text-[11px] border
+                                              {{ $item['done']
+                                                    ? 'border-transparent text-[var(--color-status-green)]'
+                                                    : 'border-dashed border-[var(--color-border)] text-[var(--color-ink-soft)] opacity-60 hover:opacity-100' }}">
+                                        <i class="fa-solid {{ $item['icon'] }}"></i>
+                                    </a>
+                                @endforeach
+                            </td>
+                            <td class="px-5 py-2.5 align-top text-right font-data">{{ $row['clicks'] !== null ? number_format($row['clicks']) : '—' }}</td>
+                            <td class="px-5 py-2.5 align-top text-right font-data">
+                                @if ($row['change'] === null)
                                     <span class="text-[var(--color-ink-soft)]">—</span>
                                 @else
-                                    <span class="{{ $change >= 0 ? 'text-[var(--color-status-green)]' : 'text-[var(--color-status-red)]' }}">{{ $change > 0 ? '+' : '' }}{{ $change }}%</span>
+                                    <span class="{{ $row['change'] >= 0 ? 'text-[var(--color-status-green)]' : 'text-[var(--color-status-red)]' }}">{{ $row['change'] > 0 ? '+' : '' }}{{ $row['change'] }}%</span>
                                 @endif
                             </td>
-                            <td class="px-5 py-2 text-xs text-[var(--color-ink-muted)]">{{ $lastSync?->diffForHumans() ?? 'Never' }}</td>
-                            <td class="px-5 py-2 text-right whitespace-nowrap">
-                                <a href="{{ route('seo.sites.show', $p->site) }}" class="btn-pill-nav text-xs">Numbers</a>
-                                <a href="{{ route('seo.sites.rankings', $p->site) }}" class="btn-pill-nav text-xs">Rankings</a>
-                                <a href="{{ route('seo.sites.keyword-map', $p->site) }}" class="btn-pill-nav text-xs">Map</a>
-                                <a href="{{ route('seo.sites.research', $p->site) }}" class="btn-pill-nav text-xs">Research</a>
-                                <a href="{{ route('seo.sites.profile', $p->site) }}" class="btn-pill-nav text-xs">Profile</a>
+                            <td class="px-5 py-2.5 align-top text-xs text-[var(--color-ink-muted)] whitespace-nowrap">{{ $row['last_sync']?->diffForHumans() ?? 'Never' }}</td>
+                            <td class="px-3 py-2.5 align-top text-right">
+                                {{-- Fixed, not absolute: the table scrolls sideways, which would clip a menu inside it. --}}
+                                <div data-row-menu x-data="{ open: false, top: 0, left: 0, toggle(e) { const r = e.currentTarget.getBoundingClientRect(); this.top = r.bottom + 4; this.left = Math.max(8, r.right - 192); this.open = ! this.open; } }"
+                                     @keydown.escape.window="open = false" @scroll.window="open = false" @resize.window="open = false">
+                                    <button type="button" @click="toggle($event)" :aria-expanded="open" aria-haspopup="menu"
+                                            aria-label="More pages for {{ $site->domain }}"
+                                            class="w-8 h-8 inline-flex items-center justify-center rounded-full text-[var(--color-ink-muted)] hover:text-[var(--color-ink-strong)] hover:bg-[var(--color-surface-alt)] cursor-pointer">
+                                        <i class="fa-solid fa-ellipsis"></i>
+                                    </button>
+                                    <div x-show="open" x-cloak @click.outside="open = false" role="menu"
+                                         :style="`top: ${top}px; left: ${left}px`"
+                                         class="fixed z-50 w-48 py-1 text-left rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] shadow-lg">
+                                        @foreach ([
+                                            ['Overview', 'fa-gauge-high', 'seo.sites.show'],
+                                            ['Rankings', 'fa-ranking-star', 'seo.sites.rankings'],
+                                            ['Keyword map', 'fa-map', 'seo.sites.keyword-map'],
+                                            ['Research', 'fa-binoculars', 'seo.sites.research'],
+                                            ['Site audit', 'fa-spider', 'seo.sites.site-audit'],
+                                            ['Profile', 'fa-sliders', 'seo.sites.profile'],
+                                        ] as [$label, $icon, $routeName])
+                                            <a href="{{ route($routeName, $site) }}" role="menuitem"
+                                               class="flex items-center gap-2 px-3 py-1.5 text-sm text-[var(--color-ink)] hover:bg-[var(--color-surface-alt)]">
+                                                <i class="fa-solid {{ $icon }} text-xs w-4 text-[var(--color-ink-soft)]"></i>{{ $label }}
+                                            </a>
+                                        @endforeach
+                                    </div>
+                                </div>
                             </td>
                         </tr>
                     @endforeach

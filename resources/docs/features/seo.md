@@ -41,7 +41,16 @@ Reconnect only when needed: Google keeps at most 100 refresh tokens per account 
 
 ### Adding and viewing clients
 
-**SEO → Clients** (`/seo/clients`) is the list of SEO clients: every site that has an SEO profile, with its status, Google clicks for the last complete month, the change from the month before, and when it last synced. A month with no stored data shows a dash, never 0.
+**SEO → Clients** (`/seo/clients`) is the list of SEO clients: every site that has an SEO profile. Clients that need attention (a sync error, a site blocking search engines, or a profile that isn't set up) come first, then the rest by clicks. Each row shows:
+
+- **Site**: the domain, and the client's organisation name when its linked client record has one. A contact person's name is never shown. A red **Blocking search** pill appears when the client's own site is telling search engines not to index it.
+- **Status**, with the reason under the pill: the sync error itself (cut to one line; hover for all of it), or what a profile that isn't set up is missing.
+- **Setup**: four small icons for the Search Console property, the GA4 ID, brand terms and competitors. Green is set, dashed is missing; hover says which, and a click opens the Profile tab.
+- **Clicks** for the last complete month, the change from the month before, and when it last synced. A month with no stored data shows a dash, never 0.
+
+Click anywhere on a row to open the client. The **⋯** menu at the end of the row goes straight to one of its pages.
+
+If the Google connection is missing or was revoked, one banner above the table says so and links to Settings, and each affected row reads **Waiting for Google connection** instead of a sync error.
 
 **Add client** (admins only) needs only a domain. If the site is already in Control it is reused. If not, it is added as a plain monitored site (host "custom", not WordPress), so a client on any host or platform can be tracked. On the form:
 
