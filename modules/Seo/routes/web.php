@@ -21,7 +21,8 @@ Route::middleware(['web', 'auth', 'active'])->group(function () {
     // The SEO section opens on its clients. The fleet indexability list that
     // used to live here is Monitoring → Search indexability; the old route
     // name stays so bookmarks and links keep working.
-    Route::redirect('/seo', '/seo/clients')->name('seo.index');
+    // A GET route, not Route::redirect(), which would answer every method.
+    Route::get('/seo', fn () => redirect()->route('seo.clients.index'))->name('seo.index');
 
     Route::get('/seo/clients', [SeoClientsController::class, 'index'])->name('seo.clients.index');
     Route::get('/seo/clients/new', [SeoClientsController::class, 'create'])->middleware('admin')->name('seo.clients.create');
