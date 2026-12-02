@@ -15,8 +15,11 @@
 @endphp
 
 @if (! $configured)
-    <div class="mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-300 text-sm" role="alert" data-rank-not-configured>
-        Rank checks need a DataForSEO API login. You can add keywords now; nothing is checked until an admin adds the login under SEO on Settings → Integrations.
+    <div data-rank-not-configured>
+        @include('seo::sites._needs-dataforseo', [
+            'what' => 'Rank checks aren\'t running yet. You can add keywords now; nothing is checked until DataForSEO is set up.',
+            'cost' => 'A check of the top 100 results costs about $'.rtrim(rtrim(number_format(\Modules\Seo\DataForSeo\Pricing::serp(100), 4), '0'), '.').' a keyword.',
+        ])
     </div>
 @endif
 

@@ -18,8 +18,14 @@
 
 <div class="mb-6 p-4 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border-light)] text-xs text-[var(--color-ink-muted)]">
     Link counts come from DataForSEO's own index and will not match another tool's. Rank and spam score are DataForSEO's 0 to 100 measures, not an authority or toxicity score from elsewhere, and a high spam score alone is not a reason to disavow a link.
-    @unless ($configured) <strong class="text-[var(--color-status-red)]">No DataForSEO login is set, so nothing can be bought yet.</strong> @endunless
 </div>
+
+@unless ($configured)
+    @include('seo::sites._needs-dataforseo', [
+        'what' => 'Backlink data can\'t be bought yet. Anything already stored still shows.',
+        'cost' => 'A backlink summary costs about $'.number_format(\Modules\Seo\DataForSeo\Pricing::BACKLINKS_PER_TASK, 2).', and a list of linking sites a few cents more.',
+    ])
+@endunless
 
 <section class="card mb-6">
     <div class="px-5 py-4 border-b border-[var(--color-border-light)]">

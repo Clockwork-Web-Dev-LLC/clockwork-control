@@ -16,9 +16,10 @@
 @endphp
 
 @unless ($configured)
-    <div class="mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-300 text-sm" role="alert">
-        No DataForSEO login is set, so nothing can be bought. Stored figures still show. An admin adds the login under SEO on Settings → Integrations.
-    </div>
+    @include('seo::sites._needs-dataforseo', [
+        'what' => 'Keyword figures can\'t be bought yet. Looking up what is already stored still works and is free.',
+        'cost' => 'Volume, difficulty, CPC and intent cost about $'.number_format(\Modules\Seo\DataForSeo\Pricing::LABS_PER_TASK, 3).' a lookup plus a hundredth of a cent a keyword.',
+    ])
 @endunless
 
 @if ($lookup && $lookup['notice'])

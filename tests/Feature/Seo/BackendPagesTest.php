@@ -4,13 +4,17 @@ use App\Models\Site;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Modules\ClientManagement\Models\Client;
 use Modules\Seo\DataForSeo\BudgetGuard;
+use Modules\Seo\Jobs\SyncSiteGoogleDataJob;
 use Modules\Seo\Models\ApiUsage;
 use Modules\Seo\Models\KeywordIdeaPull;
 use Modules\Seo\Models\KeywordMetric;
 use Modules\Seo\Models\PageAudit;
 use Modules\Seo\Models\SiteProfile;
 use Tests\Fixtures\DataForSeoFixtures;
+use Tests\Fixtures\GoogleOAuthFixtures;
 
 beforeEach(function () {
     mockIssueCounterZero();
@@ -22,17 +26,112 @@ beforeEach(function () {
     SiteProfile::create(['site_id' => $this->site->id, 'is_enabled' => true, 'gsc_site_url' => 'https://www.acme.com/']);
 });
 
-it('links every client page from one tab bar', function () {
-    Http::fake();
-    $routes = ['seo.sites.show', 'seo.sites.rankings', 'seo.sites.keyword-map', 'seo.sites.keywords', 'seo.sites.research', 'seo.sites.backlinks', 'seo.sites.ai-visibility', 'seo.sites.site-audit', 'seo.sites.page-audit', 'seo.sites.profile'];
+describe('client header and tabs', function () {
+    it('shows the six groups on every client page, and the open group\'s pages under them', function () {
+        Http::fake();
+        // Route => the other pages in its group, which get a second row.
+        $pages = [
+            'seo.sites.show' => [],
+            'seo.sites.rankings' => ['seo.sites.ai-visibility'],
+            'seo.sites.ai-visibility' => ['seo.sites.rankings'],
+            'seo.sites.keyword-map' => ['seo.sites.page-audit'],
+            'seo.sites.page-audit' => ['seo.sites.keyword-map'],
+            'seo.sites.keywords' => ['seo.sites.research', 'seo.sites.backlinks'],
+            'seo.sites.research' => ['seo.sites.keywords', 'seo.sites.backlinks'],
+            'seo.sites.backlinks' => ['seo.sites.keywords', 'seo.sites.research'],
+            'seo.sites.site-audit' => [],
+            'seo.sites.profile' => [],
+        ];
+        // Each group's tab opens its first page.
+        $groups = ['Overview' => 'seo.sites.show', 'Visibility' => 'seo.sites.rankings', 'Content' => 'seo.sites.keyword-map', 'Research' => 'seo.sites.keywords', 'Technical' => 'seo.sites.site-audit', 'Settings' => 'seo.sites.profile'];
 
-    foreach ($routes as $name) {
-        $response = $this->actingAs($this->user)->get(route($name, $this->site))->assertOk()->assertSee('data-site-tabs', false);
-        foreach ($routes as $other) {
-            $response->assertSee(route($other, $this->site), false);
+        foreach ($pages as $name => $siblings) {
+            $response = $this->actingAs($this->user)->get(route($name, $this->site))->assertOk()->assertSee('data-site-tabs', false);
+            foreach ($groups as $label => $first) {
+                $response->assertSee('data-tab-group="'.$label.'"', false)->assertSee('href="'.route($first, $this->site).'"', false);
+            }
+            foreach ($siblings as $sibling) {
+                $response->assertSee('href="'.route($sibling, $this->site).'"', false);
+            }
+            $siblings === []
+                ? $response->assertDontSee('data-site-subtabs', false)
+                : $response->assertSee('data-site-subtabs', false);
         }
-    }
-    Http::assertNothingSent();
+        Http::assertNothingSent();
+    });
+
+    it('keeps every page at the address it had', function () {
+        expect(route('seo.sites.show', $this->site, false))->toBe("/seo/sites/{$this->site->id}")
+            ->and(route('seo.sites.rankings', $this->site, false))->toBe("/seo/sites/{$this->site->id}/rankings")
+            ->and(route('seo.sites.profile', $this->site, false))->toBe("/seo/sites/{$this->site->id}/profile");
+    });
+
+    it('puts the domain, organisation, status, last sync and Sync now above the tabs', function () {
+        Http::fake();
+        GoogleOAuthFixtures::connection();
+        $this->site->forceFill(['client_id' => Client::factory()->create(['name' => 'Jane Doe', 'company_name' => 'Acme Corp'])->id])->save();
+        SiteProfile::query()->where('site_id', $this->site->id)->update(['last_gsc_synced_at' => now()->subHours(2)]);
+
+        foreach (['seo.sites.show', 'seo.sites.rankings', 'seo.sites.profile'] as $name) {
+            $this->actingAs($this->user)->get(route($name, $this->site))
+                ->assertOk()
+                ->assertSee('data-client-header', false)
+                ->assertSee('data-client-status="ok"', false)
+                ->assertSee('Acme Corp')
+                ->assertDontSee('Jane Doe')
+                ->assertSee('Last sync 2 hours ago')
+                ->assertSee('data-sync-now', false);
+        }
+    });
+
+    it('explains itself in the header instead of offering a sync that cannot run', function () {
+        Http::fake();
+        // No Google connection.
+        $this->actingAs($this->user)->get(route('seo.sites.rankings', $this->site))
+            ->assertOk()
+            ->assertSee('data-client-status="waiting_for_google"', false)
+            ->assertSee('Waiting for Google connection')
+            ->assertDontSee('data-sync-now', false);
+    });
+
+    it('queues a sync from any client page and comes back to it', function () {
+        Queue::fake();
+        GoogleOAuthFixtures::connection();
+
+        $this->actingAs($this->user)->from(route('seo.sites.rankings', $this->site))
+            ->post(route('seo.sites.sync', $this->site))
+            ->assertRedirect(route('seo.sites.rankings', $this->site))
+            ->assertSessionHas('status');
+
+        Queue::assertPushed(SyncSiteGoogleDataJob::class);
+    });
+
+    it('shows a friendly, priced empty state where DataForSEO is not set up', function (string $name) {
+        Http::fake();
+        config(['clockwork.seo.dataforseo_login' => null, 'clockwork.seo.dataforseo_password' => null]);
+
+        $this->actingAs($this->user)->get(route($name, $this->site))
+            ->assertOk()
+            ->assertSee('data-needs-dataforseo', false)
+            ->assertSee('pay-as-you-go')
+            ->assertSee('$')
+            ->assertSee('Ask an admin to set it up');
+
+        $this->actingAs(User::factory()->admin()->create())->get(route($name, $this->site))
+            ->assertSee(route('seo.settings').'#dataforseo', false);
+        Http::assertNothingSent();
+    })->with(['seo.sites.rankings', 'seo.sites.ai-visibility', 'seo.sites.keywords', 'seo.sites.research', 'seo.sites.backlinks', 'seo.sites.site-audit']);
+
+    it('shows no such state on the free pages or once it is set up', function () {
+        Http::fake();
+        config(['clockwork.seo.dataforseo_login' => null, 'clockwork.seo.dataforseo_password' => null]);
+        foreach (['seo.sites.show', 'seo.sites.page-audit', 'seo.sites.profile'] as $name) {
+            $this->actingAs($this->user)->get(route($name, $this->site))->assertOk()->assertDontSee('data-needs-dataforseo', false);
+        }
+
+        config(['clockwork.seo.dataforseo_login' => 'login@example.com', 'clockwork.seo.dataforseo_password' => 'api-password']);
+        $this->actingAs($this->user)->get(route('seo.sites.rankings', $this->site))->assertOk()->assertDontSee('data-needs-dataforseo', false);
+    });
 });
 
 describe('keywords page', function () {

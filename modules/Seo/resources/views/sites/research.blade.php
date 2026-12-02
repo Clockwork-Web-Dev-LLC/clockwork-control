@@ -20,8 +20,14 @@
     These figures come from DataForSEO's own keyword database for one country (location {{ $market->locationCode }}, {{ $market->languageCode }}).
     They are not comparable with counts from another tool, each keyword's position can be up to 90 days old, and nothing here is city-level.
     For this client's real clicks use Numbers; for exact positions today use Rankings.
-    @unless ($configured) <strong class="text-[var(--color-status-red)]">No DataForSEO login is set, so nothing can be bought yet.</strong> @endunless
 </div>
+
+@unless ($configured)
+    @include('seo::sites._needs-dataforseo', [
+        'what' => 'Research data can\'t be bought yet. Anything already stored still shows.',
+        'cost' => 'A domain overview costs about $'.number_format(\Modules\Seo\DataForSeo\Pricing::LABS_PER_TASK, 3).', and a list of ranking keywords a few cents.',
+    ])
+@endunless
 
 <section class="card mb-6">
     <div class="px-5 py-4 border-b border-[var(--color-border-light)]">

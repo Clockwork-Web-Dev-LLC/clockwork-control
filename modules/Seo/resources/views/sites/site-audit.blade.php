@@ -24,9 +24,10 @@
 @endphp
 
 @unless ($configured)
-    <div class="mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-300 text-sm" role="alert">
-        Crawls need a DataForSEO API login. An admin adds it under SEO on Settings → Integrations.
-    </div>
+    @include('seo::sites._needs-dataforseo', [
+        'what' => 'This site can\'t be crawled yet.',
+        'cost' => 'A crawl costs about $'.number_format(\Modules\Seo\DataForSeo\Pricing::onPage(1000), 2).' per 1,000 pages.',
+    ])
 @endunless
 
 @if ($running)

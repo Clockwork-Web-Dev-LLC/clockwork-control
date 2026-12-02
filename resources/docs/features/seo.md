@@ -208,20 +208,24 @@ Local use on the Control host needs only `CLOCKWORK_MCP_LOCAL_USER`. Reaching Co
 
 ## Finding your way around
 
-Every client has the same row of tabs on its SEO pages:
+Every client page starts with the same **header**: the domain (a link to the site in Control), the organisation name, the status pill with its reason, when it last synced, and a **Sync now** button. The button is hidden when a sync couldn't run (no property set, or no Google connection), and the pill says why.
 
-| Tab | What it is for |
-|---|---|
-| **Numbers** | Clicks, impressions and sessions from Search Console and GA4, by month. |
-| **Rankings** | Tracked keywords and where the client ranks for them; competitors are named here. |
-| **Keyword map** | Which page targets which keyword; import, versions, CSV download. |
-| **Keywords** | Look up volume, difficulty, CPC and intent for a list; buy keyword ideas. |
-| **Research** | Ranking-keyword counts, competitors and the keyword gap. |
-| **Backlinks** | Who links to the site, what is new or lost, and who links to competitors but not here. |
-| **AI visibility** | How often the client comes up when AI assistants are asked its tracked questions. |
-| **Site audit** | Technical problems found by crawling the whole site, and what changed since the last crawl. |
-| **Page audit** | What a live page says about itself: title, description, headings, schema. |
-| **Profile** | The client's Google properties, brand terms, keyword market and report notes. |
+Under it, the client's pages are grouped into six tabs. A group with more than one page shows its pages in a second row. The addresses are the ones the pages always had.
+
+| Group | Page | What it is for |
+|---|---|---|
+| **Overview** | Overview | How the client is doing: tiles, the daily chart, top pages and queries, and the full numbers table. |
+| **Visibility** | Rankings | Tracked keywords and where the client ranks for them; competitors are named here. |
+| | AI visibility | How often the client comes up when AI assistants are asked its tracked questions. |
+| **Content** | Keyword map | Which page targets which keyword; import, versions, CSV download. |
+| | Page audit | What a live page says about itself: title, description, headings, schema. |
+| **Research** | Keywords | Look up volume, difficulty, CPC and intent for a list; buy keyword ideas. |
+| | Research | Ranking-keyword counts, competitors and the keyword gap. |
+| | Backlinks | Who links to the site, what is new or lost, and who links to competitors but not here. |
+| **Technical** | Site audit | Technical problems found by crawling the whole site, and what changed since the last crawl. |
+| **Settings** | Profile | The client's Google properties, brand terms, keyword market and report notes. |
+
+A page whose data is bought from DataForSEO (Rankings, AI visibility, Keywords, Research, Backlinks, Site audit) shows a short note with what it costs and a link to Settings while no DataForSEO login is saved, instead of an error.
 
 Anything that costs money shows its price on the button and asks for confirmation. Looking things up, the page audit and everything read from storage are free.
 

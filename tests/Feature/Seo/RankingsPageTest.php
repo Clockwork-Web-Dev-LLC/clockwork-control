@@ -103,7 +103,7 @@ it('shows the rankings page with competitors, and words instead of zeros', funct
         ->assertSee('Cited')
         ->assertSee('2 pages')
         ->assertSee('/services')
-        ->assertSee('DataForSEO API login')
+        ->assertSee('data-needs-dataforseo', false)
         ->getContent();
 
     $row = substr($html, strpos($html, 'data-keyword-row="'.$k['new keyword']->id.'"'));

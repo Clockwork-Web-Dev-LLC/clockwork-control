@@ -21,9 +21,10 @@
 @endphp
 
 @unless ($configured)
-    <div class="mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-300 text-sm" role="alert">
-        Asking the AI engines needs a DataForSEO API login. You can add prompts now; nothing is asked until an admin adds the login under SEO on Settings → Integrations.
-    </div>
+    @include('seo::sites._needs-dataforseo', [
+        'what' => 'The AI assistants aren\'t being asked yet. You can add prompts now; nothing is asked until DataForSEO is set up.',
+        'cost' => 'Each prompt costs a fraction of a cent to a few cents per assistant, per check.',
+    ])
 @endunless
 
 @if ($brandTerms === [])
