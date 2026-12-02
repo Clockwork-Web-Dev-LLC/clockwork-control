@@ -4,21 +4,19 @@ namespace Modules\Seo\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Models\Site;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
-use InvalidArgumentException;
-use Modules\Core\ModuleStateResolver;
+use Modules\Seo\Clients\ClientCreator;
+use Modules\Seo\Clients\ClientInput;
 use Modules\Seo\Clients\ClientList;
-use Modules\Seo\Keywords\Market;
-use Modules\Seo\Mcp\Support\AuditLog;
 use Modules\Seo\Models\GoogleConnection;
 use Modules\Seo\Models\GoogleProperty;
 use Modules\Seo\Models\SiteProfile;
-use Modules\Seo\Services\BrandRegex;
-use Modules\Seo\Services\SiteProfileService;
 use Modules\Seo\Setup\SetupChecklist;
 
 /**
@@ -31,6 +29,9 @@ use Modules\Seo\Setup\SetupChecklist;
  */
 class SeoClientsController extends Controller
 {
+    /** The most lines a bulk add takes in one go. */
+    public const BULK_LIMIT = 50;
+
     /** Common DataForSEO country codes, for the market picker. Any other code can be typed. */
     public const COUNTRIES = [
         2840 => 'United States',
@@ -55,7 +56,7 @@ class SeoClientsController extends Controller
         ]);
     }
 
-    public function create(ModuleStateResolver $modules): View
+    public function create(ClientCreator $creator): View
     {
         $connection = GoogleConnection::current();
 
@@ -74,100 +75,113 @@ class SeoClientsController extends Controller
                 ->whereNotIn('id', SiteProfile::query()->select('site_id'))
                 ->orderBy('domain')
                 ->get(['id', 'domain']),
-            'clients' => $this->clientsEnabled($modules)
-                ? DB::table('clients')->orderBy('name')->get(['id', 'name'])
-                : collect(),
+            'clients' => $creator->clientsEnabled() ? $this->clientOptions() : collect(),
             'countries' => self::COUNTRIES,
+            'bulkResults' => session('seo_bulk_results'),
         ]);
     }
 
-    public function store(Request $request, SiteProfileService $profiles, ModuleStateResolver $modules, AuditLog $audit): RedirectResponse
+    public function store(Request $request, ClientCreator $creator): RedirectResponse
     {
         $validated = $request->validate([
             'domain' => ['required', 'string', 'max:255'],
             'client_id' => ['nullable', 'integer'],
             'gsc_site_url' => ['nullable', 'string', 'max:255'],
-            'ga4_property_id' => ['nullable', 'string', 'max:64', 'regex:/^(properties\/)?\d+$/'],
+            // A pasted GA4 address is longer than the number; ClientInput pulls the number out.
+            'ga4_property_id' => ['nullable', 'string', 'max:2048'],
             'brand_terms' => ['nullable', 'string', 'max:2048'],
             'compare_yoy' => ['nullable', 'boolean'],
             'market_location_code' => ['nullable', 'integer', 'min:1', 'max:99999999'],
             'market_language_code' => ['nullable', 'string', 'regex:/^[a-z]{2}(-[A-Za-z]{2,4})?$/'],
             'market_city' => ['nullable', 'string', 'max:191'],
         ], [
-            'ga4_property_id.regex' => 'The GA4 property ID is the number from GA4 Admin → Property details, e.g. 123456789.',
             'market_language_code.regex' => 'Use a language code such as en or es.',
         ]);
 
-        $domain = self::normalizeDomain($validated['domain']);
-        if ($domain === null) {
-            return back()->withInput()->withErrors(['domain' => 'Enter a domain such as example.com.']);
-        }
+        $result = $creator->add(['compare_yoy' => $request->boolean('compare_yoy')] + $validated, $request->user());
 
-        try {
-            BrandRegex::compile($validated['brand_terms'] ?? null);
-        } catch (InvalidArgumentException $e) {
-            return back()->withInput()->withErrors(['brand_terms' => $e->getMessage()]);
-        }
-
-        $site = Site::query()->whereIn('domain', [$domain, 'www.'.$domain])->orderBy('is_inactive')->first();
-
-        if ($site !== null && SiteProfile::query()->where('site_id', $site->id)->exists()) {
-            return redirect()->route('seo.sites.profile', $site)
-                ->with('warning', "{$site->domain} is already an SEO client. This is its profile.");
-        }
-
-        $created = false;
-        if ($site === null) {
-            // Not on a managed server and not necessarily WordPress: a
-            // plain site that Control watches from the outside.
-            $site = Site::create([
-                'domain' => $domain,
-                'hosting_provider' => Site::HOSTING_PROVIDER_CUSTOM,
-                'server_id' => null,
-                'is_wordpress' => false,
-                'uptime_monitoring_enabled' => true,
-            ]);
-            $created = true;
-        }
-
-        if (! empty($validated['client_id']) && $this->clientsEnabled($modules)
-            && DB::table('clients')->where('id', $validated['client_id'])->exists()) {
-            $site->forceFill(['client_id' => (int) $validated['client_id']])->save();
-        }
-
-        $gscSiteUrl = $this->blank($validated['gsc_site_url'] ?? null) ?? $this->matchingProperty($domain);
-        $ga4 = $this->blank(preg_replace('/^properties\//', '', (string) ($validated['ga4_property_id'] ?? '')));
-
-        $profiles->save($profile = new SiteProfile(['site_id' => $site->id]), [
-            'gsc_site_url' => $gscSiteUrl,
-            'gsc_permission_level' => $gscSiteUrl !== null
-                ? GoogleProperty::query()->where('kind', GoogleProperty::KIND_GSC)->where('property', $gscSiteUrl)->value('permission_level')
-                : null,
-            'ga4_property_id' => $ga4,
-            'brand_terms' => $validated['brand_terms'] ?? null,
-            'compare_yoy' => $request->boolean('compare_yoy'),
-            'is_enabled' => true,
-            'market_location_code' => (int) ($validated['market_location_code'] ?? Market::DEFAULT_LOCATION_CODE),
-            'market_language_code' => $validated['market_language_code'] ?? Market::DEFAULT_LANGUAGE_CODE,
-            'market_city' => $this->blank($validated['market_city'] ?? null),
-        ], $request->user()?->id);
-
-        $audit->page(AuditLog::PROFILE_UPDATED, $request->user(), $site->domain, "Added {$site->domain} as an SEO client".($created ? ', and to Control as a monitored site' : '').'.', AuditLog::diff([], array_intersect_key(
-            $profile->attributesToArray(),
-            array_flip(['gsc_site_url', 'ga4_property_id', 'brand_terms', 'compare_yoy', 'is_enabled', 'market_location_code', 'market_language_code', 'market_city']),
-        )));
-
-        $message = "{$site->domain} added as an SEO client.";
-        if ($created) {
-            $message .= ' It was not in Control yet, so it was added as a monitored site.';
-        }
-        $message .= match (true) {
-            $gscSiteUrl === null && $ga4 === null => ' No Search Console or GA4 property is set yet, so nothing will sync until one is chosen on its profile.',
-            GoogleConnection::current() === null => ' Connect a Google account on SEO → Settings and the first sync will run.',
-            default => ' The first sync is queued and pulls 16 months; give it a few minutes.',
+        return match ($result['outcome']) {
+            ClientCreator::INVALID => back()->withInput()->withErrors([(string) $result['field'] => $result['message']]),
+            ClientCreator::EXISTS => redirect()->route('seo.sites.profile', $result['site'])
+                ->with('warning', $result['message'].' This is its profile.'),
+            default => redirect()->route('seo.clients.index')->with('status', $result['message']),
         };
+    }
 
-        return redirect()->route('seo.clients.index')->with('status', $message);
+    /**
+     * Several clients at once: one per line, "domain, GA4 ID, brand terms".
+     * Only the domain is needed. Each line is checked exactly as the form
+     * checks one client, and a bad line never stops the others.
+     */
+    public function bulk(Request $request, ClientCreator $creator): RedirectResponse
+    {
+        $validated = $request->validate([
+            'lines' => ['required', 'string', 'max:20000'],
+        ], ['lines.required' => 'Paste at least one line.']);
+
+        $lines = array_values(array_filter(array_map('trim', preg_split('/\R/', $validated['lines']) ?: []), fn (string $l) => $l !== ''));
+        if (count($lines) > self::BULK_LIMIT) {
+            return back()->withInput()->withErrors(['lines' => 'Add '.self::BULK_LIMIT.' clients at most in one go. You pasted '.count($lines).'.']);
+        }
+
+        $results = [];
+        foreach ($lines as $number => $line) {
+            // Brand terms are themselves comma separated, so only the first
+            // two commas split fields.
+            $parts = array_map('trim', explode(',', $line, 3));
+            $result = $creator->add([
+                'domain' => $parts[0],
+                'ga4_property_id' => $parts[1] ?? null,
+                'brand_terms' => $parts[2] ?? null,
+            ], $request->user());
+
+            $results[] = [
+                'line' => $number + 1,
+                'input' => Str::limit($line, 120),
+                'outcome' => $result['outcome'],
+                'domain' => $result['domain'],
+                'site_id' => $result['site']?->id,
+                'message' => $result['message'],
+            ];
+        }
+
+        $added = count(array_filter($results, fn (array $r) => $r['outcome'] === ClientCreator::ADDED));
+
+        return redirect()->route('seo.clients.create')
+            ->with('seo_bulk_results', $results)
+            ->with($added > 0 ? 'status' : 'warning', $added.' of '.count($results).' '.Str::plural('line', count($results)).' added as SEO clients. See the list below.');
+    }
+
+    /** Brand terms guessed from a domain, for the form to offer. */
+    public function brandSuggestion(Request $request): JsonResponse
+    {
+        $domain = self::normalizeDomain((string) $request->query('domain', ''));
+
+        return response()->json(['brand_terms' => $domain !== null ? ClientInput::brandSuggestion($domain) : '']);
+    }
+
+    /**
+     * Client records for the picker: organisations first, A to Z, then the
+     * records that only have a contact's name, A to Z.
+     *
+     * @return Collection<int, array{id: int, label: string, detail: ?string}>
+     */
+    private function clientOptions(): Collection
+    {
+        return DB::table('clients')->get(['id', 'name', 'company_name'])
+            ->map(function (object $c): array {
+                $company = trim((string) $c->company_name);
+
+                return [
+                    'id' => (int) $c->id,
+                    'label' => $company !== '' ? $company : trim((string) $c->name),
+                    'detail' => $company !== '' ? trim((string) $c->name) : null,
+                    'organisation' => $company !== '',
+                ];
+            })
+            ->sort(fn (array $a, array $b) => [! $a['organisation'], mb_strtolower($a['label'])] <=> [! $b['organisation'], mb_strtolower($b['label'])])
+            ->map(fn (array $c) => ['id' => $c['id'], 'label' => $c['label'], 'detail' => $c['detail']])
+            ->values();
     }
 
     /** "https://www.Example.com/page" to "example.com"; null when it isn't a domain. */
@@ -180,40 +194,5 @@ class SeoClientsController extends Controller
         $domain = preg_replace('/^www\./', '', $domain) ?? $domain;
 
         return preg_match('/^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/', $domain) === 1 ? $domain : null;
-    }
-
-    /**
-     * The Search Console property the connected account can see for this
-     * domain, preferring the URL-prefix forms most reports already use.
-     */
-    private function matchingProperty(string $domain): ?string
-    {
-        $candidates = ["https://www.{$domain}/", "https://{$domain}/", "sc-domain:{$domain}", "http://www.{$domain}/", "http://{$domain}/"];
-
-        $seen = GoogleProperty::query()
-            ->where('kind', GoogleProperty::KIND_GSC)
-            ->whereIn('property', $candidates)
-            ->pluck('property')
-            ->all();
-
-        foreach ($candidates as $candidate) {
-            if (in_array($candidate, $seen, true)) {
-                return $candidate;
-            }
-        }
-
-        return null;
-    }
-
-    private function clientsEnabled(ModuleStateResolver $modules): bool
-    {
-        return $modules->isEnabled('client-management') && Schema::hasTable('clients');
-    }
-
-    private function blank(?string $value): ?string
-    {
-        $value = $value === null ? null : trim($value);
-
-        return $value === '' ? null : $value;
     }
 }

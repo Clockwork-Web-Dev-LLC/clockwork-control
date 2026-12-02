@@ -73,9 +73,14 @@ If the Google connection is missing or was revoked, one banner above the table s
 
 **Add client** (admins only) needs only a domain. If the site is already in Control it is reused. If not, it is added as a plain monitored site (host "custom", not WordPress), so a client on any host or platform can be tracked. On the form:
 
-- **Search Console property**: leave on Automatic and Control picks the property the connected Google account can see for that domain, trying `https://www.`, `https://`, then the `sc-domain:` form. If none is visible, the client is saved without one; share the property with the connected account and choose it on the profile.
-- **GA4 property ID**, **brand terms** and **compare with last year**: optional, same meaning as on the profile.
+- **Client**: type to search the client records; organisations are listed first, A to Z, then records that only have a contact's name. Optional.
+- **Search Console property**: leave on Automatic and Control picks the property the connected Google account can see for that domain, trying `https://www.`, `https://`, then the `sc-domain:` form. If none is visible, the client is saved without one; share the property with the connected account and choose it on the profile. When Google isn't connected (or the connection was revoked) the field says so instead of showing an empty list; add the client anyway and pick the property later on its Profile tab.
+- **GA4 property ID**: the property number. Pasting `properties/123456789` or the address of any page in that GA4 property works too; the number is pulled out. A measurement ID (`G-…`) is refused.
+- **Brand terms**: once the domain is typed, the form suggests terms from it (`acme-plumbing.example` gives "acme plumbing, acme"); **Use this** fills the field, and it stays editable.
+- **Compare with last year**: optional, same meaning as on the profile.
 - **Keyword market**: country, language and optional city used for DataForSEO keyword lookups. Defaults to United States, English.
+
+**Add several at once**, under the form, takes one client per line as `domain, GA4 ID, brand terms` (only the domain is needed; everything after the second comma is brand terms), up to 50 lines. Each line is checked the same way as the form, the Search Console property is matched automatically, and a list afterwards says what happened to each line: added, already a client, or not added and why. A bad line never stops the others. It spends nothing.
 
 Saving queues the 16-month backfill when a property is set and Google is connected.
 

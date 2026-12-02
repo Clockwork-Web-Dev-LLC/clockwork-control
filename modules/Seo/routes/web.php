@@ -26,6 +26,8 @@ Route::middleware(['web', 'auth', 'active'])->group(function () {
     Route::get('/seo/clients', [SeoClientsController::class, 'index'])->name('seo.clients.index');
     Route::get('/seo/clients/new', [SeoClientsController::class, 'create'])->middleware('admin')->name('seo.clients.create');
     Route::post('/seo/clients', [SeoClientsController::class, 'store'])->middleware(['admin', 'throttle:20,1'])->name('seo.clients.store');
+    Route::post('/seo/clients/bulk', [SeoClientsController::class, 'bulk'])->middleware(['admin', 'throttle:6,1'])->name('seo.clients.bulk');
+    Route::get('/seo/clients/brand-suggestion', [SeoClientsController::class, 'brandSuggestion'])->middleware(['admin', 'throttle:60,1'])->name('seo.clients.brand-suggestion');
 
     Route::get('/seo/sites/{site}', [SiteSearchController::class, 'show'])->name('seo.sites.show');
     Route::get('/seo/sites/{site}/profile', [SiteProfileController::class, 'show'])->name('seo.sites.profile');

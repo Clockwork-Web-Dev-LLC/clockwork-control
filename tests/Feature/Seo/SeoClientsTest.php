@@ -142,7 +142,11 @@ it('lists clients with last month clicks and leaves unknown months blank', funct
 
 it('shows the add form, and saves the keyword market from the profile page', function () {
     $this->actingAs($this->user)->get(route('seo.clients.create'))
-        ->assertOk()->assertSee('Automatic: match the domain')->assertSee('Keyword market');
+        ->assertOk()->assertSee('Connect Google first')->assertSee('Keyword market');
+
+    seoClientsConnection();
+    $this->actingAs($this->user)->get(route('seo.clients.create'))
+        ->assertOk()->assertSee('Automatic: match the domain');
 
     $site = Site::factory()->create(['domain' => 'acme.com']);
     SiteProfile::create(['site_id' => $site->id, 'is_enabled' => true]);
