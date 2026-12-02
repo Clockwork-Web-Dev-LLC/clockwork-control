@@ -10,7 +10,7 @@
 @include('seo::_flash')
 
 <x-card title="Audit pages" icon="fa-file-circle-check" class="mb-6">
-    <form method="POST" action="{{ route('seo.sites.page-audit.run', $site) }}">
+    <form method="POST" action="{{ route('seo.sites.page-audit.run', $site) }}" id="audit-pages" class="scroll-mt-24">
         @csrf
         <label class="block text-sm mb-3">
             <span class="font-medium text-[var(--color-ink-strong)]">Pages, one per line (up to {{ $max }})</span>
@@ -27,7 +27,11 @@
         <p class="text-xs text-[var(--color-ink-soft)] mt-0.5">One row per page. Auditing a page again replaces its row.</p>
     </div>
     @if ($audits->isEmpty())
-        <p class="px-5 py-8 text-sm text-[var(--color-ink-muted)] text-center">No pages audited yet.</p>
+        @include('seo::sites._empty', [
+            'key' => 'page-audit', 'icon' => 'fa-solid fa-file-circle-check', 'title' => 'No pages audited yet',
+            'body' => 'An audit reads a page and checks its title, description, headings, word count and structured data. It is free.',
+            'action' => 'Audit a page', 'href' => '#audit-pages',
+        ])
     @else
         <div class="divide-y divide-[var(--color-border-light)]">
             @foreach ($audits as $a)

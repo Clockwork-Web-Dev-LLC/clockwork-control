@@ -112,7 +112,20 @@
         </form>
     </div>
     @if ($referring->isEmpty())
-        <p class="px-5 py-8 text-sm text-[var(--color-ink-muted)] text-center">{{ $pulled ? 'Nothing matches.' : 'Pull the list to see who links to this site.' }}</p>
+        @if ($pulled)
+            <p class="px-5 py-8 text-sm text-[var(--color-ink-muted)] text-center">Nothing matches.</p>
+        @else
+            @include('seo::sites._empty', [
+                'key' => 'referring-domains', 'icon' => 'fa-solid fa-link', 'title' => 'The list of linking sites is not pulled yet',
+                'body' => 'It shows up to 1,000 of the strongest sites linking here. Pulling it again later shows which are new and which were lost.',
+                'action' => 'Pull the list',
+                'form' => [
+                    'action' => route('seo.sites.backlinks.buy', $site), 'fields' => ['what' => 'referring_domains'],
+                    'confirm' => 'This spends money on DataForSEO. Continue?',
+                    'feature' => \Modules\Seo\DataForSeo\Feature::BACKLINKS, 'cost' => $prices['referring_domains'], 'kind' => 'up_to', 'disabled' => ! $configured,
+                ],
+            ])
+        @endif
     @else
         <div class="overflow-x-auto">
             <table class="w-full text-sm">
@@ -146,7 +159,11 @@
 
 <x-card title="Backlink gap: who links to competitors but not here" icon="fa-code-compare">
     @if ($named === [])
-        <p class="text-sm text-[var(--color-ink-muted)]">Name competitors on the <a href="{{ route('seo.sites.rankings', $site) }}" class="underline">Rankings page</a> first.</p>
+        @include('seo::sites._empty', [
+            'key' => 'backlink-gap-competitors', 'compact' => true, 'title' => 'No competitors named yet',
+            'body' => 'The gap lists sites that link to competitors but not here. Name up to ten competitors on the Rankings page.',
+            'action' => 'Name competitors', 'href' => route('seo.sites.rankings', $site).'#competitors',
+        ])
     @elseif ($gap['compared'] === [])
         <p class="text-sm text-[var(--color-ink-muted)]">Not looked up yet. Use "Find gap" beside a competitor above (about {{ $money($prices['backlink_gap']) }} each).</p>
     @else

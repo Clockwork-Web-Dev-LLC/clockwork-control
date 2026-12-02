@@ -29,7 +29,7 @@
     ])
 @endunless
 
-<section class="card mb-6">
+<section class="card mb-6 scroll-mt-24" id="research-domains">
     <div class="px-5 py-4 border-b border-[var(--color-border-light)]">
         <h2 class="font-display text-lg font-semibold text-[var(--color-ink-strong)]"><i class="fa-solid fa-hashtag text-[var(--color-ink-soft)] mr-2"></i>Ranking keywords</h2>
         <p class="text-xs text-[var(--color-ink-soft)] mt-0.5">This client and the competitors named on its Rankings page. Counted automatically on the 6th of each month.</p>
@@ -92,9 +92,17 @@
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
     <x-card title="Keyword gap" icon="fa-code-compare">
         @if ($gap === null)
-            <p class="text-sm text-[var(--color-ink-muted)]">Name competitors on the <a href="{{ route('seo.sites.rankings', $site) }}" class="underline">Rankings page</a> to compare against them.</p>
+            @include('seo::sites._empty', [
+                'key' => 'keyword-gap-competitors', 'compact' => true, 'title' => 'No competitors named yet',
+                'body' => 'The gap compares this client\'s keywords with its competitors\'. Name up to ten on the Rankings page.',
+                'action' => 'Name competitors', 'href' => route('seo.sites.rankings', $site).'#competitors',
+            ])
         @elseif ($gap['competitors'] === [])
-            <p class="text-sm text-[var(--color-ink-muted)]">No competitor has a keyword list yet. Buy a list for at least one competitor above.</p>
+            @include('seo::sites._empty', [
+                'key' => 'keyword-gap-lists', 'compact' => true, 'title' => 'No competitor has a keyword list yet',
+                'body' => 'Buy a list for at least one competitor in the table above ("Buy list" on its row), then the gap fills in.',
+                'action' => 'Go to the table', 'href' => '#research-domains',
+            ])
         @else
             <p class="text-xs text-[var(--color-ink-soft)] mb-3">
                 Against {{ implode(', ', $gap['competitors']) }}.
@@ -126,7 +134,8 @@
 
     <x-card title="Who else ranks for the same keywords" icon="fa-users-viewfinder">
         @if ($discovered->isEmpty())
-            <p class="text-sm text-[var(--color-ink-muted)] mb-3">Not looked up yet.</p>
+            <p class="text-sm font-medium text-[var(--color-ink-strong)]" data-empty-state="discovered-competitors">Not looked up yet</p>
+            <p class="text-sm text-[var(--color-ink-muted)] mt-1 mb-3">Lists the domains that rank for the most of the same keywords as this client.</p>
         @else
             <table class="w-full text-xs mb-3">
                 <thead class="text-left uppercase tracking-wider text-[var(--color-ink-muted)]"><tr><th class="py-1 font-semibold">Domain</th><th class="py-1 font-semibold text-right">Shared</th><th class="py-1 font-semibold text-right">Their keywords</th></tr></thead>
@@ -151,7 +160,16 @@
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
     <x-card title="This client's top keywords" icon="fa-list-ol">
         @if ($topKeywords->isEmpty())
-            <p class="text-sm text-[var(--color-ink-muted)]">Buy this client's keyword list above to see what it ranks for.</p>
+            @include('seo::sites._empty', [
+                'key' => 'top-keywords', 'compact' => true, 'title' => 'This client\'s keyword list is not bought yet',
+                'body' => 'It lists up to 1,000 keywords the site ranks for, with position, volume and estimated traffic.',
+                'action' => 'Buy this client\'s list',
+                'form' => [
+                    'action' => route('seo.sites.research.buy', $site), 'fields' => ['what' => 'ranked_keywords'],
+                    'confirm' => 'This spends money on DataForSEO. Continue?',
+                    'feature' => \Modules\Seo\DataForSeo\Feature::RESEARCH, 'cost' => $prices['ranked_keywords'], 'disabled' => ! $configured,
+                ],
+            ])
         @else
             <table class="w-full text-xs">
                 <thead class="text-left uppercase tracking-wider text-[var(--color-ink-muted)]"><tr><th class="py-1 font-semibold">Keyword</th><th class="py-1 font-semibold text-right">Position</th><th class="py-1 font-semibold text-right">Volume</th></tr></thead>
@@ -167,7 +185,11 @@
 
     <x-card title="Keyword ideas" icon="fa-lightbulb">
         @if ($ideaPulls->isEmpty())
-            <p class="text-sm text-[var(--color-ink-muted)]">No idea lists yet. Ask Claude for keyword ideas for this client; it quotes the price before buying.</p>
+            @include('seo::sites._empty', [
+                'key' => 'research-ideas', 'compact' => true, 'title' => 'No idea lists yet',
+                'body' => 'Get related searches from seed keywords on the Keywords page, or ask Claude; either way the price is shown before anything is bought.',
+                'action' => 'Get keyword ideas', 'href' => route('seo.sites.keywords', $site).'#keyword-ideas',
+            ])
         @else
             <table class="w-full text-xs">
                 <thead class="text-left uppercase tracking-wider text-[var(--color-ink-muted)]"><tr><th class="py-1 font-semibold">Seeds</th><th class="py-1 font-semibold">Type</th><th class="py-1 font-semibold text-right">Ideas</th><th class="py-1 font-semibold">Bought</th></tr></thead>

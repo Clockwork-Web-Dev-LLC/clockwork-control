@@ -42,12 +42,17 @@
 
 @if ($audit === null)
     <section class="card">
-        <p class="px-5 py-10 text-sm text-[var(--color-ink-muted)] text-center">
-            This site has not been crawled yet.
-            @if ($frequency === 'off') Scheduled crawls are off; start one with the button above.
-            @else Crawls run {{ $frequency }}; the first starts within the hour, or start one now with the button above.
-            @endif
-        </p>
+        @include('seo::sites._empty', [
+            'key' => 'site-audit', 'icon' => 'fa-solid fa-spider', 'title' => 'This site has not been crawled yet',
+            'body' => 'A crawl reads up to '.number_format($maxPages).' pages and lists the technical problems it finds. '
+                .($frequency === 'off' ? 'Scheduled crawls are off, so nothing runs until you start one.' : 'Crawls run '.$frequency.'; the first starts within the hour, or start one now.'),
+            'action' => 'Run the first crawl',
+            'form' => [
+                'action' => route('seo.sites.site-audit.run', $site),
+                'confirm' => 'Start a crawl of up to '.number_format($maxPages).' pages? It costs at most $'.number_format($crawlCost, 2).'.',
+                'feature' => \Modules\Seo\DataForSeo\Feature::SITE_AUDIT, 'cost' => $crawlCost, 'kind' => 'up_to', 'disabled' => ! $configured || $running,
+            ],
+        ])
     </section>
 @else
     <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-2">

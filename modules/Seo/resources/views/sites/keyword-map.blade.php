@@ -151,15 +151,17 @@
     @endif
 @else
     <section class="card mb-6">
-        <p class="px-5 py-8 text-sm text-[var(--color-ink-muted)] text-center">
-            No keyword map yet. Import one from a CSV below, or start an empty one and ask Claude to build it from this site's search data.
-        </p>
+        @include('seo::sites._empty', [
+            'key' => 'keyword-map', 'icon' => 'fa-solid fa-map', 'title' => 'No keyword map yet',
+            'body' => 'The map says which page targets which keyword. Import the one you keep in a spreadsheet as a CSV, or start an empty one below and ask Claude to build it from this site\'s search data.',
+            'action' => 'Import a keyword map', 'href' => '#import-map',
+        ])
     </section>
 @endif
 
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
     <x-card title="Import from CSV" icon="fa-file-import">
-        <form method="POST" action="{{ route('seo.sites.keyword-map.import', $site) }}" enctype="multipart/form-data">
+        <form method="POST" action="{{ route('seo.sites.keyword-map.import', $site) }}" enctype="multipart/form-data" id="import-map" class="scroll-mt-24">
             @csrf
             <label class="block text-sm mb-4">
                 <span class="font-medium text-[var(--color-ink-strong)]">CSV file</span>

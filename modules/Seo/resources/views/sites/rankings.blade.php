@@ -46,7 +46,11 @@
     </div>
 
     @if ($rows === [])
-        <p class="px-5 py-8 text-sm text-[var(--color-ink-muted)] text-center">No keywords tracked yet. Add some below.</p>
+        @include('seo::sites._empty', [
+            'key' => 'rankings', 'icon' => 'fa-solid fa-ranking-star', 'title' => 'No keywords tracked yet',
+            'body' => 'Add the searches this client wants to be found for. Control checks where the site ranks for each one '.$frequency.' and keeps the history.',
+            'action' => 'Add tracked keywords', 'href' => '#track-keywords',
+        ])
     @else
         <div class="overflow-x-auto">
             <table class="w-full text-sm">
@@ -135,7 +139,7 @@
 
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
     <x-card title="Add keywords" icon="fa-plus">
-        <form method="POST" action="{{ route('seo.sites.rankings.store', $site) }}">
+        <form method="POST" action="{{ route('seo.sites.rankings.store', $site) }}" id="track-keywords" class="scroll-mt-24">
             @csrf
             <label class="block text-sm mb-4">
                 <span class="font-medium text-[var(--color-ink-strong)]">Keywords, one per line</span>
@@ -157,7 +161,7 @@
     </x-card>
 
     <x-card title="Competitors" icon="fa-flag-checkered">
-        <form method="POST" action="{{ route('seo.sites.competitors', $site) }}">
+        <form method="POST" action="{{ route('seo.sites.competitors', $site) }}" id="competitors" class="scroll-mt-24">
             @csrf @method('PUT')
             <label class="block text-sm mb-4">
                 <span class="font-medium text-[var(--color-ink-strong)]">Competitor domains, one per line (up to 10)</span>

@@ -86,7 +86,11 @@
         <p class="text-xs text-[var(--color-ink-soft)] mt-0.5">Choose a prompt to read what each engine answered.</p>
     </div>
     @if ($report['prompts'] === [])
-        <p class="px-5 py-8 text-sm text-[var(--color-ink-muted)] text-center">No prompts yet. Add some below.</p>
+        @include('seo::sites._empty', [
+            'key' => 'ai-visibility', 'icon' => 'fa-solid fa-comments', 'title' => 'No prompts yet',
+            'body' => 'Add the questions a customer would ask an AI assistant. Control asks each engine '.$frequency.' and records whether this client is mentioned or cited.',
+            'action' => 'Add prompts', 'href' => '#track-prompts',
+        ])
     @else
         <div class="overflow-x-auto">
             <table class="w-full text-sm">
@@ -153,7 +157,7 @@
 
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
     <x-card title="Add prompts" icon="fa-plus">
-        <form method="POST" action="{{ route('seo.sites.ai-visibility.store', $site) }}">
+        <form method="POST" action="{{ route('seo.sites.ai-visibility.store', $site) }}" id="track-prompts" class="scroll-mt-24">
             @csrf
             <label class="block text-sm mb-3">
                 <span class="font-medium text-[var(--color-ink-strong)]">Prompts, one per line</span>

@@ -43,7 +43,7 @@
     </x-card>
 
     <x-card title="Get keyword ideas" icon="fa-lightbulb">
-        <form method="POST" action="{{ route('seo.sites.keywords.ideas', $site) }}"
+        <form method="POST" action="{{ route('seo.sites.keywords.ideas', $site) }}" id="keyword-ideas" class="scroll-mt-24"
               onsubmit="return confirm('This buys a list from DataForSEO at the price shown. Continue?')"
               x-data="{ limit: @js((string) (int) old('limit', 300)), tags: @js(collect($ideaPrices)->map(fn ($p) => \Modules\Seo\DataForSeo\PriceTag::tag((float) $p))->all()) }">
             @csrf
@@ -138,7 +138,11 @@
         <p class="text-xs text-[var(--color-ink-soft)] mt-0.5">Lists already bought for this client. Opening one is free.</p>
     </div>
     @if ($pulls->isEmpty())
-        <p class="px-5 py-8 text-sm text-[var(--color-ink-muted)] text-center">No idea lists yet.</p>
+        @include('seo::sites._empty', [
+            'key' => 'keyword-ideas', 'icon' => 'fa-solid fa-lightbulb', 'title' => 'No idea lists yet',
+            'body' => 'Give one or more seed keywords and DataForSEO returns related searches with their volume and difficulty. A list is kept, so it is only paid for once.',
+            'action' => 'Get keyword ideas', 'href' => '#keyword-ideas',
+        ])
     @else
         <div class="px-5 py-3 flex flex-wrap gap-2 border-b border-[var(--color-border-light)]">
             @foreach ($pulls as $p)
