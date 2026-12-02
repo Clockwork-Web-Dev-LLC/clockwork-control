@@ -3,6 +3,7 @@
 @section('title', 'Site audit · '.$site->domain.' · Clockwork')
 
 @section('content')
+@inject('freshness', \Modules\Seo\Services\Freshness::class)
 <x-page-header :title="$site->domain" subtitle="Site audit: technical problems found by crawling the whole site, and what changed since the last crawl.">
     <x-slot:actions>
         <form method="POST" action="{{ route('seo.sites.site-audit.run', $site) }}"
@@ -62,8 +63,9 @@
         <x-stat-box label="Notices" :value="$audit->notices ?? '—'" icon="fa-circle-info" />
         <x-stat-box label="Pages crawled" :value="$audit->pages_crawled !== null ? number_format($audit->pages_crawled) : '—'" icon="fa-file-lines" />
     </div>
+    @include('seo::sites._freshness', ['lines' => $freshness->siteAudit($audit->finished_at), 'class' => 'mb-1'])
     <p class="text-xs text-[var(--color-ink-soft)] mb-6">
-        Crawled {{ $audit->finished_at?->toDateString() }}, up to {{ number_format($audit->max_pages) }} pages{{ $audit->javascript ? ', with JavaScript' : ', without running JavaScript' }}.
+        Crawled up to {{ number_format($audit->max_pages) }} pages{{ $audit->javascript ? ', with JavaScript' : ', without running JavaScript' }}.
         Errors, warnings and notices count kinds of problem, not pages. The score is DataForSEO's own formula and is not comparable with another tool's site health.
         @if ($audit->pages_crawled !== null && $audit->pages_crawled >= $audit->max_pages)
             <strong class="text-[var(--color-status-yellow)]">The crawl stopped at the page cap, so part of the site was not checked.</strong>

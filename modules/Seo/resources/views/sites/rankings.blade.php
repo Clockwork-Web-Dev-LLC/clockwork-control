@@ -3,6 +3,7 @@
 @section('title', 'Rankings · '.$site->domain.' · Clockwork')
 
 @section('content')
+@inject('freshness', \Modules\Seo\Services\Freshness::class)
 <x-page-header :title="$site->domain" subtitle="Rankings: where this site appears on Google for its tracked keywords.">
 </x-page-header>
 
@@ -39,10 +40,10 @@
         </h2>
         <p class="text-xs text-[var(--color-ink-soft)] mt-0.5">
             Checked {{ $frequency }}, top {{ $depth }} results.
-            @if ($summary['last_checked']) Last check {{ $summary['last_checked'] }}. @endif
             @if ($pending > 0) {{ $pending }} {{ Str::plural('check', $pending) }} waiting on DataForSEO across all clients. @endif
             About ${{ number_format($monthlyEstimate, 2) }} a month for this client at these settings.
         </p>
+        @include('seo::sites._freshness', ['lines' => $freshness->rankings($site)])
     </div>
 
     @if ($rows === [])

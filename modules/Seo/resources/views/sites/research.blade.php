@@ -3,6 +3,7 @@
 @section('title', 'Research · '.$site->domain.' · Clockwork')
 
 @section('content')
+@inject('freshness', \Modules\Seo\Services\Freshness::class)
 <x-page-header :title="$site->domain" subtitle="Research: how many keywords this site and its competitors rank for, which ones, and where the gaps are.">
 </x-page-header>
 
@@ -33,6 +34,7 @@
     <div class="px-5 py-4 border-b border-[var(--color-border-light)]">
         <h2 class="font-display text-lg font-semibold text-[var(--color-ink-strong)]"><i class="fa-solid fa-hashtag text-[var(--color-ink-soft)] mr-2"></i>Ranking keywords</h2>
         <p class="text-xs text-[var(--color-ink-soft)] mt-0.5">This client and the competitors named on its Rankings page. Counted automatically on the 6th of each month.</p>
+        @include('seo::sites._freshness', ['lines' => $freshness->research($site)])
     </div>
     <div class="overflow-x-auto">
         <table class="w-full text-sm">

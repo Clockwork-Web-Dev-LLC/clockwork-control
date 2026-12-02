@@ -3,6 +3,7 @@
 @section('title', 'AI visibility · '.$site->domain.' · Clockwork')
 
 @section('content')
+@inject('freshness', \Modules\Seo\Services\Freshness::class)
 <x-page-header :title="$site->domain" subtitle="AI visibility: how often this client comes up when AI assistants are asked its tracked questions." />
 
 @include('seo::_nav')
@@ -48,8 +49,9 @@
         </div>
     @endforeach
 </div>
+@include('seo::sites._freshness', ['lines' => $freshness->aiVisibility($site), 'class' => 'mb-1'])
 <p class="text-xs text-[var(--color-ink-soft)] mb-6">
-    Latest round{{ $report['last_checked'] ? ' ('.$report['last_checked'].')' : '' }}, asked {{ $frequency }}. {{ $report['active'] }} of {{ $max }} prompts in use, about ${{ number_format($monthlyEstimate, 2) }} a month.
+    Latest round, asked {{ $frequency }}. {{ $report['active'] }} of {{ $max }} prompts in use, about ${{ number_format($monthlyEstimate, 2) }} a month.
     @if ($pending > 0) {{ $pending }} {{ Str::plural('answer', $pending) }} waiting on DataForSEO across all clients. @endif
     An AI answer changes each time it is asked, so one check is a sample: read the counts across all prompts and over several weeks, not one cell. This does not say how many people saw an answer.
 </p>

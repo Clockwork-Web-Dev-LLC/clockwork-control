@@ -65,6 +65,7 @@
 @endphp
 
 @section('content')
+@inject('freshness', \Modules\Seo\Services\Freshness::class)
 <x-page-header :title="$site->domain" subtitle="Overview: how this client is doing in search, from the nightly Search Console and GA4 sync." />
 
 @include('seo::_nav')
@@ -79,6 +80,7 @@
         @if ($numbers['data_state'] === 'provisional')
             <span class="text-xs text-[var(--color-ink-soft)]">final after {{ $numbers['final_after'] }}</span>
         @endif
+        @include('seo::sites._freshness', ['lines' => $freshness->google($profile), 'class' => 'basis-full'])
     </div>
     @if ($months !== [])
         <form method="GET" class="flex items-center gap-2 text-sm">
@@ -143,6 +145,7 @@
             Daily Google Search clicks and impressions, {{ \Carbon\CarbonImmutable::parse($daily['start'])->format('M j') }} to {{ \Carbon\CarbonImmutable::parse($daily['end'])->format('M j, Y') }}.
             The last few days can still change.
         </p>
+        @include('seo::sites._freshness', ['lines' => $freshness->searchConsole($profile)])
     </div>
     @include('seo::sites._daily-chart')
 </section>
@@ -153,6 +156,7 @@
             <div class="px-5 py-4 border-b border-[var(--color-border-light)]">
                 <h2 class="font-display text-lg font-semibold text-[var(--color-ink-strong)]"><i class="fa-solid {{ $icon }} text-[var(--color-ink-soft)] mr-2"></i>{{ $title }}</h2>
                 <p class="text-xs text-[var(--color-ink-soft)] mt-0.5">By clicks in {{ $monthName }}, with the change from the month before.</p>
+                @include('seo::sites._freshness', ['lines' => $freshness->searchConsole($profile)])
             </div>
             @if ($movers[$key] === [])
                 <p class="px-5 py-8 text-sm text-[var(--color-ink-muted)] text-center">No {{ $dimension === 'page' ? 'page' : 'query' }} rows are stored for {{ $monthName }}.</p>

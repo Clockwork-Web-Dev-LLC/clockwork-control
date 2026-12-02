@@ -3,6 +3,7 @@
 @section('title', 'Keyword map · '.$site->domain.' · Clockwork')
 
 @section('content')
+@inject('freshness', \Modules\Seo\Services\Freshness::class)
 <x-page-header :title="$site->domain" subtitle="Keyword map: which page targets which keyword, the title and description proposed for it, and how far the work has got.">
     <x-slot:actions>
         @if ($map)
@@ -36,10 +37,10 @@
                 <p class="text-xs text-[var(--color-ink-soft)] mt-0.5">
                     {{ $rows->where('excluded', false)->count() }} pages ·
                     {{ $rows->where('excluded', false)->where('ship_status', 'live')->count() }} live ·
-                    {{ $rows->where('excluded', false)->where('ship_status', 'drafted')->count() }} drafted ·
-                    created {{ $map->created_at?->toDateString() }}.
+                    {{ $rows->where('excluded', false)->where('ship_status', 'drafted')->count() }} drafted.
                     Edit a row here or by asking Claude; both follow the same checks.
                 </p>
+                @include('seo::sites._freshness', ['lines' => $freshness->keywordMap($map->created_at, $rows->max('updated_at') ?? $map->updated_at)])
             </div>
             @if ($versions->count() > 1)
                 <form method="GET" action="{{ route('seo.sites.keyword-map', $site) }}" class="text-sm">
