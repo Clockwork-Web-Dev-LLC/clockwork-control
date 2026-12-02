@@ -61,7 +61,7 @@ class SearchIndexabilityController extends Controller
      * pages. Empty when the SEO module is off: core never needs it.
      *
      * @param  list<int>  $siteIds
-     * @return array<int, true>
+     * @return array<int, bool>
      */
     private function seoClientSiteIds(array $siteIds): array
     {

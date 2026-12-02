@@ -62,7 +62,8 @@ class ClientList
         $previous = $this->clicks($siteIds, $month->subMonthNoOverflow());
         $google = $this->googleState($connection);
 
-        return $profiles
+        /** @var Collection<int, array<string, mixed>> $rows */
+        $rows = $profiles
             ->map(function (SiteProfile $p) use ($clicks, $previous, $google): array {
                 // A month with no stored rows is unknown, never zero.
                 $now = isset($clicks[$p->site_id]) ? (int) $clicks[$p->site_id] : null;
@@ -88,6 +89,8 @@ class ClientList
             ->sort(fn (array $a, array $b) => [! $a['needs_attention'], -($a['clicks'] ?? -1), $a['site']->domain]
                 <=> [! $b['needs_attention'], -($b['clicks'] ?? -1), $b['site']->domain])
             ->values();
+
+        return $rows;
     }
 
     /**
