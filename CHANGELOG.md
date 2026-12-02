@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **SEO opens on its clients.** The gear-menu **SEO** link and `/seo` now land on **SEO → Clients**; the section's tabs are Clients and Settings. The fleet-wide indexability list moved to **Monitoring → Search indexability** (`/monitoring/indexability`) with the same totals and rows, and the Issues page's SEO section links to it. `/seo` redirects, so bookmarks keep working.
+
 ## [1.13.0] - 2026-12-01
 
 ### Upgrade notes

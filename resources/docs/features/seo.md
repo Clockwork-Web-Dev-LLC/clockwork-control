@@ -2,30 +2,30 @@
 title: SEO module
 section: Features
 order: 67
-updated: 2026-11-25
+updated: 2026-12-02
 author: Aaron Reimann
 tags: [seo, indexability, search-console, ga4, modules]
 tracks: [modules/Seo/**]
 ---
 
-> Packaged as `modules/Seo` (module id `seo`). It's the home for SEO tooling in Clockwork Control. It does two things: it shows the indexability of every monitored site, and it syncs Search Console and GA4 data for SEO clients every night so the monthly report's numbers come from Control instead of from Chrome.
+> Packaged as `modules/Seo` (module id `seo`). It's the home for SEO tooling in Clockwork Control: it syncs Search Console and GA4 data for SEO clients every night so the monthly report's numbers come from Control instead of from Chrome, and it holds each client's rankings, keyword map, research and audits.
 
 ## What you get
 
-**`/seo`** (gear menu → **SEO**) lists every active, monitored site with its search engine indexability:
+**SEO** in the gear menu opens **SEO → Clients** (`/seo/clients`): the agency's SEO clients, and nothing else. `/seo` redirects there, so old links keep working. The section has two tabs, **Clients** and (for admins) **Settings**.
+
+## Where the fleet indexability list went
+
+The list of every monitored site and whether search engines may index it is a fleet health check, so it lives with the other fleet checks at **Monitoring → Search indexability** (`/monitoring/indexability`):
 
 - **Blocking Search Engines** (red): the site is sending `noindex` or blocking crawlers in `robots.txt`. These sort to the top.
 - **Not checked yet** (yellow): monitoring is on but no probe has run yet.
 - **Indexable** (green): all clear.
 - **Disabled** (gray): SEO monitoring is off for the site.
 
-The tiles across the top count each state, and the Reason column says which signal tripped (meta `noindex`, `X-Robots-Tag`, or `robots.txt` Disallow). The **Search data** column links each site to its numbers and profile, or to **Set up**. A red banner shows when the Google connection was revoked.
+The tiles across the top count each state, and the Reason column says which signal tripped (meta `noindex`, `X-Robots-Tag`, or `robots.txt` Disallow). A site that is an SEO client links to its SEO pages. Sites on staging-tagged servers and inactive sites aren't listed.
 
-Sites on staging-tagged servers aren't listed. Monitoring skips those servers, so the watchdog never checks them.
-
-## Where the indexability data comes from
-
-That page doesn't fetch anything itself. It reads the `seo_*` columns on `sites` that the [SEO indexability watchdog](/docs/features/seo-indexability-watchdog) writes. That watchdog runs with every uptime probe, plus a daily `robots.txt` check. The watchdog stays in core (`app/Services/Seo/`) because the uptime prober and the Issues page depend on it. Turn this module off at **Settings → Modules** and the watchdog, its alerts and its Issues section keep working.
+That page doesn't fetch anything itself. It reads the `seo_*` columns on `sites` that the [SEO indexability watchdog](/docs/features/seo-indexability-watchdog) writes. The watchdog runs with every uptime probe, plus a daily `robots.txt` check. The watchdog and this page are in core (`app/Services/Seo/`, `SearchIndexabilityController`), so turning this module off at **Settings → Modules** leaves them, the alerts and the Issues section working. For SEO clients, the Clients list shows a red **Blocking search** pill on the client's own row.
 
 ## Search Console and GA4 sync
 
@@ -74,7 +74,7 @@ Saving a new profile pulls 16 months of history in the background. Changing a pr
 
 A quota answer from Google stops that site for the night; the trailing window catches up the next night. One site's error doesn't stop the next. The command exits failed if any site errored or the connection was revoked, so it shows on the Scheduled Jobs page. **Sync now** on a profile queues one site.
 
-If Google revokes the connection, Control marks it revoked, sends one chat message, and shows a banner on `/seo` until an admin reconnects. Disconnecting on purpose stops the schedule; stored data is kept.
+If Google revokes the connection, Control marks it revoked, sends one chat message, and shows a banner on **SEO → Clients** until an admin reconnects. Disconnecting on purpose stops the schedule; stored data is kept.
 
 ### Reading the numbers
 

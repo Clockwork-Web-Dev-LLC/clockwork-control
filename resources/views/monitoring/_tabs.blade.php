@@ -1,6 +1,7 @@
 @php
     $tabs = [
         'index' => ['route' => 'monitoring.index', 'label' => 'Uptime Activity', 'icon' => 'fa-wave-square'],
+        'indexability' => ['route' => 'monitoring.indexability', 'label' => 'Search indexability', 'icon' => 'fa-magnifying-glass'],
         'settings' => ['route' => 'monitoring.settings', 'label' => 'Settings', 'icon' => 'fa-gear'],
     ];
 @endphp

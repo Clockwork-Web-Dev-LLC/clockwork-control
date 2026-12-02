@@ -1225,6 +1225,7 @@
                     </h2>
                     <p class="text-xs text-[var(--color-ink-soft)] mt-0.5">
                         Red = production site blocking search engines · Gray = staging environment protected from search.
+                        <a href="{{ route('monitoring.indexability') }}" @click.stop class="text-[var(--color-primary-600)] hover:underline whitespace-nowrap">Every site's status</a>
                     </p>
                 </div>
                 <div class="flex items-center gap-3">

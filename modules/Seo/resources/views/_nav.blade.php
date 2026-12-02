@@ -1,6 +1,5 @@
 @php
     $seoTabs = [
-        ['label' => 'Overview', 'icon' => 'fa-magnifying-glass-chart', 'url' => route('seo.index'), 'active' => request()->routeIs('seo.index')],
         ['label' => 'Clients', 'icon' => 'fa-users', 'url' => route('seo.clients.index'), 'active' => request()->routeIs('seo.clients.*', 'seo.sites.*')],
     ];
     if (auth()->user()?->isAdmin()) {

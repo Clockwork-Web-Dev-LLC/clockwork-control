@@ -206,7 +206,7 @@ class SeoServiceProvider extends ModuleServiceProvider
             new NavItem(
                 label: 'SEO',
                 icon: 'fa-solid fa-magnifying-glass-chart',
-                route: 'seo.index',
+                route: 'seo.clients.index',
             ),
         ];
     }
