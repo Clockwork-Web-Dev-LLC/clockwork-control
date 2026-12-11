@@ -18,6 +18,8 @@ final class ReportSections
         'uptime' => 'Uptime',
         'performance' => 'Speed & performance',
         'traffic' => 'Traffic',
+        'seo' => 'SEO',
+        'analytics' => 'Google Analytics',
         'forms' => 'Contact forms',
         'backups' => 'Backups',
         'work_log' => 'Work log',
@@ -51,6 +53,10 @@ final class ReportSections
             // Only backups we actually saw recently; "none found", "stopped",
             // "couldn't check", implausibly small database backups and a
             // failing relay are for the operator, never the client.
+            // Only sites with an SEO profile and synced data; a site without
+            // one simply has no SEO or Analytics section.
+            'seo' => isset($data['seo']) && ($data['seo']['status'] ?? null) === 'ok',
+            'analytics' => isset($data['analytics']) && ($data['analytics']['status'] ?? null) === 'ok',
             'backups' => isset($data['backups']) && ! empty($data['backups']['verified']),
             'work_log' => isset($data['work_log']) && ! empty($data['work_log']['entries']),
         ];
@@ -95,6 +101,12 @@ final class ReportSections
                 default => "the uptime probe doesn't check this site",
             },
             'performance' => 'no speed test ran in this period',
+            'seo' => ($section['status'] ?? null) === 'not_set_up'
+                ? 'this site has no SEO profile with a Search Console property or tracked keywords'
+                : 'no Search Console data or keyword checks are stored for this month yet',
+            'analytics' => ($section['status'] ?? null) === 'not_set_up'
+                ? 'this site has no SEO profile with a GA4 property'
+                : 'no GA4 data is stored for this month yet',
             'traffic' => ReportPhrases::trafficProblem($section) ?? 'no traffic was recorded for this period',
             'forms' => self::hasCurrentFormsData($data)
                 ? 'no form tests ran in this period'

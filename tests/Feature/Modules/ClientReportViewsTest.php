@@ -121,7 +121,7 @@ describe('which sections the client sees', function () {
 
         expect(ReportSections::visibility($data))->toBe([
             'updates' => true, 'uptime' => false, 'security' => true, 'performance' => false,
-            'traffic' => false, 'forms' => false, 'backups' => false, 'work_log' => false,
+            'traffic' => false, 'forms' => false, 'seo' => false, 'analytics' => false, 'backups' => false, 'work_log' => false,
         ])->and(ReportSections::hiddenNotes($data))->toBe([
             'uptime' => "Uptime hidden from the client: the uptime probe hasn't checked the site since 2026-09-12.",
             'performance' => 'Speed & performance hidden from the client: no speed test ran in this period.',

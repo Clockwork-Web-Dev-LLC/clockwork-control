@@ -318,6 +318,8 @@
         </td></tr>
     @endif
 
+    @include('client-reports::emails._search-sections')
+
     {{-- Contact forms --}}
     @if ($showForms)
         <tr><td style="padding:28px 32px 0 32px;">

@@ -69,6 +69,16 @@ class ClientReportTemplate extends Model
             'description' => 'Visits, page and file requests served, and data transferred (when the host reports it).',
             'icon' => 'fa-chart-line',
         ],
+        'seo' => [
+            'label' => 'SEO',
+            'description' => 'Google Search clicks, impressions and average position against last month, the top search queries, and where tracked keywords rank. Shown for sites with an SEO profile.',
+            'icon' => 'fa-magnifying-glass-chart',
+        ],
+        'analytics' => [
+            'label' => 'Google Analytics',
+            'description' => 'A 12-month sessions chart, sessions by channel, organic and AI assistant visits, key events and the top pages. Shown for sites with a GA4 property on their SEO profile.',
+            'icon' => 'fa-chart-column',
+        ],
         'backups' => [
             'label' => 'Backups & Snapshots',
             'description' => 'Backups recorded from the site\'s own backup source: where they are stored and the last 10 days of the period.',

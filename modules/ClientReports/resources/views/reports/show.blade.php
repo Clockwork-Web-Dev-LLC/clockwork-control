@@ -532,6 +532,8 @@
             @include('client-reports::reports._hidden-note', ['note' => $hiddenNotes['traffic']])
         @endif
 
+        @include('client-reports::reports._search-sections')
+
         {{-- Section: Contact forms. Same rule and wording as the email. --}}
         @if ($sections['forms'])
             <div class="space-y-4">
