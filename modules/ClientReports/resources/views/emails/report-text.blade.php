@@ -156,6 +156,10 @@ ADDITIONAL WORK THIS MONTH
 {!! $branding['footer_text'] !!}
 @endif
 
+@if (! empty($pdfUrl))
+View or download this report as a PDF: {!! $pdfUrl !!}
+
+@endif
 Questions about anything in this report? Just reply to this email{!! $branding['support_email'] !== '' ? ' or write to '.$branding['support_email'] : '' !!}.
 
 — The {!! $branding['company_name'] !!} team

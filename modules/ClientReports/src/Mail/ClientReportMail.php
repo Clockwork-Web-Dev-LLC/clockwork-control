@@ -74,6 +74,9 @@ class ClientReportMail extends Mailable
                 'greetingName' => $this->greetingName(),
                 'domain' => $this->domain(),
                 'updateRows' => $this->updateRows(),
+                // The report's public page, which the client can open in a
+                // browser and save as a PDF. Null when the report has no token.
+                'pdfUrl' => $this->pdfUrl(),
             ],
         );
     }
@@ -196,5 +199,13 @@ class ClientReportMail extends Mailable
     protected function logoBytes(): ?string
     {
         return BrandLogo::bytes($this->branding()['logo_url']);
+    }
+
+    /** The report's public page (it prints to PDF), or null without a public token. */
+    public function pdfUrl(): ?string
+    {
+        $token = (string) ($this->report->public_token ?? '');
+
+        return $token === '' ? null : route('client-reports.public', ['token' => $token]);
     }
 }

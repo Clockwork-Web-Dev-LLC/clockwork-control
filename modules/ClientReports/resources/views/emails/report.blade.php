@@ -2,7 +2,8 @@
     /*
      * Self-contained monthly client report email. Table layout + inline styles only
      * (Gmail/Outlook ignore <style> blocks and flex/grid). No links out of the email
-     * except the support mailto — the client can't reach Control.
+     * except the support mailto and the "View or download as PDF" button, which
+     * opens the report's public page (token-protected, no login).
      */
     $primary = $branding['primary_color'];
     $accent = $branding['accent_color'];
@@ -389,6 +390,17 @@
 
     @if ($branding['footer_text'] !== '')
         <tr><td style="padding:24px 32px 0 32px; font-size:13px; line-height:1.6; color:#334155;">{!! nl2br(e($branding['footer_text'])) !!}</td></tr>
+    @endif
+
+    @if (! empty($pdfUrl))
+        {{-- The full report as a page the client can save as a PDF. --}}
+        <tr><td align="center" style="padding:28px 32px 0 32px;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+                <td align="center" style="background:{{ $primary }}; border-radius:8px;">
+                    <a href="{{ $pdfUrl }}" style="display:inline-block; padding:12px 22px; font-size:14px; font-weight:700; color:#ffffff; text-decoration:none;">View or download as PDF</a>
+                </td>
+            </tr></table>
+        </td></tr>
     @endif
 
     {{-- Sign-off --}}
