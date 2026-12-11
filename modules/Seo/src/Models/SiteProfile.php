@@ -3,6 +3,7 @@
 namespace Modules\Seo\Models;
 
 use App\Models\Site;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -12,6 +13,11 @@ use Modules\Seo\Casts\DateOnly;
  * Per-site SEO settings: which GSC and GA4 properties to sync, brand terms,
  * key events and the report notes the monthly report follows. No relation is
  * added to core Site; module code queries this model directly.
+ *
+ * A profile is what makes the nightly Google sync run for a site. Only a
+ * profile with is_seo_client set is an SEO client: the rest exist so a
+ * care-plan site's client report can show Google data, and are left off the
+ * SEO client list and out of the paid DataForSEO jobs.
  *
  * @property int $id
  * @property int $site_id
@@ -26,6 +32,7 @@ use Modules\Seo\Casts\DateOnly;
  * @property bool $compare_yoy
  * @property ?string $report_notes
  * @property bool $is_enabled
+ * @property bool $is_seo_client
  * @property ?Carbon $history_starts_on
  * @property ?Carbon $last_gsc_synced_at
  * @property ?Carbon $last_ga4_synced_at
@@ -45,6 +52,9 @@ class SiteProfile extends Model
 
     protected $table = 'seo_site_profiles';
 
+    /** Matches the column default, so a profile that isn't saved yet reads the same. */
+    protected $attributes = ['is_seo_client' => true];
+
     protected $fillable = [
         'site_id',
         'gsc_site_url',
@@ -61,6 +71,7 @@ class SiteProfile extends Model
         'market_language_code',
         'market_city',
         'is_enabled',
+        'is_seo_client',
         'history_starts_on',
         'last_gsc_synced_at',
         'last_ga4_synced_at',
@@ -75,6 +86,7 @@ class SiteProfile extends Model
             'key_events' => 'array',
             'compare_yoy' => 'boolean',
             'is_enabled' => 'boolean',
+            'is_seo_client' => 'boolean',
             'history_starts_on' => DateOnly::class,
             'competitors' => 'array',
             'last_gsc_synced_at' => 'datetime',
@@ -86,6 +98,16 @@ class SiteProfile extends Model
     public function site(): BelongsTo
     {
         return $this->belongsTo(Site::class);
+    }
+
+    /**
+     * Profiles that are SEO clients, not ones that only feed client reports.
+     *
+     * @param  Builder<self>  $query
+     */
+    public function scopeSeoClients(Builder $query): void
+    {
+        $query->where('is_seo_client', true);
     }
 
     /** @return list<string> */

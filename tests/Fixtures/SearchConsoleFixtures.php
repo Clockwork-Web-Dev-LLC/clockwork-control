@@ -4,6 +4,7 @@ namespace Tests\Fixtures;
 
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Modules\Seo\Google\AnalyticsAdminClient;
 use Modules\Seo\Google\AnalyticsDataClient;
 use Modules\Seo\Google\GoogleOAuth;
 use Modules\Seo\Google\SearchConsoleClient;
@@ -94,6 +95,30 @@ final class SearchConsoleFixtures
      * closure as $scale to change the numbers between two runs: Http::fake()
      * keeps the first matching stub, so faking twice doesn't replace it.
      */
+    /**
+     * An Analytics Admin accountSummaries.list answer: one account holding the given properties.
+     *
+     * @param  array<int|string, string>  $properties  GA4 property ID => display name
+     * @return array<string, mixed>
+     */
+    public static function accountSummaries(array $properties, string $account = 'Example Agency', ?string $nextPageToken = null): array
+    {
+        $summaries = [];
+        foreach ($properties as $id => $name) {
+            $summaries[] = ['property' => 'properties/'.$id, 'displayName' => $name, 'propertyType' => 'PROPERTY_TYPE_ORDINARY', 'parent' => 'accounts/100'];
+        }
+
+        return array_filter([
+            'accountSummaries' => [[
+                'name' => 'accountSummaries/100',
+                'account' => 'accounts/100',
+                'displayName' => $account,
+                'propertySummaries' => $summaries,
+            ]],
+            'nextPageToken' => $nextPageToken,
+        ]);
+    }
+
     public static function fakeGoogle(int|\Closure $scale = 1, ?callable $gscOverride = null, ?callable $ga4Override = null): void
     {
         Http::fake(function (Request $request) use ($scale, $gscOverride, $ga4Override) {
@@ -105,6 +130,9 @@ final class SearchConsoleFixtures
             }
             if ($url === SearchConsoleClient::BASE_URL.'/sites') {
                 return Http::response(self::sites('https://www.acme.com/', 'https://www.beta.com/'));
+            }
+            if (str_starts_with($url, AnalyticsAdminClient::BASE_URL.'/accountSummaries')) {
+                return Http::response(self::accountSummaries(['123456' => 'Acme Corp website']));
             }
             if (str_starts_with($url, SearchConsoleClient::BASE_URL.'/sites/')) {
                 if ($gscOverride && ($override = $gscOverride($request)) !== null) {

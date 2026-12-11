@@ -138,7 +138,7 @@ it('leaves both sections out for a site with no SEO profile', function () {
     expect($data['seo'])->toBe(['status' => 'not_set_up'])
         ->and($data['analytics'])->toBe(['status' => 'not_set_up'])
         ->and(ReportSections::visibility($data))->toMatchArray(['seo' => false, 'analytics' => false])
-        ->and(ReportSections::hiddenNotes($data)['seo'])->toContain('no SEO profile');
+        ->and(ReportSections::hiddenNotes($data)['seo'])->toContain('no Search Console property under Google data');
 });
 
 it('hides a month that has not synced instead of showing zeros', function () {
@@ -205,4 +205,3 @@ it('formats changes, positions and the chart bars', function () {
             ['month' => '2026-11', 'label' => 'Nov', 'value' => null, 'height' => null],
         ]);
 });
-

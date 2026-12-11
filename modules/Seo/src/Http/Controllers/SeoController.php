@@ -33,7 +33,8 @@ class SeoController extends Controller
             'disabled' => $sites->count() - $monitored->count(),
         ];
 
-        $profiles = SiteProfile::query()->whereIn('site_id', $sites->pluck('id'))->get()->keyBy('site_id');
+        // Sites that only sync Google data for their client report aren't SEO clients.
+        $profiles = SiteProfile::query()->seoClients()->whereIn('site_id', $sites->pluck('id'))->get()->keyBy('site_id');
         $connection = GoogleConnection::current();
 
         return view('seo::index', [

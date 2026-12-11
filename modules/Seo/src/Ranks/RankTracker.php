@@ -50,7 +50,7 @@ class RankTracker
             ->where('is_active', true)
             ->where(fn ($q) => $q->whereNull('last_posted_on')->orWhere('last_posted_on', '<', $cutoff))
             // Only clients whose SEO profile is switched on.
-            ->whereIn('site_id', SiteProfile::query()->where('is_enabled', true)->select('site_id'))
+            ->whereIn('site_id', SiteProfile::query()->seoClients()->where('is_enabled', true)->select('site_id'))
             ->when($siteId !== null, fn ($q) => $q->where('site_id', $siteId))
             ->orderBy('site_id')
             ->orderBy('id')

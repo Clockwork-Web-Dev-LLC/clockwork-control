@@ -86,6 +86,9 @@
                                         <i class="fa-solid fa-play"></i>Run
                                     </button>
                                 </form>
+                                <a href="{{ route('client-reports.sites.google-data', $s->site) }}" class="cr-btn" title="Search Console and Google Analytics data for this site's report">
+                                    <i class="fa-solid fa-chart-line"></i>Google data
+                                </a>
                                 @if (auth()->user()?->isAdmin())
                                 <a href="{{ route('client-reports.schedules.edit', $s) }}" class="cr-btn" title="Edit schedule">
                                     <i class="fa-solid fa-pen-to-square"></i>Edit

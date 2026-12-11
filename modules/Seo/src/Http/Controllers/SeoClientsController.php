@@ -22,8 +22,10 @@ use Modules\Seo\Setup\SetupChecklist;
 use Modules\Seo\Support\GscDates;
 
 /**
- * SEO clients: the sites that have an SEO profile. One page to see them
- * all, and one form to add a new one from nothing but a domain.
+ * SEO clients: the sites whose SEO profile is marked as one. One page to see
+ * them all, and one form to add a new one from nothing but a domain. A site
+ * that only syncs Google data for its client report has a profile too, but
+ * isn't listed here until it is added as a client.
  *
  * Adding a client does not need the site to be on a server Control manages
  * or to run WordPress: a site that isn't in Control yet is created as a
@@ -44,6 +46,7 @@ class SeoClientsController extends Controller
     public function index(SetupChecklist $checklist): View
     {
         $profiles = SiteProfile::query()
+            ->seoClients()
             ->with('site.client')
             ->get()
             ->filter(fn (SiteProfile $p) => $p->site !== null)
@@ -90,7 +93,7 @@ class SeoClientsController extends Controller
             // Sites already in Control that aren't SEO clients yet.
             'existingSites' => Site::query()
                 ->where('is_inactive', false)
-                ->whereNotIn('id', SiteProfile::query()->select('site_id'))
+                ->whereNotIn('id', SiteProfile::query()->seoClients()->select('site_id'))
                 ->orderBy('domain')
                 ->get(['id', 'domain']),
             'clients' => $this->clientsEnabled($modules)
@@ -130,9 +133,21 @@ class SeoClientsController extends Controller
 
         $site = Site::query()->whereIn('domain', [$domain, 'www.'.$domain])->orderBy('is_inactive')->first();
 
-        if ($site !== null && SiteProfile::query()->where('site_id', $site->id)->exists()) {
+        $existing = $site !== null ? SiteProfile::query()->where('site_id', $site->id)->first() : null;
+
+        if ($existing !== null && $existing->is_seo_client) {
             return redirect()->route('seo.sites.profile', $site)
                 ->with('warning', "{$site->domain} is already an SEO client. This is its profile.");
+        }
+
+        // The site already syncs Google data for its client report: keep
+        // that profile and its history, and only put it on the client list.
+        if ($existing !== null) {
+            $profiles->setSeoClient($existing, true);
+            $audit->page(AuditLog::PROFILE_UPDATED, $request->user(), $site->domain, "Added {$site->domain} as an SEO client. It already synced Google data for its client report, so its history was kept.", AuditLog::diff(['is_seo_client' => false], ['is_seo_client' => true]));
+
+            return redirect()->route('seo.sites.profile', $site)
+                ->with('status', "{$site->domain} is now an SEO client. It already synced Google data for its client report, so its properties and history were kept. Check the rest of its profile here.");
         }
 
         $created = false;

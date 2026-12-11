@@ -26,7 +26,7 @@ class SnapshotBacklinks extends Command
             return self::FAILURE;
         }
 
-        $profiles = SiteProfile::query()->with('site')->where('is_enabled', true)->get()
+        $profiles = SiteProfile::query()->seoClients()->with('site')->where('is_enabled', true)->get()
             ->filter(fn (SiteProfile $p) => $p->site !== null && ! $p->site->is_inactive)
             ->when($this->option('site'), fn ($c) => $c->filter(fn (SiteProfile $p) => (string) $p->site_id === (string) $this->option('site') || $p->site->domain === $this->option('site')));
 

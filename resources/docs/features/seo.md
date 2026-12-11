@@ -2,13 +2,13 @@
 title: SEO module
 section: Features
 order: 67
-updated: 2026-11-25
+updated: 2026-12-11
 author: Aaron Reimann
 tags: [seo, indexability, search-console, ga4, modules]
 tracks: [modules/Seo/**]
 ---
 
-> Packaged as `modules/Seo` (module id `seo`). It's the home for SEO tooling in Clockwork Control. It does two things: it shows the indexability of every monitored site, and it syncs Search Console and GA4 data for SEO clients every night so the monthly report's numbers come from Control instead of from Chrome.
+> Packaged as `modules/Seo` (module id `seo`). It's the home for SEO tooling in Clockwork Control. It does two things: it shows the indexability of every monitored site, and it syncs Search Console and GA4 data every night, for SEO clients and for any other site whose client report shows Google data, so report numbers come from Control instead of from Chrome.
 
 ## What you get
 
@@ -41,9 +41,9 @@ Reconnect only when needed: Google keeps at most 100 refresh tokens per account 
 
 ### Adding and viewing clients
 
-**SEO → Clients** (`/seo/clients`) is the list of SEO clients: every site that has an SEO profile, with its status, Google clicks for the last complete month, the change from the month before, and when it last synced. A month with no stored data shows a dash, never 0.
+**SEO → Clients** (`/seo/clients`) is the list of SEO clients: every site whose SEO profile is marked as an SEO client (see [SEO clients and report-only sites](#seo-clients-and-report-only-sites)), with its status, Google clicks for the last complete month, the change from the month before, and when it last synced. A month with no stored data shows a dash, never 0.
 
-**Add client** (admins only) needs only a domain. If the site is already in Control it is reused. If not, it is added as a plain monitored site (host "custom", not WordPress), so a client on any host or platform can be tracked. On the form:
+**Add client** (admins only) needs only a domain. If the site is already in Control it is reused. If it already syncs Google data for its client report, it is put on the client list as it is: its properties and stored history are kept, and nothing is re-pulled. If not, it is added as a plain monitored site (host "custom", not WordPress), so a client on any host or platform can be tracked. On the form:
 
 - **Search Console property**: leave on Automatic and Control picks the property the connected Google account can see for that domain, trying `https://www.`, `https://`, then the `sc-domain:` form. If none is visible, the client is saved without one; share the property with the connected account and choose it on the profile.
 - **GA4 property ID**, **brand terms** and **compare with last year**: optional, same meaning as on the profile.
@@ -53,12 +53,41 @@ Saving queues the 16-month backfill when a property is set and Google is connect
 
 Until setup is finished the page shows a **Getting started** checklist: add a Google OAuth client, connect Google, add a DataForSEO login (optional), add a first client, turn on Claude access (optional). It reads local state only.
 
+### SEO clients and report-only sites
+
+A site's SEO profile (`seo_site_profiles`) is what makes the nightly Google sync run for it. Being an **SEO client** is a separate switch on that profile, `is_seo_client`:
+
+| | SEO client | Report-only site |
+|---|---|---|
+| How it is made | **SEO → Clients → Add client**, or saving the profile page of a site that has no profile | **Client Reports → Scheduling → Google data** on a site (see [Client reports](/docs/features/client-reports)) |
+| Nightly Search Console and GA4 sync | Yes | Yes, the same sync |
+| SEO and Google Analytics sections in its client report | Yes | Yes, identical |
+| Listed on **SEO → Clients**, counted in the setup checklist, listed by Claude's `seo_list_sites` | Yes | No |
+| **Numbers / Profile** links on the `/seo` overview | Yes | No, it shows **Set up** |
+| Rank tracking, AI visibility, site audits, backlink and ranking-keyword snapshots (paid DataForSEO jobs) | Yes | Never |
+
+There is one Google connection and one sync for both kinds. Nothing else about the profile differs.
+
+- **Making a report-only site an SEO client:** add it on **SEO → Clients → Add client**, or press **Make it an SEO client** on its profile page (which says "Not an SEO client" at the top). Only the switch changes; its properties and history stay.
+- **Removing a site from SEO:** press **Remove from SEO clients** on its profile page. Nothing is deleted and it keeps syncing for its client report. Its tracked keywords, AI prompts and past audits stay stored, but no new paid checks run until it is added again.
+- Both are admin-only, are written to the audit log, and never queue a re-pull.
+- Saving the profile page of a report-only site leaves it report-only.
+
+Existing profiles all became SEO clients when the column was added (it defaults to true). To take sites that were added as SEO clients by mistake back off the list in one go:
+
+```bash
+php artisan clockwork:seo-mark-report-only 12 15 23 --dry-run
+php artisan clockwork:seo-mark-report-only 12 15 23
+```
+
+It takes Control site IDs, changes only the switch, and exits failed if an ID has no profile.
+
 ### Per-site profiles
 
-Each SEO client gets a profile at `/seo/sites/{site}/profile` (any active user):
+Each site with Google data has a profile at `/seo/sites/{site}/profile` (any active user):
 
 - **Search Console property**, picked from the list the connection sees (with its access level). Keep the URL-prefix property the monthly reports already use; the connected account often can't read the `sc-domain:` property. **Refresh list** queues a new `sites.list`.
-- **GA4 property ID** (GA4 Admin → Property details), and a checkbox when the property has a custom primary channel group.
+- **GA4 property ID** (GA4 Admin → Property details), and a checkbox when the property has a custom primary channel group. When the Google Analytics Admin API is enabled in the Google Cloud project, the field suggests the GA4 properties the connected account can see, by name; the ID can always be typed.
 - **Brand terms** (comma separated). Queries containing any of them are left out of the non-branded numbers. The preview shows which of last month's top queries count as branded.
 - **Key events** (default `generate_lead`, `form_submit`, `contact_link_click`), the seasonal YoY toggle, the keyword market, and **report notes** (tone, angle, things to avoid). Report notes can only be edited on this page.
 - **AI impressions** from Search Console's Generative AI report, which has no API: type the month's number, or mark it "not available". It's never stored as 0.
@@ -67,7 +96,7 @@ Saving a new profile pulls 16 months of history in the background. Changing a pr
 
 ### The nightly sync
 
-`clockwork:seo-sync-google` runs at **08:10 UTC** (after midnight Pacific, when Search Console's day has closed), one site at a time:
+`clockwork:seo-sync-google` runs at **08:10 UTC** (after midnight Pacific, when Search Console's day has closed), one site at a time, for every enabled profile, SEO client or report-only. It first refreshes the stored property lists (`seo_google_properties`): Search Console properties from `sites.list`, and GA4 properties from the Analytics Admin API's `accountSummaries.list`. The GA4 list is optional: if the Admin API is not enabled or the call fails, the sync carries on, the last stored list is kept, and GA4 property IDs are typed by hand.
 
 - **Search Console:** daily site totals (all and non-branded), re-pulling the last 5 days because late data keeps filling in; and page, query and page×query rows per calendar month until the month is **final** (month end + 5 days, set on SEO → Settings).
 - **GA4:** daily channel and AI-referral rows for charts, and month figures from a request for the whole calendar month. GA4 counts sessions approximately and a session crossing midnight counts on both days, so summed days never equal the month figure in GA4.
@@ -205,7 +234,7 @@ Control checks where a client ranks on Google for a list of tracked keywords, us
 - **Not found is not zero**: a check where the site is not within the depth looked at is stored with an empty position. A day with no check has no row at all.
 - **Schedule**: `clockwork:seo-track-ranks` runs every hour at :20. Each run stores finished checks, then queues every keyword that is due. A keyword is due when its last check is older than the chosen interval, so a missed run catches up by itself. A day that was never checked cannot be bought later.
 - **Cost**: a check costs about $0.0006 for the first ten results and $0.00045 for each further ten, so $0.0015 at the top 30 and $0.00465 at the top 100. The defaults are weekly at the top 30. Spend goes through the rank tracking cap on **SEO → Settings**; when the cap is reached nothing is queued and the keywords stay due.
-- **Only for clients that are switched on**: keywords of a client whose SEO profile is disabled are not checked.
+- **Only for SEO clients that are switched on**: keywords of a site whose SEO profile is disabled, or that is not an SEO client, are not checked.
 
 ### Using it
 
@@ -398,5 +427,7 @@ Control can read a live page on a client's site and report what it says about it
 The same numbers are available to Claude through `seo_` tools: list sites, month numbers, daily series, page and query rows, keyword metrics, rankings and rank history, plus a few that record or change things. `seo_month_numbers` returns exactly what the site page shows, so the two can't disagree. See [Claude access (MCP)](/docs/features/claude-access) for setup and the full list. It works from claude.ai and Cowork once an admin turns it on at **Settings → Claude access** and Control has a public address for it, and from Claude Code on the Control host.
 
 ## Adding to it
+
+A query that means "the SEO clients" must use `SiteProfile::query()->seoClients()`: a profile alone only means the site syncs Google data. Anything that spends DataForSEO money on a schedule must be limited to SEO clients (`tests/Feature/Seo/SeoClientFlagTest.php` checks the crawler and the rank tracker).
 
 New SEO features go in `modules/Seo/`: controllers in `src/Http/Controllers/`, Google clients in `src/Google/`, services in `src/Services/`, views under the `seo::` namespace, migrations in `database/migrations/`, and routes in `routes/web.php`, which load only while the module is enabled. Pages and reports read the `seo_*` tables, never the Google APIs.

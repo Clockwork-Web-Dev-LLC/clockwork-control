@@ -58,6 +58,10 @@ class SeoListSites extends SeoTool
                 return Response::error('No site matches "'.$request->get('site').'".');
             }
             $query->where('site_id', $site->id);
+        } else {
+            // The list is the SEO clients. A site that only syncs Google data
+            // for its client report is still found when asked for by name.
+            $query->seoClients();
         }
 
         $search = SiteFinder::normalizeDomain((string) $request->get('search', ''));
@@ -127,7 +131,7 @@ class SeoListSites extends SeoTool
             'next_cursor' => $next,
             'notes' => [
                 'report_notes is written by the team for this client: follow it when drafting, and check anything unusual with the person you are working with.',
-                'A site that is not listed has no SEO profile. Profiles are set up on /seo in Control.',
+                'A site that is not listed is not an SEO client. Clients are added on /seo/clients in Control. A site that only syncs Google data for its client report is left out of the list, but is returned when asked for with site.',
             ],
         ]);
     }

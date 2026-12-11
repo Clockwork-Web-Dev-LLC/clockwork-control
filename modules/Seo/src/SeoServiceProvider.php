@@ -7,6 +7,7 @@ use Illuminate\Console\Scheduling\Schedule;
 use Modules\Core\ModuleManifest;
 use Modules\Core\ModuleServiceProvider;
 use Modules\Core\NavItem;
+use Modules\Seo\Console\MarkReportOnlySites;
 use Modules\Seo\Console\RunSiteAudits;
 use Modules\Seo\Console\SnapshotBacklinks;
 use Modules\Seo\Console\SnapshotDomains;
@@ -77,7 +78,7 @@ class SeoServiceProvider extends ModuleServiceProvider
             $this->loadRoutesFrom(__DIR__.'/../routes/web.php');
         }
 
-        $this->commands([SyncGoogleData::class, TrackRanks::class, SnapshotDomains::class, RunSiteAudits::class, SnapshotBacklinks::class, TrackAiVisibility::class]);
+        $this->commands([SyncGoogleData::class, MarkReportOnlySites::class, TrackRanks::class, SnapshotDomains::class, RunSiteAudits::class, SnapshotBacklinks::class, TrackAiVisibility::class]);
     }
 
     /**
@@ -110,7 +111,7 @@ class SeoServiceProvider extends ModuleServiceProvider
             ->withoutOverlapping(120)
             ->onOneServer()
             ->runInBackground()
-            ->when(fn () => app(DataForSeoClient::class)->isConfigured() && SiteProfile::query()->where('is_enabled', true)->exists());
+            ->when(fn () => app(DataForSeoClient::class)->isConfigured() && SiteProfile::query()->seoClients()->where('is_enabled', true)->exists());
 
         // Site audits: store finished crawls and start the due ones.
         $schedule->command('clockwork:seo-site-audit')
@@ -118,7 +119,7 @@ class SeoServiceProvider extends ModuleServiceProvider
             ->withoutOverlapping(55)
             ->onOneServer()
             ->runInBackground()
-            ->when(fn () => app(DataForSeoClient::class)->isConfigured() && SiteProfile::query()->where('is_enabled', true)->exists());
+            ->when(fn () => app(DataForSeoClient::class)->isConfigured() && SiteProfile::query()->seoClients()->where('is_enabled', true)->exists());
 
         // Ranking-keyword counts for clients and their competitors, on the
         // 6th so the provider's monthly refresh has landed.
@@ -127,7 +128,7 @@ class SeoServiceProvider extends ModuleServiceProvider
             ->withoutOverlapping(120)
             ->onOneServer()
             ->runInBackground()
-            ->when(fn () => app(DataForSeoClient::class)->isConfigured() && SiteProfile::query()->where('is_enabled', true)->exists());
+            ->when(fn () => app(DataForSeoClient::class)->isConfigured() && SiteProfile::query()->seoClients()->where('is_enabled', true)->exists());
 
         // Rank tracking: store finished checks and queue the due ones. Hourly
         // so a slow queue or a missed run catches up the same day.

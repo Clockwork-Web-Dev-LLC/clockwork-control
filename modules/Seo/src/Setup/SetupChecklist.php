@@ -71,7 +71,7 @@ class SetupChecklist
             'key' => 'first_client',
             'title' => 'Add your first client',
             'detail' => 'A domain is enough. Control finds its Search Console property and pulls 16 months of history.',
-            'done' => SiteProfile::query()->exists(),
+            'done' => SiteProfile::query()->seoClients()->exists(),
             'optional' => false,
             'admin' => false,
             'url' => route('seo.clients.create'),

@@ -21,6 +21,9 @@ use Modules\Seo\Services\SearchRows;
  * the SEO module stores whole months. Each carries a status: 'ok' when there
  * is something true to show, 'not_set_up' when the site has no SEO profile
  * (or the SEO module is off), 'no_data' when the month hasn't synced.
+ *
+ * Any enabled profile counts, whether the site is an SEO client or only has
+ * Google data set for its report: is_seo_client is deliberately not read here.
  */
 class SearchReportSections
 {
