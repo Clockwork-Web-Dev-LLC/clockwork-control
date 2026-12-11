@@ -241,6 +241,12 @@ class ClientReportCompiler
         if ($shouldInclude('traffic')) {
             $data['traffic'] = $this->compileTraffic($site, $start, $end);
         }
+        if ($shouldInclude('seo')) {
+            $data['seo'] = app(SearchReportSections::class)->seo($site, $periodStart, $periodEnd);
+        }
+        if ($shouldInclude('analytics')) {
+            $data['analytics'] = app(SearchReportSections::class)->analytics($site, $periodStart);
+        }
         if ($shouldInclude('backups')) {
             $data['backups'] = $this->compileBackups($site, $start, $end, $joinedAt);
         }

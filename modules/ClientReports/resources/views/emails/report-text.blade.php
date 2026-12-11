@@ -111,6 +111,29 @@ Requests served: {!! number_format((int) ($traffic['total_requests'] ?? 0)) !!}
 Data transferred: {!! \Modules\ClientReports\Support\ReportPhrases::bandwidth($traffic['bandwidth_mb']) !!}
 @endif
 @endif
+@php($fmt = \Modules\ClientReports\Support\SearchReportFormat::class)
+@if ($sections['seo'])
+
+SEO ({!! $fmt::month($data['seo']['month'] ?? null, 'F Y') !!})
+@if (! empty($data['seo']['has_search']))
+Clicks from Google: {!! $fmt::number($data['seo']['clicks']['value']) !!}
+Times shown in Google: {!! $fmt::number($data['seo']['impressions']['value']) !!}
+Average position: {!! $fmt::number($data['seo']['position']['value'], 1) !!}
+@endif
+@foreach ($data['seo']['keywords']['rows'] ?? [] as $row)
+- {!! $row['keyword'] !!}: {!! $fmt::position($row['position']) !!} ({!! $fmt::keywordMove($row)['text'] !!})
+@endforeach
+@endif
+@if ($sections['analytics'])
+
+GOOGLE ANALYTICS ({!! $fmt::month($data['analytics']['month'] ?? null, 'F Y') !!})
+Visits: {!! $fmt::number($data['analytics']['sessions']['value'] ?? null) !!}
+Visits from Google Search: {!! $fmt::number($data['analytics']['organic_sessions']['value']) !!}
+Visits from AI assistants: {!! $fmt::number($data['analytics']['ai_assistant_sessions']['value']) !!}
+@foreach ($data['analytics']['key_events'] ?? [] as $e)
+{!! $fmt::eventLabel($e['event']) !!}: {!! $fmt::number($e['value']) !!}
+@endforeach
+@endif
 @if ($sections['forms'])
 
 CONTACT FORMS
