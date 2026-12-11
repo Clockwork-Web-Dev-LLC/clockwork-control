@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.1] - 2026-12-11
+
+### Added
+- **Client reports: SEO and Google Analytics sections.** Two new template sections read the SEO module's stored data for the month a report covers. SEO shows Search Console clicks, impressions, click rate and average position against last month, the top searches, and tracked keyword positions with their movement. Google Analytics shows a 12-month chart of visits from Google Search, visits by channel, AI assistant visits, key events and the top pages. Each section shows only for a site with an enabled SEO profile and synced data. Existing templates are unchanged: tick the new sections on a template to use them. No migrations.
+
 ## [1.13.0] - 2026-12-01
 
 ### Upgrade notes
