@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.3] - 2026-12-11
+
 ### Upgrade notes
 1. **Run migrations** (`php artisan migrate --force`). One new column, `seo_site_profiles.is_seo_client` (default true, so every existing profile stays an SEO client).
 2. To take care-plan sites that were added as SEO clients only for their report's Google data back off the SEO client list, run `php artisan clockwork:seo-mark-report-only <site IDs> --dry-run`, then again without `--dry-run`. Nothing is deleted and they keep syncing.
