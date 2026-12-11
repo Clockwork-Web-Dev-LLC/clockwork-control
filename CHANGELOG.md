@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.4] - 2026-12-11
+
+### Fixed
+- Restores `config/clockwork.php`, which the 1.13.3 release commit emptied by mistake. No migrations.
+
 ## [1.13.3] - 2026-12-11
 
 ### Upgrade notes
