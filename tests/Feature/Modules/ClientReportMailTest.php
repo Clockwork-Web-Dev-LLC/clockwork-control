@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Support\Facades\URL;
 use App\Models\Site;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
@@ -51,8 +52,10 @@ beforeEach(function () {
     Http::fake(['brand.example/*' => Http::response('PNGDATA', 200, ['Content-Type' => 'image/png'])]);
 });
 
-it('renders the full report in the email body with no links out', function () {
-    $html = (new ClientReportMail(clientReportMailFixture()))->render();
+it('renders the full report in the email body, linking out only to its PDF page and the support mailto', function () {
+    URL::forceRootUrl('https://control.example.com');
+    $report = clientReportMailFixture();
+    $html = (new ClientReportMail($report))->render();
 
     expect($html)
         ->toContain('Website Care Report')
@@ -66,14 +69,14 @@ it('renders the full report in the email body with no links out', function () {
         ->toContain('40.7 GB')
         ->toContain('Tested Oct 4, 2026')
         ->not->toContain('View Full Report')
-        ->not->toContain('/reports/view/')
+        ->toContain('View or download as PDF')
         ->not->toContain('localhost')
         ->not->toContain('network_plugin_reactivated')
         ->not->toContain('translatepress-multilingual/index.php');
 
-    // Only link in the email is the support mailto.
+    // The only links: the report's public page (it saves as a PDF) and the support mailto.
     preg_match_all('/href="([^"]+)"/', $html, $m);
-    expect($m[1])->toBe(['mailto:support@clockwork.test']);
+    expect($m[1])->toBe(['https://control.example.com/reports/view/'.$report->public_token, 'mailto:support@clockwork.test']);
 });
 
 it('uses the brand purple behind the header so a white logo is visible', function () {
@@ -300,3 +303,12 @@ it('cleans raw action-log summaries', function (string $summary, ?string $target
     ['', 'wp-mail-smtp/wp_mail_smtp.php', 'Wp Mail Smtp'],
     ['', null, 'Software update'],
 ]);
+
+it('gives the PDF link in the plain-text part too', function () {
+    URL::forceRootUrl('https://control.example.com');
+    $report = clientReportMailFixture();
+    $content = (new ClientReportMail($report))->content();
+
+    expect(view($content->text, $content->with)->render())
+        ->toContain('View or download this report as a PDF: https://control.example.com/reports/view/'.$report->public_token);
+});
