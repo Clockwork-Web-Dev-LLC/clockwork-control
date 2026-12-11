@@ -28,6 +28,9 @@ Route::middleware(['web', 'auth', 'active'])->group(function () {
     Route::get('/seo/sites/{site}', [SiteSearchController::class, 'show'])->name('seo.sites.show');
     Route::get('/seo/sites/{site}/profile', [SiteProfileController::class, 'show'])->name('seo.sites.profile');
     Route::put('/seo/sites/{site}/profile', [SiteProfileController::class, 'update'])->middleware('admin')->name('seo.sites.profile.update');
+    // Whether the site is on the SEO client list. Neither deletes anything.
+    Route::post('/seo/sites/{site}/seo-client', [SiteProfileController::class, 'promote'])->middleware('admin')->name('seo.sites.seo-client.store');
+    Route::delete('/seo/sites/{site}/seo-client', [SiteProfileController::class, 'demote'])->middleware('admin')->name('seo.sites.seo-client.destroy');
     Route::post('/seo/sites/{site}/properties/refresh', [SiteProfileController::class, 'refreshProperties'])->middleware('throttle:6,1')->name('seo.sites.properties.refresh');
     Route::post('/seo/sites/{site}/sync', [SiteProfileController::class, 'sync'])->middleware('throttle:6,1')->name('seo.sites.sync');
     Route::post('/seo/sites/{site}/ai-impressions', [AiImpressionsController::class, 'store'])->name('seo.sites.ai-impressions.store');

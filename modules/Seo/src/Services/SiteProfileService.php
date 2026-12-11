@@ -2,6 +2,7 @@
 
 namespace Modules\Seo\Services;
 
+use App\Models\Site;
 use Illuminate\Support\Facades\DB;
 use Modules\Seo\Jobs\SyncSiteGoogleDataJob;
 use Modules\Seo\Models\Annotation;
@@ -20,6 +21,8 @@ use Modules\Seo\Support\GscDates;
  *   non-branded daily totals Search Console still holds. Older stored days
  *   can't be re-pulled, so they keep the old terms and an annotation at the
  *   boundary puts a caveat on comparisons that straddle it.
+ * - Being an SEO client is a flag on the profile, not the profile itself.
+ *   Turning it on or off never touches stored history or the nightly sync.
  */
 class SiteProfileService
 {
@@ -72,6 +75,43 @@ class SiteProfileService
         }
 
         return ['created' => $created, 'gsc_purged' => $gscChanged, 'ga4_purged' => $ga4Changed, 'brand' => $brand];
+    }
+
+    /**
+     * Sets the Google properties a site's client report reads, for a site
+     * that isn't an SEO client: the first save creates a profile that only
+     * syncs Google data. The purge and backfill rules are save()'s.
+     *
+     * @param  array{gsc_site_url: ?string, gsc_permission_level?: ?string, ga4_property_id: ?string, ga4_property_name?: ?string}  $properties
+     * @return array{created: bool, gsc_purged: bool, ga4_purged: bool, brand: ?array{repull_from: string, kept_older_days: int}}
+     */
+    public function saveReportData(Site $site, array $properties, ?int $userId = null): array
+    {
+        $profile = SiteProfile::query()->firstOrNew(['site_id' => $site->id]);
+
+        if (! $profile->exists) {
+            $profile->forceFill(['is_seo_client' => false, 'is_enabled' => true]);
+        }
+
+        return $this->save($profile, $properties, $userId);
+    }
+
+    /**
+     * Makes a site an SEO client, or takes it back off the list. Only the
+     * flag changes: the properties, the stored history and the nightly sync
+     * stay, so its client report keeps its Google data either way.
+     *
+     * @return bool whether the flag changed
+     */
+    public function setSeoClient(SiteProfile $profile, bool $isSeoClient): bool
+    {
+        if ($profile->is_seo_client === $isSeoClient) {
+            return false;
+        }
+
+        $profile->forceFill(['is_seo_client' => $isSeoClient])->save();
+
+        return true;
     }
 
     /**

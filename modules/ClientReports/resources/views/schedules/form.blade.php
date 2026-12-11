@@ -209,5 +209,21 @@
             </div>
         </form>
     </div>
+
+    @if ($schedule->exists)
+        <div class="card p-5 mt-6 flex flex-wrap items-center justify-between gap-3">
+            <div>
+                <h2 class="font-display font-semibold text-sm text-[var(--color-ink-strong)] flex items-center gap-2">
+                    <i class="fa-solid fa-chart-line text-[var(--color-brand)]"></i> Google data
+                </h2>
+                <p class="text-xs text-[var(--color-ink-muted)] mt-1">
+                    Choose the Search Console and GA4 properties behind this site's SEO and Google Analytics report sections. It doesn't need to be an SEO client.
+                </p>
+            </div>
+            <a href="{{ route('client-reports.sites.google-data', $schedule->site) }}" class="btn-pill-nav text-xs whitespace-nowrap">
+                <i class="fa-solid fa-arrow-right mr-1"></i> Google data
+            </a>
+        </div>
+    @endif
 </div>
 @endsection

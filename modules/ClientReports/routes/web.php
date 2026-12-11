@@ -5,6 +5,7 @@ use Modules\ClientReports\Http\Controllers\ClientReportsController;
 use Modules\ClientReports\Http\Controllers\ClientsOverviewController;
 use Modules\ClientReports\Http\Controllers\ReportReviewController;
 use Modules\ClientReports\Http\Controllers\SchedulesController;
+use Modules\ClientReports\Http\Controllers\SiteGoogleDataController;
 use Modules\ClientReports\Http\Controllers\TemplatesController;
 
 // Public client report link (accessible without login via unique secure token, rate limited against enumeration)
@@ -54,6 +55,21 @@ Route::middleware(['web', 'auth', 'active'])->group(function () {
         ->name('client-reports.schedules.toggle');
     Route::post('/client-reports/schedules/{schedule}/send-now', [SchedulesController::class, 'sendNow'])
         ->name('client-reports.schedules.send-now');
+
+    // Google data for a site's report: the Search Console and GA4 properties
+    // the SEO module syncs for it. Changing a property can delete stored
+    // history, so saving is admin-only; anyone can queue a sync.
+    Route::get('/client-reports/sites/{site}/google-data', [SiteGoogleDataController::class, 'show'])
+        ->name('client-reports.sites.google-data');
+    Route::put('/client-reports/sites/{site}/google-data', [SiteGoogleDataController::class, 'update'])
+        ->middleware('admin')
+        ->name('client-reports.sites.google-data.update');
+    Route::post('/client-reports/sites/{site}/google-data/sync', [SiteGoogleDataController::class, 'sync'])
+        ->middleware('throttle:6,1')
+        ->name('client-reports.sites.google-data.sync');
+    Route::post('/client-reports/sites/{site}/google-data/properties/refresh', [SiteGoogleDataController::class, 'refreshProperties'])
+        ->middleware('throttle:6,1')
+        ->name('client-reports.sites.google-data.refresh');
 
     Route::get('/client-reports/{report}', [ClientReportsController::class, 'show'])->whereNumber('report')->name('client-reports.show');
     Route::get('/client-reports/{report}/email', [ClientReportsController::class, 'email'])->whereNumber('report')->name('client-reports.email');

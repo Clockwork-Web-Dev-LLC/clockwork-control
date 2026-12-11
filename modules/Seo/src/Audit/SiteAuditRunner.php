@@ -113,7 +113,7 @@ class SiteAuditRunner
         }
 
         $cutoff = Carbon::now()->subDays($interval);
-        $profiles = SiteProfile::query()->with('site')->where('is_enabled', true)
+        $profiles = SiteProfile::query()->seoClients()->with('site')->where('is_enabled', true)
             ->when($siteId !== null, fn ($q) => $q->where('site_id', $siteId))->get();
 
         foreach ($profiles as $profile) {

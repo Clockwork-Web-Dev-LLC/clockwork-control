@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade notes
+1. **Run migrations** (`php artisan migrate --force`). One new column, `seo_site_profiles.is_seo_client` (default true, so every existing profile stays an SEO client).
+2. To take care-plan sites that were added as SEO clients only for their report's Google data back off the SEO client list, run `php artisan clockwork:seo-mark-report-only <site IDs> --dry-run`, then again without `--dry-run`. Nothing is deleted and they keep syncing.
+
+### Added
+- **Client reports: Google data without being an SEO client.** Each site has a **Google data** page (from its schedule's row or edit form) where an admin chooses the Search Console and GA4 properties its report reads. The site gets the SEO and Google Analytics report sections from the same Google connection and the same nightly sync, and stays off the SEO clients list.
+- **GA4 property picker.** When the Google Analytics Admin API is enabled in the Google Cloud project, Control lists the GA4 properties the connected account can see, so a property is picked by name on the Google data page and suggested on the SEO profile. Without it, the ID is typed as before.
+- `clockwork:seo-mark-report-only` takes a list of site IDs off the SEO client list in one go.
+
+### Changed
+- **SEO clients are now a switch on the profile, not the profile itself.** **SEO → Clients**, the setup checklist, the `/seo` overview links and Claude's `seo_list_sites` show only SEO clients. A site can be made an SEO client or removed from the SEO clients on its profile page; both keep its Google properties and stored history, and a removed site keeps syncing for its client report.
+- Scheduled DataForSEO jobs (rank tracking, AI visibility, site audits, backlink and ranking-keyword snapshots) run for SEO clients only, never for a site that only has Google data for its report.
+
+### Security
+- Updated `phpseclib/phpseclib`, `laravel/framework`, `guzzlehttp/guzzle`, `laravel/mcp`, `lcobucci/jwt`, `league/commonmark` and `nesbot/carbon` to clear the advisories `composer audit` reported. Lock file only.
+
 ## [1.13.2] - 2026-12-11
 
 ### Added

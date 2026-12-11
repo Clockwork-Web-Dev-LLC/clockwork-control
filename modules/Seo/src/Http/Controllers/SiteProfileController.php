@@ -43,6 +43,11 @@ class SiteProfileController extends Controller
         $suggested = $this->suggestedProperties($site->domain);
 
         return view('seo::sites.profile', [
+            'ga4Properties' => GoogleProperty::query()
+                ->where('connection_id', $connection->id ?? 0)
+                ->where('kind', GoogleProperty::KIND_GA4)
+                ->orderBy('display_name')
+                ->get(['property', 'display_name']),
             'site' => $site,
             'profile' => $profile,
             'connection' => $connection,
@@ -151,6 +156,39 @@ class SiteProfileController extends Controller
         return redirect()->route('seo.sites.profile', $site)->with('status', $message);
     }
 
+    /** Puts a site that only synced Google data for its client report on the SEO client list. */
+    public function promote(Request $request, Site $site, SiteProfileService $service, AuditLog $audit): RedirectResponse
+    {
+        $profile = SiteProfile::query()->where('site_id', $site->id)->first();
+        if ($profile === null) {
+            return back()->with('error', 'Save this site\'s profile first.');
+        }
+
+        if ($service->setSeoClient($profile, true)) {
+            $audit->page(AuditLog::PROFILE_UPDATED, $request->user(), $site->domain, "Added {$site->domain} as an SEO client. Its Google history was kept.", AuditLog::diff(['is_seo_client' => false], ['is_seo_client' => true]));
+        }
+
+        return redirect()->route('seo.sites.profile', $site)->with('status', "{$site->domain} is now an SEO client. Its Google properties and history were kept.");
+    }
+
+    /**
+     * Takes a site off the SEO client list. Its profile, history and nightly
+     * Google sync stay, so its client report keeps its Google data.
+     */
+    public function demote(Request $request, Site $site, SiteProfileService $service, AuditLog $audit): RedirectResponse
+    {
+        $profile = SiteProfile::query()->where('site_id', $site->id)->first();
+        if ($profile === null) {
+            return back()->with('error', 'This site has no SEO profile.');
+        }
+
+        if ($service->setSeoClient($profile, false)) {
+            $audit->page(AuditLog::PROFILE_UPDATED, $request->user(), $site->domain, "Removed {$site->domain} from the SEO clients. Its Google data keeps syncing for client reports.", AuditLog::diff(['is_seo_client' => true], ['is_seo_client' => false]));
+        }
+
+        return redirect()->route('seo.sites.profile', $site)->with('status', "{$site->domain} is no longer an SEO client. Nothing was deleted, and its Google data keeps syncing for its client report.");
+    }
+
     public function refreshProperties(Site $site): RedirectResponse
     {
         if (GoogleConnection::current() === null) {
@@ -159,7 +197,7 @@ class SiteProfileController extends Controller
 
         RefreshGooglePropertiesJob::dispatch();
 
-        return back()->with('status', 'Refreshing the Search Console property list. Reload in a minute.');
+        return back()->with('status', 'Refreshing the Search Console and GA4 property lists. Reload in a minute.');
     }
 
     public function sync(Site $site): RedirectResponse

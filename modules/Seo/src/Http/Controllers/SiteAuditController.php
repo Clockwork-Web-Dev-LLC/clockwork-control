@@ -100,7 +100,7 @@ class SiteAuditController extends Controller
         $settings->save($validated['frequency'], (int) $validated['max_pages'], $request->boolean('javascript'));
 
         $audit->page(AuditLog::SETTINGS_UPDATED, $request->user(), null, 'Changed the site audit settings.', AuditLog::diff(['site_audit' => $before], ['site_audit' => $current()]));
-        $clients = SiteProfile::query()->where('is_enabled', true)->count();
+        $clients = SiteProfile::query()->seoClients()->where('is_enabled', true)->count();
         $runs = ['off' => 0, 'weekly' => 4.35, 'monthly' => 1][$validated['frequency']];
 
         return redirect()->route('seo.settings')->with('status', sprintf(

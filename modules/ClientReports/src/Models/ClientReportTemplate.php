@@ -71,12 +71,12 @@ class ClientReportTemplate extends Model
         ],
         'seo' => [
             'label' => 'SEO',
-            'description' => 'Google Search clicks, impressions and average position against last month, the top search queries, and where tracked keywords rank. Shown for sites with an SEO profile.',
+            'description' => 'Google Search clicks, impressions and average position against last month, the top search queries, and where tracked keywords rank. Shown for sites with a Search Console property set under Google data. The site does not need to be an SEO client.',
             'icon' => 'fa-magnifying-glass-chart',
         ],
         'analytics' => [
             'label' => 'Google Analytics',
-            'description' => 'A 12-month sessions chart, sessions by channel, organic and AI assistant visits, key events and the top pages. Shown for sites with a GA4 property on their SEO profile.',
+            'description' => 'A 12-month sessions chart, sessions by channel, organic and AI assistant visits, key events and the top pages. Shown for sites with a GA4 property set under Google data. The site does not need to be an SEO client.',
             'icon' => 'fa-chart-column',
         ],
         'backups' => [

@@ -17,6 +17,21 @@
     $inputClass = 'mt-1 text-sm px-3 py-1.5 bg-[var(--color-surface)] border border-[var(--color-border)] rounded w-full';
 @endphp
 
+@if ($profile->exists && ! $profile->is_seo_client)
+    <div class="card p-4 mb-6 flex flex-wrap items-center justify-between gap-3" data-report-only>
+        <p class="text-sm text-[var(--color-ink)]">
+            <strong>Not an SEO client.</strong>
+            This site only syncs Google data for its client report, so it isn't on the SEO clients list and isn't rank tracked, crawled or included in backlink snapshots.
+        </p>
+        @if (auth()->user()?->isAdmin())
+            <form method="POST" action="{{ route('seo.sites.seo-client.store', $site) }}">
+                @csrf
+                <button type="submit" class="btn-primary text-sm whitespace-nowrap"><i class="fa-solid fa-plus"></i> Make it an SEO client</button>
+            </form>
+        @endif
+    </div>
+@endif
+
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
     <form method="POST" action="{{ route('seo.sites.profile.update', $site) }}" class="lg:col-span-2 space-y-6">
         @csrf
@@ -53,8 +68,17 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <label class="block text-sm">
                     <span class="font-medium text-[var(--color-ink-strong)]">GA4 property ID</span>
-                    <input type="text" name="ga4_property_id" inputmode="numeric" value="{{ old('ga4_property_id', $profile->ga4_property_id) }}" placeholder="123456789" class="{{ $inputClass }} font-data">
-                    <span class="block text-xs text-[var(--color-ink-soft)] mt-1">GA4 Admin → Property details.</span>
+                    <input type="text" name="ga4_property_id" inputmode="numeric" value="{{ old('ga4_property_id', $profile->ga4_property_id) }}" placeholder="123456789" class="{{ $inputClass }} font-data" @if ($ga4Properties->isNotEmpty()) list="ga4-properties" @endif>
+                    @if ($ga4Properties->isNotEmpty())
+                        <datalist id="ga4-properties">
+                            @foreach ($ga4Properties as $ga4)
+                                <option value="{{ $ga4->property }}">{{ $ga4->display_name }}</option>
+                            @endforeach
+                        </datalist>
+                        <span class="block text-xs text-[var(--color-ink-soft)] mt-1">Start typing to pick from the {{ $ga4Properties->count() }} GA4 {{ Str::plural('property', $ga4Properties->count()) }} the connected account can see, or enter the ID from GA4 Admin → Property details.</span>
+                    @else
+                        <span class="block text-xs text-[var(--color-ink-soft)] mt-1">GA4 Admin → Property details.</span>
+                    @endif
                 </label>
                 <label class="block text-sm">
                     <span class="font-medium text-[var(--color-ink-strong)]">GA4 property name (optional)</span>
@@ -132,6 +156,22 @@
                 <form method="POST" action="{{ route('seo.sites.sync', $site) }}" class="mt-3">
                     @csrf
                     <button type="submit" class="btn-pill-nav text-xs"><i class="fa-solid fa-rotate"></i> Sync now</button>
+                </form>
+            </x-card>
+        @endif
+
+        @if ($profile->exists && $profile->is_seo_client && auth()->user()?->isAdmin())
+            <x-card title="SEO client" icon="fa-users">
+                <p class="text-xs text-[var(--color-ink-muted)]">
+                    Removing this site from the SEO clients deletes nothing. Its Google data keeps syncing for its client report; rank tracking, site audits and backlink snapshots stop until it is added again.
+                </p>
+                <form method="POST" action="{{ route('seo.sites.seo-client.destroy', $site) }}" class="mt-3"
+                      data-confirm="Remove {{ $site->domain }} from the SEO clients?"
+                      data-confirm-details="Nothing is deleted. Its Search Console and GA4 data keep syncing for its client report. Rank tracking, site audits and backlink snapshots stop until it is added again."
+                      data-confirm-btn="Remove from SEO clients" data-confirm-variant="warning">
+                    @csrf
+                    @method('DELETE')
+                    <button type="submit" class="btn-pill-nav text-xs"><i class="fa-solid fa-user-minus"></i> Remove from SEO clients</button>
                 </form>
             </x-card>
         @endif

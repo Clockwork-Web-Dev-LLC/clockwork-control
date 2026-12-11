@@ -47,7 +47,7 @@ class AiVisibilityTracker
 
         $prompts = AiPrompt::query()
             ->where('is_active', true)
-            ->whereIn('site_id', SiteProfile::query()->where('is_enabled', true)->select('site_id'))
+            ->whereIn('site_id', SiteProfile::query()->seoClients()->where('is_enabled', true)->select('site_id'))
             ->when($siteId !== null, fn ($q) => $q->where('site_id', $siteId))
             ->orderBy('site_id')->orderBy('id')
             ->get()

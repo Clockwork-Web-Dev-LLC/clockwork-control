@@ -135,6 +135,7 @@
                     <span class="font-semibold text-[var(--color-ink-strong)] flex items-center gap-1.5"><i class="fa-solid fa-clock text-[var(--color-ink-soft)]"></i>Report schedule</span>
                     @if ($schedule)
                         <div class="flex flex-wrap gap-1.5">
+                            <a href="{{ route('client-reports.sites.google-data', $site) }}" class="cr-btn" title="Search Console and Google Analytics data for this site's report"><i class="fa-solid fa-chart-line"></i>Google data</a>
                             @if (auth()->user()?->isAdmin())
                             <a href="{{ route('client-reports.schedules.edit', $schedule) }}" class="cr-btn"><i class="fa-solid fa-pen"></i>Edit</a>
                             @endif

@@ -53,7 +53,7 @@ final class ReportSections
             // Only backups we actually saw recently; "none found", "stopped",
             // "couldn't check", implausibly small database backups and a
             // failing relay are for the operator, never the client.
-            // Only sites with an SEO profile and synced data; a site without
+            // Only sites with Google data set up and synced; a site without
             // one simply has no SEO or Analytics section.
             'seo' => isset($data['seo']) && ($data['seo']['status'] ?? null) === 'ok',
             'analytics' => isset($data['analytics']) && ($data['analytics']['status'] ?? null) === 'ok',
@@ -102,10 +102,10 @@ final class ReportSections
             },
             'performance' => 'no speed test ran in this period',
             'seo' => ($section['status'] ?? null) === 'not_set_up'
-                ? 'this site has no SEO profile with a Search Console property or tracked keywords'
+                ? 'this site has no Search Console property under Google data, and no tracked keywords'
                 : 'no Search Console data or keyword checks are stored for this month yet',
             'analytics' => ($section['status'] ?? null) === 'not_set_up'
-                ? 'this site has no SEO profile with a GA4 property'
+                ? 'this site has no GA4 property under Google data'
                 : 'no GA4 data is stored for this month yet',
             'traffic' => ReportPhrases::trafficProblem($section) ?? 'no traffic was recorded for this period',
             'forms' => self::hasCurrentFormsData($data)

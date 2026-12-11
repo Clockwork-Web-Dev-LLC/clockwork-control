@@ -17,7 +17,7 @@ Claude can ask Control for an SEO client's numbers instead of someone reading th
 | Tool | What it does | Changes data |
 |---|---|---|
 | `control_whoami` | Who this connection acts as, their role, and which tools are on. | No |
-| `seo_list_sites` | Find a client's site: properties, brand terms, key events, report notes, sync state, which months are final, provisional or missing AI impressions. | No |
+| `seo_list_sites` | Find an SEO client's site (a site that only syncs Google data for its client report is left out of the list, but is returned when asked for by `site`): properties, brand terms, key events, report notes, sync state, which months are final, provisional or missing AI impressions. | No |
 | `seo_month_numbers` | One site, one month: every report number with the previous month and the same month last year. Optional sections: top pages, top queries, a monthly trend, GA4 channels. | No |
 | `seo_daily_series` | Day-by-day clicks, impressions, CTR, position, organic sessions and AI Assistant sessions, with site outages and known Google changes in the same range. | No |
 | `seo_search_rows` | Search Console rows by page, query, or both, added up over 1 to 16 months, filtered, compared and paged. | No |

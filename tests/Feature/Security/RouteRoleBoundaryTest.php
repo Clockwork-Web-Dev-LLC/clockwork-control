@@ -110,6 +110,11 @@ function roleBoundaryOperatorRoutes(): array
         'client-reports.schedules.quick-all',
         'client-reports.schedules.toggle',
         'client-reports.schedules.send-now',
+        // Google data for a site's report: queueing a sync or a property-list
+        // refresh reads from Google and deletes nothing. Saving the properties
+        // (it can purge stored history) is admin-only.
+        'client-reports.sites.google-data.sync',
+        'client-reports.sites.google-data.refresh',
         'sites.email-vuln-report',
         'email-auth.notify.preview',
         'email-auth.notify.send',
