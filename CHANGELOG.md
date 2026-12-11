@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.2] - 2026-12-11
+
+### Added
+- **Client report email: View or download as PDF.** The report email (HTML and plain text) now links to the report's public page, which the client can save as a PDF from their browser. No migrations.
+
 ## [1.13.1] - 2026-12-11
 
 ### Added
