@@ -53,7 +53,9 @@ beforeEach(function () {
 });
 
 it('renders the full report in the email body, linking out only to its PDF page and the support mailto', function () {
+    // forceRootUrl keeps the request's scheme, which follows APP_URL (http in .env.example).
     URL::forceRootUrl('https://control.example.com');
+    URL::forceScheme('https');
     $report = clientReportMailFixture();
     $html = (new ClientReportMail($report))->render();
 
@@ -239,7 +241,8 @@ it('prints the footer text in the plain-text part when one is set', function () 
     $content = $mail->content();
     $text = view($content->text, $content->with)->render();
 
-    expect($text)->toContain("Example Agency, 1 Example Street\n\nQuestions about anything in this report?")
+    // The footer text, then the PDF link, then the sign-off.
+    expect($text)->toMatch("/Example Agency, 1 Example Street\n\nView or download this report as a PDF: \S+\n\nQuestions about anything in this report\?/")
         ->and($mail->render())->toContain('Example Agency, 1 Example Street');
 
     // No footer set: no stray blank block before the sign-off.
@@ -305,7 +308,9 @@ it('cleans raw action-log summaries', function (string $summary, ?string $target
 ]);
 
 it('gives the PDF link in the plain-text part too', function () {
+    // forceRootUrl keeps the request's scheme, which follows APP_URL (http in .env.example).
     URL::forceRootUrl('https://control.example.com');
+    URL::forceScheme('https');
     $report = clientReportMailFixture();
     $content = (new ClientReportMail($report))->content();
 
