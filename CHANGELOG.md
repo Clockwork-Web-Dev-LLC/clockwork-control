@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Client reports: real PDF download.** The report's public page and the operator preview have a **Download PDF** button that downloads the report as a PDF file (drawn on the server with dompdf from the report email, so the content matches the email). The client's download is at `/reports/view/{token}/pdf`, behind the same token and rate limit as the page. New dependency: `dompdf/dompdf`.
+
+### Fixed
+- **Client reports: printing the report page.** Printing keeps the brand header and tile colours, no longer clips wide tables, and avoids splitting rows and tiles across pages.
+
 ## [1.13.4] - 2026-12-11
 
 ### Fixed

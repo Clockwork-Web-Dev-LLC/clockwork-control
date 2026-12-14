@@ -26,6 +26,7 @@ use Modules\ClientReports\Services\ReportBrowser;
 use Modules\ClientReports\Services\ReportNotSendableException;
 use Modules\ClientReports\Services\ScheduledReportRunner;
 use Modules\ClientReports\Support\ReportListFilters;
+use Modules\ClientReports\Support\ReportPdf;
 use Modules\ClientReports\Support\ReportState;
 use Throwable;
 
@@ -172,6 +173,37 @@ class ClientReportsController extends Controller
             // Plain-text clients get this part instead.
             'text' => view($content->text, $content->with)->render(),
             'nav' => $this->navigation($report, $request, $browser),
+        ]);
+    }
+
+    /** The report as a PDF file, for the operator (any status, held reports included). */
+    public function pdf(ClientReport $report): Response
+    {
+        $report->load(['site' => fn ($q) => $q->withoutGlobalScopes()]);
+
+        return $this->pdfDownload($report);
+    }
+
+    /** The client's PDF download, behind the same token as the public page. */
+    public function publicPdf(string $token): Response
+    {
+        $report = ClientReport::query()
+            ->where('public_token', $token)
+            ->where('status', '!=', ClientReport::STATUS_SUPERSEDED)
+            ->with(['site' => fn ($q) => $q->withoutGlobalScopes()])
+            ->firstOrFail();
+
+        return $this->pdfDownload($report);
+    }
+
+    private function pdfDownload(ClientReport $report): Response
+    {
+        return response(ReportPdf::render($report), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="'.ReportPdf::filename($report).'"',
+            'X-Robots-Tag' => 'noindex, nofollow',
+            'Referrer-Policy' => 'no-referrer',
+            'Cache-Control' => 'private, no-store',
         ]);
     }
 

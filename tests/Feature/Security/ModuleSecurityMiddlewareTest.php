@@ -54,9 +54,11 @@ describe('Module Security Middleware', function () {
         }
     });
 
-    it('enforces rate limiting on the public client report link', function () {
-        $publicReport = Route::getRoutes()->getByName('client-reports.public');
-        expect($publicReport)->not->toBeNull();
-        expect($publicReport?->gatherMiddleware())->toContain('throttle:60,1');
+    it('enforces rate limiting on the public client report link and its PDF download', function () {
+        foreach (['client-reports.public', 'client-reports.public-pdf'] as $name) {
+            $publicReport = Route::getRoutes()->getByName($name);
+            expect($publicReport)->not->toBeNull();
+            expect($publicReport?->gatherMiddleware())->toContain('throttle:60,1');
+        }
     });
 });

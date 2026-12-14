@@ -28,7 +28,16 @@
 
     // Gmail/Apple Mail auto-link bare domains and paint them blue — unreadable on the
     // purple header. A zero-width non-joiner before each dot defeats the detection.
-    $plainDomain = str_replace('.', '&zwnj;.', e($domain));
+    // The same template draws the downloadable PDF (Support\ReportPdf), which
+    // leaves out what only makes sense in an inbox. The PDF engine has no
+    // auto-linking to defeat and would print the non-joiner as a box, and its
+    // built-in fonts lack the arrows and dashes used here, so it gets DejaVu.
+    $asPdf = (bool) ($asPdf ?? false);
+    $plainDomain = $asPdf ? e($domain) : str_replace('.', '&zwnj;.', e($domain));
+    $pageBg = $asPdf ? '#ffffff' : '#f1f5f9';
+    if ($asPdf) {
+        $font = "'DejaVu Sans', sans-serif";
+    }
     $headerText = '#DCD8EA';
 
     $period = $report->period_start->format('F Y');
@@ -130,12 +139,14 @@
     </style>
     <title>{{ $period }} website report — {{ $domain }}</title>
 </head>
-<body style="margin:0; padding:0; background:#f1f5f9; font-family:{{ $font }}; color:{{ $ink }};">
+<body style="margin:0; padding:0; background:{{ $pageBg }}; font-family:{{ $font }}; color:{{ $ink }};">
+@unless ($asPdf)
 <div style="display:none; max-height:0; overflow:hidden; opacity:0;">
     {{ $period }} for {!! $plainDomain !!}: {{ implode(', ', array_filter([$sections['updates'] ? $updateCount.' '.\Illuminate\Support\Str::plural('update', $updateCount) : null, $showUptime ? $uptimeLabel.' uptime' : null])) ?: 'your website report' }} — full details inside.
 </div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f1f5f9;">
-<tr><td align="center" style="padding:24px 12px;">
+@endunless
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:{{ $pageBg }};">
+<tr><td align="center" style="padding:{{ $asPdf ? '0' : '24px 12px' }};">
 <table role="presentation" width="640" cellpadding="0" cellspacing="0" border="0" style="width:100%; max-width:640px; background:#ffffff; border-radius:12px; overflow:hidden; border:1px solid {{ $line }};">
 
     {{-- Header: brand purple so the white logo is visible --}}
@@ -154,7 +165,9 @@
 
     {{-- Intro --}}
     <tr><td style="padding:28px 32px 8px 32px; font-size:15px; line-height:1.6; color:#334155;">
-        <p style="margin:0 0 12px 0;">Hi {{ $greetingName ?: 'there' }},</p>
+        @unless ($asPdf)
+            <p style="margin:0 0 12px 0;">Hi {{ $greetingName ?: 'there' }},</p>
+        @endunless
         <p style="margin:0;">Here's your website care summary for <strong class="cw-nolink" style="color:{{ $ink }}; text-decoration:none;">{!! $plainDomain !!}</strong> for {{ $period }} — what we updated, how the site performed, and how we kept it secure.</p>
         @if ($coverageNote)
             <p style="margin:12px 0 0 0;">{{ $coverageNote }}</p>
@@ -405,11 +418,20 @@
 
     {{-- Sign-off --}}
     <tr><td style="padding:28px 32px 28px 32px; font-size:14px; line-height:1.6; color:#334155;">
+        @if ($asPdf)
+            Questions about anything in this report?
+            @if ($branding['support_email'] !== '')
+                Write to <a href="mailto:{{ $branding['support_email'] }}" style="color:{{ $primary }}; font-weight:600;">{{ $branding['support_email'] }}</a>.
+            @else
+                Just get in touch with us.
+            @endif
+        @else
         Questions about anything in this report? Just reply to this email
         @if ($branding['support_email'] !== '')
             or write to <a href="mailto:{{ $branding['support_email'] }}" style="color:{{ $primary }}; font-weight:600;">{{ $branding['support_email'] }}</a>.
         @else
             .
+        @endif
         @endif
         <div style="margin-top:14px;">— The {{ $branding['company_name'] }} team</div>
     </td></tr>

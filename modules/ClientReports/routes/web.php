@@ -11,6 +11,8 @@ use Modules\ClientReports\Http\Controllers\TemplatesController;
 // Public client report link (accessible without login via unique secure token, rate limited against enumeration)
 Route::middleware(['web', 'throttle:60,1'])->group(function () {
     Route::get('/reports/view/{token}', [ClientReportsController::class, 'publicShow'])->name('client-reports.public');
+    // The same report as a downloadable PDF file.
+    Route::get('/reports/view/{token}/pdf', [ClientReportsController::class, 'publicPdf'])->name('client-reports.public-pdf');
 });
 
 // Authenticated operator routes
@@ -72,6 +74,7 @@ Route::middleware(['web', 'auth', 'active'])->group(function () {
         ->name('client-reports.sites.google-data.refresh');
 
     Route::get('/client-reports/{report}', [ClientReportsController::class, 'show'])->whereNumber('report')->name('client-reports.show');
+    Route::get('/client-reports/{report}/pdf', [ClientReportsController::class, 'pdf'])->whereNumber('report')->name('client-reports.pdf');
     Route::get('/client-reports/{report}/email', [ClientReportsController::class, 'email'])->whereNumber('report')->name('client-reports.email');
     Route::post('/client-reports/{report}/send', [ClientReportsController::class, 'send'])->whereNumber('report')->name('client-reports.send');
     // Emails the client's exact email to the signed-in operator only. Changes nothing.
