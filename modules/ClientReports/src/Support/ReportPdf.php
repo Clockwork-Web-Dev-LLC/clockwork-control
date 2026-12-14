@@ -54,7 +54,7 @@ final class ReportPdf
     /** e.g. "Website-Care-Report-example.com-Nov-2026.pdf". */
     public static function filename(ClientReport $report): string
     {
-        $domain = (string) ($report->site?->domain ?? ($report->sections_data['site']['domain'] ?? 'website'));
+        $domain = (string) ($report->site->domain ?? ($report->sections_data['site']['domain'] ?? 'website'));
         $domain = (string) preg_replace('/^www\./i', '', $domain);
         $domain = trim((string) preg_replace('/[^A-Za-z0-9.\-]+/', '-', $domain), '-') ?: 'website';
 
