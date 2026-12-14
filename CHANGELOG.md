@@ -7,11 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-14
+
+### Upgrade notes
+1. No migrations. The update runs `composer install` for the new `dompdf/dompdf` dependency.
+
 ### Added
 - **Client reports: real PDF download.** The report's public page and the operator preview have a **Download PDF** button that downloads the report as a PDF file (drawn on the server with dompdf from the report email, so the content matches the email). The client's download is at `/reports/view/{token}/pdf`, behind the same token and rate limit as the page. New dependency: `dompdf/dompdf`.
 
 ### Fixed
 - **Client reports: printing the report page.** Printing keeps the brand header and tile colours, no longer clips wide tables, and avoids splitting rows and tiles across pages.
+
+### Security
+- Dev dependency `laravel/pint` bumped to 1.32.4 (GHSA-x3fj-vxgr-g763).
 
 ## [1.13.4] - 2026-12-11
 
