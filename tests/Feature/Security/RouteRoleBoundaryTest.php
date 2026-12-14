@@ -236,8 +236,9 @@ function roleBoundaryOperatorSensitiveGetRoutes(): array
         'sites.backups.history',
         'settings.backup-relay.index',
         'settings.backup-relay.archives',
-        // Token-addressed public report page and the OAuth/installer flows.
+        // Token-addressed public report page (and its PDF download) and the OAuth/installer flows.
         'client-reports.public',
+        'client-reports.public-pdf',
         'install.database',
         // Framework: signed-URL file serving for the local disk.
         'storage.local',

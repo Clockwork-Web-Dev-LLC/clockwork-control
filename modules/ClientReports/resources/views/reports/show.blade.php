@@ -25,11 +25,22 @@
             background-color: #f8fafc;
             color: #0f172a;
         }
+        @page { margin: 12mm; }
         @media print {
-            body { background-color: #ffffff; }
+            /* Keep the brand header, tiles and table shading: browsers drop
+               backgrounds when printing unless told otherwise. */
+            * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            html, body { background-color: #ffffff !important; }
+            body { padding: 0 !important; }
             .no-print { display: none !important; }
             .page-break { page-break-before: always; }
-            .report-card { box-shadow: none !important; border: 1px solid #e2e8f0 !important; }
+            .report-card { box-shadow: none !important; border: none !important; border-radius: 0 !important; }
+            /* Scroll wrappers would clip wide tables on paper. */
+            .overflow-x-auto, .overflow-hidden { overflow: visible !important; }
+            /* Don't split a row, a tile or a heading from what follows it across pages. */
+            tr, img, .rounded-xl { break-inside: avoid; page-break-inside: avoid; }
+            thead { display: table-header-group; }
+            h1, h2, h3 { break-after: avoid; page-break-after: avoid; }
         }
     </style>
 </head>
@@ -93,8 +104,13 @@
                 <span class="text-xs text-slate-500">Period: {{ $report->period_start->format('M j, Y') }} &ndash; {{ $report->period_end->format('M j, Y') }}</span>
             </div>
             <div class="flex items-center gap-2">
-                <button onclick="window.print()" class="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition-colors flex items-center gap-2">
-                    <i class="fa-solid fa-print"></i> Print / Download PDF
+                @if (! empty($report->public_token))
+                    <a href="{{ route('client-reports.public-pdf', ['token' => $report->public_token]) }}" class="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition-colors flex items-center gap-2">
+                        <i class="fa-solid fa-file-pdf"></i> Download PDF
+                    </a>
+                @endif
+                <button type="button" onclick="window.print()" class="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 transition-colors flex items-center gap-2">
+                    <i class="fa-solid fa-print"></i> Print
                 </button>
             </div>
         </div>

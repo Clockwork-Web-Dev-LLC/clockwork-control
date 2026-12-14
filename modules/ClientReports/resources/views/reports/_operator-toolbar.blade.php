@@ -52,8 +52,11 @@
                         </button>
                     </form>
                 @endif
-                <button type="button" onclick="window.print()" class="{{ $btn }}" title="Print, or save as PDF">
-                    <i class="fa-solid fa-print"></i> Print / PDF
+                <a href="{{ route('client-reports.pdf', $report) }}" class="{{ $btn }}" title="Download this report as a PDF file, as the client gets it">
+                    <i class="fa-solid fa-file-pdf"></i> Download PDF
+                </a>
+                <button type="button" onclick="window.print()" class="{{ $btn }}" title="Print this page">
+                    <i class="fa-solid fa-print"></i> Print
                 </button>
                 <form method="POST" action="{{ route('client-reports.send-test', $report) }}"
                       onsubmit="return confirm(@js($stateClass::testConfirmation($operatorEmail)));">

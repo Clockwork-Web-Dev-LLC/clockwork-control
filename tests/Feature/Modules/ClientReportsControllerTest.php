@@ -266,6 +266,89 @@ describe('publicShow', function () {
     });
 });
 
+describe('pdf download', function () {
+    /** A compiled report the PDF can be drawn from. */
+    function pdfReport(array $attributes = []): ClientReport
+    {
+        $site = Site::factory()->create(['domain' => 'www.pdf-report.test']);
+
+        return ClientReport::create(array_merge([
+            'site_id' => $site->id,
+            'title' => 'PDF Report',
+            'period_start' => Carbon::parse('2026-11-01'),
+            'period_end' => Carbon::parse('2026-11-30'),
+            'sections_data' => app(ClientReportCompiler::class)->compile($site, Carbon::parse('2026-11-01'), Carbon::parse('2026-11-30')),
+            'status' => 'generated',
+        ], $attributes));
+    }
+
+    it('downloads the report as a PDF file from the public token, without signing in', function () {
+        $report = pdfReport();
+
+        $response = $this->get(route('client-reports.public-pdf', ['token' => $report->public_token]));
+
+        $response->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf')
+            ->assertHeader('Content-Disposition', 'attachment; filename="Website-Care-Report-pdf-report.test-Nov-2026.pdf"')
+            ->assertHeader('X-Robots-Tag', 'noindex, nofollow');
+        expect(substr((string) $response->getContent(), 0, 5))->toBe('%PDF-');
+    });
+
+    it('404s the PDF for an unknown token or a replaced report', function () {
+        $this->get(route('client-reports.public-pdf', ['token' => 'not-a-real-token']))->assertNotFound();
+
+        $replaced = pdfReport(['status' => ClientReport::STATUS_SUPERSEDED]);
+        $this->get(route('client-reports.public-pdf', ['token' => $replaced->public_token]))->assertNotFound();
+    });
+
+    it('lets a signed-in operator download any report as a PDF, and only when signed in', function () {
+        $report = pdfReport();
+
+        $this->get(route('client-reports.pdf', $report))->assertRedirect(route('login'));
+
+        $this->actingAs(User::factory()->create())
+            ->get(route('client-reports.pdf', $report))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf');
+    });
+
+    it('draws the PDF from the email without the inbox-only parts', function () {
+        $report = pdfReport();
+        $mail = new ClientReportMail($report);
+        $content = $mail->content();
+        $html = view($content->view, array_merge($content->with, [
+            'asPdf' => true,
+            'pdfUrl' => null,
+            'message' => new class
+            {
+                public function embedData(string $data, string $name, ?string $contentType = null): string
+                {
+                    return 'data:'.$contentType.';base64,'.base64_encode($data);
+                }
+            },
+        ]))->render();
+
+        expect($html)
+            ->toContain('Website Care Report')
+            ->not->toContain('Just reply to this email')
+            ->not->toContain('View or download as PDF')
+            ->not->toContain('Hi there,');
+    });
+
+    it('offers the PDF download on the public page and the operator preview', function () {
+        $report = pdfReport();
+
+        $this->get(route('client-reports.public', ['token' => $report->public_token]))
+            ->assertOk()
+            ->assertSee(route('client-reports.public-pdf', ['token' => $report->public_token]), false);
+
+        $this->actingAs(User::factory()->create())
+            ->get(route('client-reports.show', $report))
+            ->assertOk()
+            ->assertSee(route('client-reports.pdf', $report), false);
+    });
+});
+
 describe('send', function () {
     /** A report compiled under the current rules, so nothing stops it being sent. */
     function sendableReport(?string $clientEmail, array $attributes = []): ClientReport
